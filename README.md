@@ -1,14 +1,14 @@
 <p align="center">
-  <a href="https://solenvo.github.io/sparrow/">
+  <a href="https://sparrow-vision.vercel.app/">
     <img src="assets/banner.png" alt="Sparrow · Object detection and instance segmentation · Visit the website" width="100%" />
   </a>
 </p>
 
 <p align="center">
-  <strong><a href="https://solenvo.github.io/sparrow/">Website</a></strong> ·
-  <strong><a href="https://solenvo.github.io/sparrow/#inspection">Try&nbsp;a&nbsp;photo&nbsp;→</a></strong> ·
-  <a href="https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/01_quickstart_and_modes.ipynb">Colab</a> ·
-  <a href="https://huggingface.co/AndreiBulzan/sparrow">Weights</a>
+  <strong><a href="https://sparrow-vision.vercel.app/">Website</a></strong> ·
+  <strong><a href="https://sparrow-vision.vercel.app/#inspection">Try&nbsp;a&nbsp;photo&nbsp;→</a></strong> ·
+  <a href="#guides">Notebooks</a> ·
+  <a href="MODEL_CARD.md">Model card</a>
 </p>
 
 **Sparrow is a 2.72M-parameter model for object detection and instance segmentation.** It recognizes 80 categories, gives each object its own mask and tracks it through video. Code and weights use the [Apache 2.0 license](LICENSE).
@@ -19,7 +19,9 @@ Sparrow scores **34.86 mask AP** and **40.37 box AP** on [COCO val2017](#cross-d
 
 ## Quickstart
 
-Install Sparrow with Python 3.10 or later on Linux, Windows or macOS.
+**Preview** · The browser demo is live. The Python package and pretrained checkpoints will be available at release.
+
+The commands below use Python 3.10 or later on Linux, Windows or macOS.
 
 ```bash
 pip install sparrow-vision
@@ -38,7 +40,7 @@ cutouts = result.crops(
 )
 ```
 
-The [browser demo](https://solenvo.github.io/sparrow/#inspection) and [Sparrow Offline](offline/README.md) process photos on your device without Python.
+The [browser demo](https://sparrow-vision.vercel.app/#inspection) and [Sparrow Offline](offline/README.md) process photos on your device without Python.
 
 <h2 id="showcase">Tracking and counting</h2>
 
@@ -55,7 +57,7 @@ Five seconds in, the pedestrians labeled **11** and **17** cross the orange line
 
 The blue graph shows how many people are inside the zone. The counters record **two crossings in** and **four out**, with a colored ID for each person.
 
-[Playback controls and code](https://solenvo.github.io/sparrow/#film) · [Plaza at 60 fps](docs/media/plaza_tracking_60fps.mp4) · [Highway traffic](docs/media/highway_multiscale.mp4)
+[Watch all three demos](https://sparrow-vision.vercel.app/#film) · [Plaza at 60 fps](docs/media/plaza_tracking_60fps.mp4) · [Highway traffic](docs/media/highway_multiscale.mp4)
 
 Install video support with `pip install "sparrow-vision[video]"`. The command below saves a copy of `hall.mp4` with masks and track IDs in `runs/predict/`.
 
@@ -108,13 +110,13 @@ Sparrow uses the bottom center of each box to locate a person on the floor. The 
 | **sparrow-l** · 13.67M<br>Higher accuracy | 56.4 MiB | **39.82** | **45.92** |
 | **sparrow-scratch** · 2.79M<br>Trained without a teacher | 12.1 MiB | 32.73 | 38.32 |
 
-Scores are average precision (AP) on COCO val2017 at 640 × 640. We used PyTorch v5 for `sparrow` and v4 for the other two. The [16.39M teacher](reproduce/README.md) used to train `sparrow` is also available.
+Scores are average precision (AP) on COCO val2017 at 640 × 640. We used PyTorch v5 for `sparrow` and v4 for the other two. We trained `sparrow` with a [16.39M teacher](reproduce/README.md).
 
 <p align="center">
   <img src="assets/showcase_grid.jpg" alt="Sparrow and Sparrow-L segment highway traffic, pedestrians, a skateboarder and a bird in flight." width="100%" />
 </p>
 
-[Model card](MODEL_CARD.md) · [Download all four checkpoints](https://huggingface.co/AndreiBulzan/sparrow/tree/main) · [SHA-256 checksums](weights/SHA256SUMS.txt)
+[Model card](MODEL_CARD.md) · [Training recipes](reproduce/README.md) · [SHA-256 checksums](weights/SHA256SUMS.txt)
 
 <h2 id="workflows">Train and export</h2>
 
@@ -177,7 +179,7 @@ For a 640 × 640 image, Sparrow builds **32 shared mask prototypes** at 160 × 1
   </picture>
 </p>
 
-[Full-size diagram](assets/architecture_light.svg) · [Architecture guide](ARCHITECTURE.md) · [Model code](sparrow/next_model.py) · [Zoom in on a mask edge](https://solenvo.github.io/sparrow/#precision)
+[Full-size diagram](assets/architecture_light.svg) · [Architecture guide](ARCHITECTURE.md) · [Model code](sparrow/next_model.py) · [Zoom in on a mask edge](https://sparrow-vision.vercel.app/#precision)
 
 <h2 id="cross-domain">Benchmarks</h2>
 
@@ -194,7 +196,7 @@ We evaluated all 5,000 images with one 640 × 640 view on CPU in FP32. Each scor
 Sparrow scored higher on masks in **52 of 80 categories** against YOLO26n-seg with NMS. At [0.85 mask IoU](runs/README.md#coco-val2017), where the predicted mask needs a closer fit, the lead grows to **1.68 AP**.
 
 <p align="center">
-  <a href="https://solenvo.github.io/sparrow/#categories">
+  <a href="https://sparrow-vision.vercel.app/#categories">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/coco_compact_dark.svg">
       <img alt="Mask and box AP for six configurations under 3M parameters, including Sparrow ONNX and YOLO11n-seg" src="assets/coco_compact_light.svg" width="100%">
@@ -202,7 +204,7 @@ Sparrow scored higher on masks in **52 of 80 categories** against YOLO26n-seg wi
   </a>
 </p>
 
-[Explore all 80 categories →](https://solenvo.github.io/sparrow/#categories) · [Download CSV](runs/coco-category-scores.csv) · [Verify the scores](runs/README.md#check-the-averages)
+[Explore all 80 categories →](https://sparrow-vision.vercel.app/#categories) · [Download CSV](runs/coco-category-scores.csv) · [Verify the scores](runs/README.md#check-the-averages)
 
 We used val2017 to [select the checkpoint from 24 candidates](runs/sparrow-next-s2-max-ceiling-apache/official_sparrow_s2_apache_champion.selection.json).
 
@@ -281,11 +283,11 @@ For Sparrow on TensorRT, the first number limits box refinement candidates and t
 
 <h2 id="guides">Notebooks and guides</h2>
 
-| Notebook | Run |
+| Notebook | What it covers |
 | :--- | :--- |
-| [Photos, video and tracking](notebooks/01_quickstart_and_modes.ipynb) | [Open in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/01_quickstart_and_modes.ipynb) |
-| [Fine-tuning on your data](notebooks/02_custom_dataset_finetuning.ipynb) | [Open in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/02_custom_dataset_finetuning.ipynb) |
-| [ONNX, OpenVINO and TensorRT](notebooks/03_fast_export_cpu_gpu.ipynb) | [Open in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/03_fast_export_cpu_gpu.ipynb) |
+| [Photos and streaming video](notebooks/01_quickstart_and_modes.ipynb) | Predict masks, process video and export annotations |
+| [Fine-tuning on your data](notebooks/02_custom_dataset_finetuning.ipynb) | Prepare a dataset and train a model |
+| [ONNX, OpenVINO and TensorRT](notebooks/03_fast_export_cpu_gpu.ipynb) | Export a model for CPU or GPU inference |
 
 [Quickstart script](examples/quickstart.py) · [Custom data](CUSTOM_DATA.md) · [Architecture](ARCHITECTURE.md) · [Deployment](DEPLOYMENT.md) · [Training recipes](reproduce/README.md) · [Gradio app](demo/README.md)
 

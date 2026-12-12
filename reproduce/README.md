@@ -2,7 +2,7 @@
 
 To check a published score, start with the [COCO preparation instructions](#2-stage-coco-2017-dataset) and [validation commands](#1-verify-official-checkpoints-with-one-public-command). Training is optional. Run the commands from the repository root.
 
-The SDK downloads presets as needed from [GitHub Releases](https://github.com/Solenvo/sparrow/releases) or [Hugging Face](https://huggingface.co/AndreiBulzan/sparrow/tree/main). A source checkout includes the [checksums](../weights/SHA256SUMS.txt). For offline use, place the four files in `weights/` and run `(cd weights && sha256sum --check SHA256SUMS.txt)`.
+At release, the SDK will download presets from [GitHub Releases](https://github.com/Solenvo/sparrow/releases) or Hugging Face. A source checkout includes the [checksums](../weights/SHA256SUMS.txt). For offline use, place the four files in `weights/` and run `(cd weights && sha256sum --check SHA256SUMS.txt)`.
 
 **Recreating the original training run** requires `sparrow-l1-historical` as the second argument to `reproduce_sparrow_distilled.sh`. Omitting that argument selects the newer `sparrow-l` teacher.
 

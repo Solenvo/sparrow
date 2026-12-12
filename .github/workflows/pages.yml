@@ -1,11 +1,7 @@
 name: Deploy Docs to GitHub Pages
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "docs/**"
-      - ".github/workflows/pages.yml"
+  # The standalone site is deployed separately. Pages is a manual fallback.
   workflow_dispatch:
 
 permissions:

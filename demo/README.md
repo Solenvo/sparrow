@@ -19,9 +19,9 @@ Select a sample photo or upload your own. Choose a model, adjust the confidence 
 | `sparrow-l` | 13.67M | 45.92 | 39.82 |
 | `sparrow-scratch` | 2.79M | 38.32 | 32.73 |
 
-These are COCO val2017 reference scores at 640 × 640, using PyTorch v5 for `sparrow` and v4 for the others. The app reports prediction time on the machine running Gradio. [Model card](https://huggingface.co/AndreiBulzan/sparrow)
+These are COCO val2017 reference scores at 640 × 640, using PyTorch v5 for `sparrow` and v4 for the others. The app reports prediction time on the machine running Gradio. [Model card](https://github.com/Solenvo/sparrow/blob/main/MODEL_CARD.md)
 
-A hosted Gradio Space processes uploads on its server. For photos that must stay on your device, use the [local browser demo](https://solenvo.github.io/sparrow/#inspection) or [Sparrow Offline](https://github.com/Solenvo/sparrow/tree/main/offline).
+A hosted Gradio Space processes uploads on its server. For photos that must stay on your device, use the [browser demo linked in the README](https://github.com/Solenvo/sparrow#readme) or [Sparrow Offline](https://github.com/Solenvo/sparrow/tree/main/offline).
 
 ## Run locally
 
@@ -36,4 +36,4 @@ Open the local address printed by Gradio. The first use of each preset downloads
 
 ## Host an optional Space
 
-After `sparrow-vision` is available on PyPI, put the contents of `demo/` at the root of a Gradio Space. Include `app.py`, `requirements.txt`, this README and `examples/`. The [model repository](https://huggingface.co/AndreiBulzan/sparrow) hosts the checkpoints separately.
+After `sparrow-vision` is available on PyPI, put the contents of `demo/` at the root of a Gradio Space. Include `app.py`, `requirements.txt`, this README and `examples/`. Host the checkpoints separately in the `AndreiBulzan/sparrow` model repository.

@@ -2,7 +2,7 @@
 
 Turn a photo into transparent cutouts or a poster with the 2.72M Sparrow model. The two example photos, runtime, model and licenses fit in one HTML file.
 
-1. Download **Sparrow-Offline.zip** from [GitHub Releases](https://github.com/Solenvo/sparrow/releases).
+1. [Build Sparrow Offline](#build-from-source) or download **Sparrow-Offline.zip** from [GitHub Releases](https://github.com/Solenvo/sparrow/releases) once available.
 2. Extract the HTML file and open it in a recent desktop browser. You can disconnect before opening it.
 3. Choose **Film frame** to run the model on the bird from the launch film, or **Skatepark** to select the skater and skateboard separately. Click again to cycle through overlapping subjects.
 4. Open, paste or drop your own photo. Save the selected PNG, or use **Export options → Save all cutouts** for a ZIP of separate transparent images.

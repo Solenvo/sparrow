@@ -19,7 +19,7 @@ datasets:
 
 Sparrow detects objects in 80 COCO categories and produces a separate mask for each instance. The [code](https://github.com/Solenvo/sparrow) and all four checkpoints use the [Apache-2.0 license](LICENSE).
 
-[Try a photo locally in your browser](https://solenvo.github.io/sparrow/#inspection) · [Training and evaluation](https://github.com/Solenvo/sparrow/tree/main/reproduce) · [Checksums](weights/SHA256SUMS.txt)
+[Browser demo in the README](https://github.com/Solenvo/sparrow#readme) · [Training and evaluation](https://github.com/Solenvo/sparrow/tree/main/reproduce) · [Checksums](weights/SHA256SUMS.txt)
 
 ## Quickstart
 
