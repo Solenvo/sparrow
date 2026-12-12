@@ -53,6 +53,9 @@ _EXPLICIT_ORT_BACKENDS = frozenset(
 
 
 def _format_cpu_native_tier(isa: dict[str, bool], *, dyn_int8: bool = False) -> str:
+    from .cpu_int8_engine import native_cpu_isa
+
+    isa = native_cpu_isa(isa)
     if dyn_int8:
         if isa.get("arm64_dotprod"):
             return "cpu-int8 (C++17 Dynamic-INT8+SDOT SpinPool)"
@@ -925,7 +928,7 @@ def doctor_report(device: str = "auto") -> dict[str, Any]:
         except Exception:
             optional_pkgs[pkg] = None
 
-    from .cpu_int8_engine import find_native_cxx
+    from .cpu_int8_engine import find_native_cxx, native_cpu_isa
 
     nvcc_path = _find_nvcc()
     cxx_info = find_native_cxx()
@@ -945,7 +948,7 @@ def doctor_report(device: str = "auto") -> dict[str, Any]:
     elif dev_type == "mps":
         rec_tier = "mps-fast (Apple Silicon Metal)"
     else:
-        isa = detect_cpu_isa()
+        isa = native_cpu_isa(detect_cpu_isa())
         if isa.get("arm64") and gxx_like:
             rec_tier = "cpu-neon (C++17 FP32+NEON SpinPool, all class counts & tasks)"
         elif isa.get("avx512f") and gxx_like:

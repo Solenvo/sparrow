@@ -155,9 +155,12 @@ def test_yolo_ergonomics_crops_anonymize_and_hub_exports(tmp_path: Path) -> None
 
 
 def test_hubconf_and_huggingface_pretrained_roundtrip(tmp_path: Path) -> None:
-    import hubconf
+    import torch
 
-    m_hub = hubconf.sparrow_nano(pretrained=False, num_classes=4, device="cpu")
+    m_hub = torch.hub.load(
+        str(Path(__file__).resolve().parents[1]), "sparrow_nano",
+        source="local", pretrained=False, num_classes=4, device="cpu",
+    )
     img = Image.fromarray(np.full((160, 160, 3), 128, dtype=np.uint8))
     r_hub = m_hub.predict(img, imgsz=160, conf=0.01, quiet=True)
     assert len(r_hub) == 1

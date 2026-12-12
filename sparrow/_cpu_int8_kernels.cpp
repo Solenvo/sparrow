@@ -1494,6 +1494,7 @@ static void exec_rope_attn_omp(
     alignas(64) float kh_stack[512 * 32];
     alignas(64) float vh_stack[512 * 32];
     alignas(64) float scores_stack[512];
+    // The dynamic key/value buffers need unaligned SIMD accesses.
     std::vector<float> kh_dyn, vh_dyn, scores_dyn;
     float* kh_buf = kh_stack;
     float* vh_buf = vh_stack;
@@ -1518,16 +1519,16 @@ static void exec_rope_attn_omp(
                 const float* sk = sin_k + j * 32;
                 __m256 k0 = _mm256_loadu_ps(kp + 0),  k1 = _mm256_loadu_ps(kp + 8);
                 __m256 k2 = _mm256_loadu_ps(kp + 16), k3 = _mm256_loadu_ps(kp + 24);
-                _mm256_store_ps(kh_buf + j * 32 + 0,  _mm256_fmadd_ps(k0, _mm256_loadu_ps(ck + 0),  _mm256_mul_ps(k2, _mm256_loadu_ps(sk + 0))));
-                _mm256_store_ps(kh_buf + j * 32 + 8,  _mm256_fmadd_ps(k1, _mm256_loadu_ps(ck + 8),  _mm256_mul_ps(k3, _mm256_loadu_ps(sk + 8))));
-                _mm256_store_ps(kh_buf + j * 32 + 16, _mm256_fmadd_ps(k2, _mm256_loadu_ps(ck + 16), _mm256_mul_ps(k0, _mm256_loadu_ps(sk + 16))));
-                _mm256_store_ps(kh_buf + j * 32 + 24, _mm256_fmadd_ps(k3, _mm256_loadu_ps(ck + 24), _mm256_mul_ps(k1, _mm256_loadu_ps(sk + 24))));
+                _mm256_storeu_ps(kh_buf + j * 32 + 0,  _mm256_fmadd_ps(k0, _mm256_loadu_ps(ck + 0),  _mm256_mul_ps(k2, _mm256_loadu_ps(sk + 0))));
+                _mm256_storeu_ps(kh_buf + j * 32 + 8,  _mm256_fmadd_ps(k1, _mm256_loadu_ps(ck + 8),  _mm256_mul_ps(k3, _mm256_loadu_ps(sk + 8))));
+                _mm256_storeu_ps(kh_buf + j * 32 + 16, _mm256_fmadd_ps(k2, _mm256_loadu_ps(ck + 16), _mm256_mul_ps(k0, _mm256_loadu_ps(sk + 16))));
+                _mm256_storeu_ps(kh_buf + j * 32 + 24, _mm256_fmadd_ps(k3, _mm256_loadu_ps(ck + 24), _mm256_mul_ps(k1, _mm256_loadu_ps(sk + 24))));
 
                 const float* vp = V_in + j * D + h * 32;
-                _mm256_store_ps(vh_buf + j * 32 + 0,  _mm256_loadu_ps(vp + 0));
-                _mm256_store_ps(vh_buf + j * 32 + 8,  _mm256_loadu_ps(vp + 8));
-                _mm256_store_ps(vh_buf + j * 32 + 16, _mm256_loadu_ps(vp + 16));
-                _mm256_store_ps(vh_buf + j * 32 + 24, _mm256_loadu_ps(vp + 24));
+                _mm256_storeu_ps(vh_buf + j * 32 + 0,  _mm256_loadu_ps(vp + 0));
+                _mm256_storeu_ps(vh_buf + j * 32 + 8,  _mm256_loadu_ps(vp + 8));
+                _mm256_storeu_ps(vh_buf + j * 32 + 16, _mm256_loadu_ps(vp + 16));
+                _mm256_storeu_ps(vh_buf + j * 32 + 24, _mm256_loadu_ps(vp + 24));
             }
         }
         {
@@ -1544,10 +1545,10 @@ static void exec_rope_attn_omp(
             float smax = -1.0e30f;
             for (int j = 0; j < HkWk; ++j) {
                 const float* kj = kh_buf + j * 32;
-                __m256 dp = _mm256_mul_ps(rq0, _mm256_load_ps(kj + 0));
-                dp = _mm256_fmadd_ps(rq1, _mm256_load_ps(kj + 8), dp);
-                dp = _mm256_fmadd_ps(rq2, _mm256_load_ps(kj + 16), dp);
-                dp = _mm256_fmadd_ps(rq3, _mm256_load_ps(kj + 24), dp);
+                __m256 dp = _mm256_mul_ps(rq0, _mm256_loadu_ps(kj + 0));
+                dp = _mm256_fmadd_ps(rq1, _mm256_loadu_ps(kj + 8), dp);
+                dp = _mm256_fmadd_ps(rq2, _mm256_loadu_ps(kj + 16), dp);
+                dp = _mm256_fmadd_ps(rq3, _mm256_loadu_ps(kj + 24), dp);
                 float sc = hsum256_ps(dp);
                 scores[j] = sc;
                 if (sc > smax) smax = sc;
@@ -1573,10 +1574,10 @@ static void exec_rope_attn_omp(
             for (int jj = 0; jj < HkWk; ++jj) {
                 __m256 w = _mm256_set1_ps(scores[jj] * inv_sum);
                 const float* vj = vh_buf + jj * 32;
-                o0 = _mm256_fmadd_ps(w, _mm256_load_ps(vj + 0), o0);
-                o1 = _mm256_fmadd_ps(w, _mm256_load_ps(vj + 8), o1);
-                o2 = _mm256_fmadd_ps(w, _mm256_load_ps(vj + 16), o2);
-                o3 = _mm256_fmadd_ps(w, _mm256_load_ps(vj + 24), o3);
+                o0 = _mm256_fmadd_ps(w, _mm256_loadu_ps(vj + 0), o0);
+                o1 = _mm256_fmadd_ps(w, _mm256_loadu_ps(vj + 8), o1);
+                o2 = _mm256_fmadd_ps(w, _mm256_loadu_ps(vj + 16), o2);
+                o3 = _mm256_fmadd_ps(w, _mm256_loadu_ps(vj + 24), o3);
             }
             uint8_t* dst = Val_u8 + i * D + h * 32;
             _mm_storeu_si128((__m128i*)(dst + 0),  quant_pack16_u8(o0, o1, v_inv_s, v_zp));
@@ -3508,8 +3509,8 @@ static inline void rope_softmax_and_val(
     for (int jj = 0; jj < HkWk; ++jj) {
         __m512 w = _mm512_set1_ps(scores[jj] * inv_sum);
         const float* vj = vh_buf + jj * 32;
-        o0 = _mm512_fmadd_ps(w, _mm512_load_ps(vj + 0), o0);
-        o1 = _mm512_fmadd_ps(w, _mm512_load_ps(vj + 16), o1);
+        o0 = _mm512_fmadd_ps(w, _mm512_loadu_ps(vj + 0), o0);
+        o1 = _mm512_fmadd_ps(w, _mm512_loadu_ps(vj + 16), o1);
     }
     _mm512_storeu_ps(dst + 0,  o0);
     _mm512_storeu_ps(dst + 16, o1);
@@ -3574,10 +3575,10 @@ static inline void rope_softmax_and_val(
     for (int jj = 0; jj < HkWk; ++jj) {
         __m256 w = _mm256_set1_ps(scores[jj] * inv_sum);
         const float* vj = vh_buf + jj * 32;
-        o0 = _mm256_fmadd_ps(w, _mm256_load_ps(vj + 0), o0);
-        o1 = _mm256_fmadd_ps(w, _mm256_load_ps(vj + 8), o1);
-        o2 = _mm256_fmadd_ps(w, _mm256_load_ps(vj + 16), o2);
-        o3 = _mm256_fmadd_ps(w, _mm256_load_ps(vj + 24), o3);
+        o0 = _mm256_fmadd_ps(w, _mm256_loadu_ps(vj + 0), o0);
+        o1 = _mm256_fmadd_ps(w, _mm256_loadu_ps(vj + 8), o1);
+        o2 = _mm256_fmadd_ps(w, _mm256_loadu_ps(vj + 16), o2);
+        o3 = _mm256_fmadd_ps(w, _mm256_loadu_ps(vj + 24), o3);
     }
     _mm256_storeu_ps(dst + 0,  o0);
     _mm256_storeu_ps(dst + 8,  o1);
@@ -3632,6 +3633,7 @@ static void exec_rope_attn_f32_omp(
     alignas(64) float vh_stack[512 * 32];
     alignas(64) float scores0_stack[528];
     alignas(64) float scores1_stack[528];
+    // std::vector<float> need not have the stack buffers' 32/64-byte alignment.
     std::vector<float> kh_dyn, vh_dyn, scores0_dyn, scores1_dyn;
     float* kh_pack = kh_pack_stack;
     float* vh_buf = vh_stack;
@@ -3672,10 +3674,10 @@ static void exec_rope_attn_f32_omp(
                 for (int d = 0; d < 32; ++d) kd[d * ROPE_VK] = rot_k[d];
 
                 const float* vp = V_in + j * D + h * 32;
-                _mm256_store_ps(vh_buf + j * 32 + 0,  _mm256_loadu_ps(vp + 0));
-                _mm256_store_ps(vh_buf + j * 32 + 8,  _mm256_loadu_ps(vp + 8));
-                _mm256_store_ps(vh_buf + j * 32 + 16, _mm256_loadu_ps(vp + 16));
-                _mm256_store_ps(vh_buf + j * 32 + 24, _mm256_loadu_ps(vp + 24));
+                _mm256_storeu_ps(vh_buf + j * 32 + 0,  _mm256_loadu_ps(vp + 0));
+                _mm256_storeu_ps(vh_buf + j * 32 + 8,  _mm256_loadu_ps(vp + 8));
+                _mm256_storeu_ps(vh_buf + j * 32 + 16, _mm256_loadu_ps(vp + 16));
+                _mm256_storeu_ps(vh_buf + j * 32 + 24, _mm256_loadu_ps(vp + 24));
             }
         }
 

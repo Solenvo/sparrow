@@ -19,7 +19,8 @@ When you initialize `Sparrow("sparrow", device="auto", backend="auto")`, `sparro
    - **Requirements**: macOS with Apple Silicon (`M1 / M2 / M3 / M4`). Folds all `BatchNorm2d` and `RepDWConv` branches in exact `float64` on CPU before running native Metal (`mps`).
 5. **`cpu-avx2` / `cpu-neon` / `cpu-int8`**:
    - **Requirements**: `x86_64` (`AVX2 + F16C`, optional `AVX-VNNI`/`AVX-512`) or `ARM64` (`NEON`, optional `FP16`/`SDOT` on Apple Silicon & Raspberry Pi) with `g++`, `clang++`, or Windows `MSVC` (`cl.exe`).
-   - **Universal coverage**: Accelerates **all custom class counts (`1..1,000+`)** and **both `task="detect"` and `task="segment"`** (lossless FP32/F16C by default, scoring **`39.45%` Box / `34.20%` Mask AP** on `COCO val2017` at `34.1 ms` 4-core / `24.3 ms` 8-core `p50`; opt-in zero-calibration dynamic W8A8 via `backend="cpu-int8"`), with runtime ISA checks so `SIGILL` crashes never occur.
+   - **Universal coverage**: Accelerates **all custom class counts (`1..1,000+`)** and **both `task="detect"` and `task="segment"`** (lossless FP32/F16C by default, scoring **`39.45%` Box / `34.20%` Mask AP** on `COCO val2017` at `34.1 ms` 4-core / `24.3 ms` 8-core `p50`; opt-in zero-calibration dynamic W8A8 via `backend="cpu-int8"`).
+   - On Windows with MinGW, Sparrow targets AVX2 on AVX-512 hosts to avoid a native inference crash. The CPU feature list in `sparrow doctor` describes the hardware. The engine tier shows the selected target.
 6. **`onnxruntime` / `cpu-pytorch`**:
    - Seamless fallback on systems without a C++ compiler (`onnxruntime` multi-threaded `MLAS` / `OpenVINO` / `DirectML` / `CoreML`) or `ARM64` CPU.
    - **Qualcomm QNN NPU support**: Pass `backend="qnn"` (or run on Windows/Linux ARM64 with `onnxruntime-qnn` installed) to target `QNNExecutionProvider`. Sparrow automatically locates `QnnHtp.dll` on Windows ARM64 when available and falls back safely to `CPUExecutionProvider` if hardware EP initialization fails.
