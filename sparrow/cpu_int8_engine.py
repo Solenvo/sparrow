@@ -308,26 +308,12 @@ def find_native_cxx() -> tuple[str, str, str | None] | None:
     return None
 
 
-def native_cpu_isa(hardware: dict[str, bool]) -> dict[str, bool]:
-    """Return the instruction set selected for the native build and its diagnostics."""
-    if os.name == "nt" and hardware.get("avx512f") and hardware.get("avx2"):
-        compiler = find_native_cxx()
-        if compiler and compiler[0] == "gnu":
-            # MinGW's AVX-512 build can fault inside multithreaded inference.
-            # Keep the native AVX2 kernels and avoid reusing the wider DLL.
-            return dict(
-                hardware, avx512f=False, avx512bw=False, avx512_vnni=False,
-                avx_vnni=False, mingw_avx2=True,
-            )
-    return hardware
-
-
 def _load_cpu_int8_lib() -> ctypes.CDLL:
     import platform
     import sys
     from .utils import default_cache_dir, detect_cpu_isa
 
-    isa = native_cpu_isa(detect_cpu_isa())
+    isa = detect_cpu_isa()
     if not (isa.get("x86_64") or isa.get("arm64")):
         raise RuntimeError("Native C++ CPU engine requires an x86_64 or ARM64 CPU.")
     cxx_info = find_native_cxx()
@@ -348,10 +334,6 @@ def _load_cpu_int8_lib() -> ctypes.CDLL:
             vnni_tag = "avx512" if isa.get("avx512f") else "avx2"
             isa_tag = f"x86_{proc_clean}_{vnni_tag}"
             flag_candidates = ([["/arch:AVX512"]] if isa.get("avx512f") else []) + [["/arch:AVX2"]]
-    elif isa.get("mingw_avx2"):
-        # -march=native would implicitly re-enable AVX-512 on these hosts.
-        isa_tag = "x86_mingw_avx2"
-        flag_candidates = [["-mavx2", "-mfma", "-mf16c", "-funroll-loops"]]
     elif isa.get("arm64"):
         isa_tag = (
             "arm64_dotprod"
@@ -401,6 +383,11 @@ def _load_cpu_int8_lib() -> ctypes.CDLL:
             ),
             ["-mavx2", "-mfma", "-mf16c", "-funroll-loops"],
         ]
+    if os.name == "nt" and cxx_kind == "gnu" and isa.get("x86_64") and "clang" not in Path(cxx).stem.lower():
+        # MinGW GCC can spill YMM/ZMM registers with aligned moves on a
+        # 16-byte Win64 stack. Keep the CPU's SIMD width and tolerate that alignment.
+        flag_candidates = [flags + ["-Wa,-muse-unaligned-vector-move"] for flags in flag_candidates]
+        isa_tag += "_unaligned"
     digest = hashlib.sha1(
         src_bytes + f"{sys.platform}|{cxx_kind}|{isa_tag}|v5_l2_nano_x2048_mt".encode("ascii")
     ).hexdigest()[:16]
@@ -541,6 +528,14 @@ def _load_cpu_int8_lib() -> ctypes.CDLL:
         ctypes.c_int32,
     ]
     lib.sparrow_cpu_int8_infer.restype = ctypes.c_int32
+    if os.name == "nt":
+        # Windows can terminate worker threads before the DLL's static
+        # destructors run. Join them while the Python runtime is still alive.
+        import atexit
+
+        lib.sparrow_cpu_stop_workers.argtypes = []
+        lib.sparrow_cpu_stop_workers.restype = None
+        atexit.register(lib.sparrow_cpu_stop_workers)
     _LIB_CACHE[digest] = lib
     return lib
 

@@ -101,7 +101,8 @@ def pack_and_pin_model_weights_in_l2(
     for p in model.parameters():
         if p.is_cuda and p.numel() > 0 and p.data_ptr() not in seen_ptrs and p.is_contiguous():
             seen_ptrs.add(p.data_ptr())
-            tensors.append(p.data)
+            # set_ must rebind the actual parameter, not a temporary .data alias.
+            tensors.append(p)
     for b in model.buffers():
         if b.is_cuda and b.numel() > 0 and b.data_ptr() not in seen_ptrs and b.is_contiguous():
             seen_ptrs.add(b.data_ptr())
@@ -124,11 +125,15 @@ def pack_and_pin_model_weights_in_l2(
     total_bytes = sum(((t.numel() * t.element_size() + 255) // 256) * 256 for t in tensors)
     slab = torch.empty((total_bytes,), device=tensors[0].device, dtype=torch.uint8)
     off = 0
-    with torch.no_grad():
+    # Warm-up caches can be inference tensors. Their storage can only be
+    # rebound inside inference mode, even when the caller uses no_grad.
+    with torch.inference_mode():
         for t in tensors:
             nbytes = t.numel() * t.element_size()
             view_u8 = slab[off : off + nbytes]
-            typed_view = view_u8.view(t.dtype).reshape(t.shape)
+            # A contiguous 1x1 or depthwise convolution can also be channels-last.
+            # Preserve singleton strides so packing doesn't change CUDA dispatch.
+            typed_view = view_u8.view(t.dtype).as_strided(t.shape, t.stride())
             typed_view.copy_(t)
             t.set_(typed_view.untyped_storage(), typed_view.storage_offset(), typed_view.shape, typed_view.stride())
             off += ((nbytes + 255) // 256) * 256

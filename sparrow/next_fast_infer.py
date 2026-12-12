@@ -6546,6 +6546,7 @@ class CUDAGraphRunner:
             self._weight_slab, self.pinned_l2_bytes = pack_and_pin_model_weights_in_l2(
                 self.model, stream=torch.cuda.current_stream(self.dev), dev_idx=dev_idx
             )
+            s.wait_stream(torch.cuda.current_stream(self.dev))
             with torch.cuda.stream(s), torch.inference_mode():
                 if fp16 and not use_native_half:
                     with torch.autocast("cuda", dtype=torch.float16):
@@ -6672,6 +6673,7 @@ class HyperTTARunner(nn.Module):
         if self.m768 is not None:
             self._slab768, _ = pack_and_pin_model_weights_in_l2(self.m768, stream=torch.cuda.current_stream())
 
+        s.wait_stream(torch.cuda.current_stream())
         with torch.cuda.stream(s), torch.inference_mode():
             _ = self._run_fn()
         torch.cuda.current_stream().wait_stream(s)

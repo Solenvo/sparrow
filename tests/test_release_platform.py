@@ -582,6 +582,9 @@ def test_cpu_native_engine_sparrow_l_sparrow_nano_and_high_res():
     demo_jpg = next((repo_root / "demo" / "examples").glob("*.jpg"), None)
     sample_im = Image.open(demo_jpg).convert("RGB") if demo_jpg else Image.new("RGB", (640, 480), (120, 130, 140))
     r_l_auto = sp_l_auto.predict(sample_im, imgsz=640, conf=0.38, iou=0.60, quiet=True)[0]
+    if has_native:
+        # Exercise the wide 128-channel border path even on a checkout without weights.
+        assert sp_l_auto.engine._cpu_float_engines
     if has_l_weights and demo_jpg is not None and has_native:
         from sparrow.evaluator import _box_iou_matrix_np
 

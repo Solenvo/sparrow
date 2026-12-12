@@ -18,6 +18,26 @@ from sparrow.next_fast_infer import (
 from sparrow.next_model import NextConfig, SparrowNext
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA storage packing")
+def test_pack_cuda_weights_rebinds_parameters_and_inference_cache():
+    from sparrow.cuda_hyper_tail import pack_and_pin_model_weights_in_l2
+
+    model = nn.Conv2d(8, 4, 1, device="cuda").to(memory_format=torch.channels_last).eval()
+    strides = model.weight.stride()
+    model.register_buffer("offset", torch.arange(4, device="cuda"))
+    with torch.inference_mode():
+        cached = model.weight.half()
+        model._typed_cache = {"half": (cached,)}
+    original = [t.detach().clone() for t in (model.weight, model.bias, model.offset, cached)]
+    slab, _ = pack_and_pin_model_weights_in_l2(model)
+    assert slab is not None
+    assert model.weight.stride() == strides
+    for t, expected in zip((model.weight, model.bias, model.offset, cached), original):
+        assert t.untyped_storage().data_ptr() == slab.data_ptr()
+        assert (t.data_ptr() - slab.data_ptr()) % 256 == 0
+        assert torch.equal(t, expected)
+
+
 def _randomize_zero_init_heads(model: SparrowNext):
     with torch.no_grad():
         for m in model.modules():

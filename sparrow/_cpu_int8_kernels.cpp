@@ -170,6 +170,19 @@ static inline int32x4_t sparrow_vdotq_laneq_s32(int32x4_t acc, int8x16_t w, int8
 
 namespace {
 
+// Keep common channel counts on the stack. Wider layers need one full
+// receptive field per pixel in the tile, including the border path.
+template <typename T, size_t N>
+struct ConvPatch {
+    alignas(64) T local[N];
+    std::vector<T> wide;
+    T* data(size_t count) {
+        if (count <= N) return local;
+        wide.resize(count);
+        return wide.data();
+    }
+};
+
 #ifdef __linux__
 static const std::vector<int>& get_pcore_cpu_order() {
     static std::vector<int> order = []() {
@@ -266,6 +279,11 @@ struct alignas(64) SpinBarrier {
 class WorkerTeam {
 public:
     ~WorkerTeam() { shutdown(); }
+
+    void close() {
+        std::lock_guard<std::mutex> call_lk(call_mtx_);
+        shutdown();
+    }
 
     template <typename Fn>
     void run(int nth, Fn& fn) {
@@ -1059,7 +1077,7 @@ static void exec_pw_vnni_omp(
     bar.wait();
 }
 
-// 3. 3x3 Dense VNNI Conv (stem[1] s=2 and PartialRepBlock.spatial s=1, C_in <= 64)
+// 3. 3x3 Dense VNNI Conv (stem[1] s=2 and PartialRepBlock.spatial s=1)
 static void exec_conv3x3_vnni_omp(
     const OpDesc& op, const uint8_t* blob, uint8_t* arena,
     int tid, int nth, SpinBarrier& bar
@@ -1074,7 +1092,8 @@ static void exec_conv3x3_vnni_omp(
     uint8_t* Y = arena + op.dst_off;
     const uint8_t zp_u8 = (uint8_t)op.x_zp;
 
-    alignas(64) uint8_t patch[6 * 9 * 64];
+    ConvPatch<uint8_t, 6 * 9 * 64> scratch;
+    uint8_t* patch = scratch.data(6u * K_tot);
 
     int t0, t1;
     split_range((M + 5) / 6, tid, nth, t0, t1);
@@ -1122,7 +1141,8 @@ static void exec_conv2x2_s2_vnni_omp(
     const uint8_t* X = arena + op.src_off;
     uint8_t* Y = arena + op.dst_off;
 
-    alignas(64) uint8_t patch[6 * 128];
+    ConvPatch<uint8_t, 6 * 128> scratch;
+    uint8_t* patch = scratch.data(6u * K_tot);
 
     int t0, t1;
     split_range((M + 5) / 6, tid, nth, t0, t1);
@@ -2726,7 +2746,8 @@ static void exec_conv3x3_f16c_omp(
 #endif
     }
 
-    alignas(64) float patch1[9 * 64];
+    ConvPatch<float, 9 * 64> scratch;
+    float* patch1 = scratch.data(K_tot);
     auto run_border_px = [&](int oy, int ox) {
         const int iy0 = oy * st - 1, ix0 = ox * st - 1;
         for (int ky = 0; ky < 3; ++ky) {
@@ -2969,7 +2990,8 @@ static void exec_conv2x2_s2_f16c_omp(
 #endif
     }
 
-    alignas(64) float patch1[4 * 64];
+    ConvPatch<float, 4 * 64> scratch;
+    float* patch1 = scratch.data(K_tot);
     for (int oy = oy0; oy < oy1; ++oy) {
         for (int ox = ox_interior_end; ox < W_out; ++ox) {
             const float* r0 = X + ((oy * 2 + 0) * W_in + ox * 2) * xs;
@@ -5368,6 +5390,10 @@ static void decode_one_roi_mask(
 #else
 #define SPARROW_API extern "C" __attribute__((visibility("default")))
 #endif
+
+SPARROW_API void sparrow_cpu_stop_workers() {
+    g_worker_team.close();
+}
 
 SPARROW_API int32_t sparrow_cpu_int8_infer(
     const OpDesc* ops,

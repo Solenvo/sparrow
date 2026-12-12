@@ -16,26 +16,6 @@ from sparrow.next_model import NextConfig, SparrowNext
 from sparrow.utils import detect_cpu_isa
 
 
-def test_mingw_avx512_uses_and_reports_avx2(monkeypatch):
-    from types import SimpleNamespace
-
-    import sparrow.cpu_int8_engine as native
-    from sparrow.backends import _format_cpu_native_tier
-
-    hardware = dict(x86_64=True, avx2=True, avx512f=True, avx512bw=True, avx512_vnni=True)
-    monkeypatch.setattr(native, "os", SimpleNamespace(name="nt"))
-    monkeypatch.setattr(native, "find_native_cxx", lambda: ("gnu", "g++.exe", None))
-    target = native.native_cpu_isa(hardware)
-    assert target["mingw_avx2"] and target["avx2"]
-    assert not any(target[k] for k in ("avx512f", "avx512bw", "avx512_vnni"))
-    assert "AVX2" in _format_cpu_native_tier(hardware)
-    assert "AVX2" in _format_cpu_native_tier(hardware, dyn_int8=True)
-
-    monkeypatch.setattr(native, "find_native_cxx", lambda: ("msvc", "cl.exe", None))
-    assert "AVX-512" in _format_cpu_native_tier(hardware)
-    assert hardware["avx512f"]
-
-
 def test_cpu_int8_engine_build_and_end_to_end_shapes():
     if find_native_cxx() is None:
         pytest.skip("No native C++17 compiler installed")
