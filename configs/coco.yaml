@@ -1,0 +1,9 @@
+# Paths resolve relative to this file. Prepare with:
+#   python reproduce/prepare_coco2017.py --archives data/coco --cache data/coco-full --output data/coco-full
+path: ../data/coco-full
+train:
+  images: train2017
+  annotations: instances_train.json
+val:
+  images: val2017
+  annotations: instances_val.json

@@ -1,0 +1,838 @@
+{
+  "hardware": {
+    "python": "3.13.16",
+    "torch": "2.14.1+cu130",
+    "os": "Linux",
+    "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+    "machine": "x86_64",
+    "device": "cuda",
+    "cpu": "AMD EPYC 9B45",
+    "logical_cpus": 48,
+    "cpu_threads": 1,
+    "cpu_isa": [
+      "x86_64",
+      "avx2",
+      "fma",
+      "f16c",
+      "avx_vnni",
+      "avx512_vnni"
+    ],
+    "cuda_runtime": "13.0",
+    "rocm_runtime": null,
+    "mps_available": false,
+    "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+    "capability": [
+      12,
+      0
+    ],
+    "vram_mib": 97250,
+    "gpu_vendor": "NVIDIA (CUDA)"
+  },
+  "recommended_backend": "cuda-turbo (Silicon-Turbo v6.5 CUDAGraph + L2 Pinning)",
+  "started_at": "2026-11-21T12:17:17Z",
+  "benchmarks": {
+    "dsb2018_nuclei": {
+      "key": "dsb2018_nuclei",
+      "title": "DSB2018 Cell Nuclei (BBBC038)",
+      "domain": "Biomedical Microscopy (1 cls, dense touching cells)",
+      "task": "segment",
+      "epochs": 45,
+      "batch": 16,
+      "imgsz": 640,
+      "sparrow_train_sec": 0.0,
+      "yolo11n_train_sec": 137.8,
+      "sparrow_standard": {
+        "bbox": {
+          "mAP50_95": 60.02,
+          "mAP50": 79.74,
+          "mAP75": 66.59,
+          "AP_s": 57.67,
+          "AP_m": 86.28,
+          "AP_l": 0.0
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 89.75,
+          "mAP50_95": 67.71
+        },
+        "F1_50": 87.94,
+        "Precision_F1": 91.25,
+        "Recall_F1": 84.87,
+        "segm": {
+          "mAP50_95": 54.18,
+          "mAP50": 77.79,
+          "mAP75": 60.62,
+          "AP_s": 51.3,
+          "AP_m": 83.4,
+          "AP_l": 0.0
+        },
+        "bbox_maxdet300": {
+          "mAP50_95": null,
+          "mAP50": 88.79,
+          "mAP75": 73.49,
+          "AP_s": 64.48,
+          "AP_m": 86.64,
+          "AP_l": 0.0,
+          "note": "mAP50_95 omitted (null) where COCOeval default maxDets[2]=100 returned -1 sentinel on 300-det sweep"
+        },
+        "segm_maxdet300": {
+          "mAP50_95": null,
+          "mAP50": 86.16,
+          "mAP75": 66.63,
+          "AP_s": 57.27,
+          "AP_m": 83.93,
+          "AP_l": 0.0,
+          "note": "mAP50_95 omitted (null) where COCOeval default maxDets[2]=100 returned -1 sentinel on 300-det sweep"
+        },
+        "deployed_params": 2672922,
+        "backend": "cuda-triton-graph",
+        "ms_per_image": 30.82,
+        "fps": 32.4
+      },
+      "sparrow_multiscale": null,
+      "yolo11n_standard": {
+        "bbox": {
+          "mAP50_95": 51.83,
+          "mAP50": 78.35,
+          "mAP75": 59.24,
+          "AP_s": 49.08,
+          "AP_m": 78.36,
+          "AP_l": 0.0
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 89.2,
+          "mAP50_95": 59.64
+        },
+        "F1_50": 87.3,
+        "Precision_F1": 92.34,
+        "Recall_F1": 82.77,
+        "segm": {
+          "mAP50_95": 49.69,
+          "mAP50": 76.29,
+          "mAP75": 56.16,
+          "AP_s": 46.56,
+          "AP_m": 80.92,
+          "AP_l": 0.0
+        },
+        "bbox_maxdet300": {
+          "mAP50_95": null,
+          "mAP50": 87.82,
+          "mAP75": 65.72,
+          "AP_s": 55.45,
+          "AP_m": 78.45,
+          "AP_l": 0.0,
+          "note": "mAP50_95 omitted (null) where COCOeval default maxDets[2]=100 returned -1 sentinel on 300-det sweep"
+        },
+        "segm_maxdet300": {
+          "mAP50_95": null,
+          "mAP50": 84.99,
+          "mAP75": 61.48,
+          "AP_s": 51.96,
+          "AP_m": 81.19,
+          "AP_l": 0.0,
+          "note": "mAP50_95 omitted (null) where COCOeval default maxDets[2]=100 returned -1 sentinel on 300-det sweep"
+        },
+        "deployed_params": 2849467,
+        "ms_per_image": 19.92,
+        "fps": 50.2
+      },
+      "yolo26n_standard": {
+        "bbox": {
+          "mAP50_95": 52.75,
+          "mAP50": 76.93,
+          "mAP75": 60.19,
+          "AP_s": 50.19,
+          "AP_m": 79.59,
+          "AP_l": 0.0
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 87.39,
+          "mAP50_95": 60.94
+        },
+        "F1_50": 86.36,
+        "Precision_F1": 93.27,
+        "Recall_F1": 80.4,
+        "segm": {
+          "mAP50_95": 47.3,
+          "mAP50": 75.19,
+          "mAP75": 53.63,
+          "AP_s": 43.92,
+          "AP_m": 78.98,
+          "AP_l": 0.0
+        },
+        "bbox_maxdet300": {
+          "mAP50_95": 58.27,
+          "mAP50": 85.56,
+          "mAP75": 66.36,
+          "AP_s": 56.27,
+          "AP_m": 79.8,
+          "AP_l": 0.0
+        },
+        "segm_maxdet300": {
+          "mAP50_95": 51.66,
+          "mAP50": 83.11,
+          "mAP75": 58.52,
+          "AP_s": 48.72,
+          "AP_m": 79.12,
+          "AP_l": 0.0
+        },
+        "deployed_params": 2703783,
+        "ms_per_image": 57.05,
+        "fps": 17.5,
+        "train_sec": 460.0
+      },
+      "maskrcnn_r50_v2": {
+        "bbox": {
+          "mAP50_95": 55.04,
+          "mAP50": 76.86,
+          "mAP75": 61.84,
+          "AP_s": 52.21,
+          "AP_m": 83.25,
+          "AP_l": 0.0
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 86.62,
+          "mAP50_95": 63.78
+        },
+        "F1_50": 86.73,
+        "Precision_F1": 92.19,
+        "Recall_F1": 81.88,
+        "segm": {
+          "mAP50_95": 43.95,
+          "mAP50": 74.72,
+          "mAP75": 45.57,
+          "AP_s": 40.19,
+          "AP_m": 80.92,
+          "AP_l": 0.0
+        },
+        "bbox_maxdet300": {
+          "mAP50_95": 59.48,
+          "mAP50": 83.36,
+          "mAP75": 67.28,
+          "AP_s": 56.92,
+          "AP_m": 83.33,
+          "AP_l": 0.0
+        },
+        "segm_maxdet300": {
+          "mAP50_95": 47.61,
+          "mAP50": 80.6,
+          "mAP75": 49.67,
+          "AP_s": 44.14,
+          "AP_m": 81.15,
+          "AP_l": 0.0
+        },
+        "deployed_params": 45880411,
+        "imgsz": 640,
+        "ms_per_image": 197.05,
+        "fps": 5.1,
+        "train_sec": 1068.8
+      }
+    },
+    "kvasir_seg": {
+      "key": "kvasir_seg",
+      "title": "Kvasir-SEG Polyps",
+      "domain": "Clinical GI Endoscopy (1 cls, subtle mucosal borders)",
+      "task": "segment",
+      "epochs": 35,
+      "batch": 16,
+      "imgsz": 640,
+      "sparrow_train_sec": 300.2,
+      "yolo11n_train_sec": 78.7,
+      "sparrow_standard": {
+        "bbox": {
+          "mAP50_95": 79.42,
+          "mAP50": 93.77,
+          "mAP75": 86.89,
+          "AP_s": 0.0,
+          "AP_m": 57.5,
+          "AP_l": 82.02
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 94.13,
+          "mAP50_95": 79.68
+        },
+        "F1_50": 89.0,
+        "Precision_F1": 92.08,
+        "Recall_F1": 86.11,
+        "segm": {
+          "mAP50_95": 78.16,
+          "mAP50": 93.92,
+          "mAP75": 85.73,
+          "AP_s": 0.0,
+          "AP_m": 49.71,
+          "AP_l": 80.46
+        },
+        "deployed_params": 2672922,
+        "backend": "cuda-triton-graph",
+        "ms_per_image": 63.62,
+        "fps": 15.7
+      },
+      "sparrow_multiscale": null,
+      "yolo11n_standard": {
+        "bbox": {
+          "mAP50_95": 73.71,
+          "mAP50": 90.99,
+          "mAP75": 80.74,
+          "AP_s": 0.0,
+          "AP_m": 51.84,
+          "AP_l": 76.12
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 91.5,
+          "mAP50_95": 75.06
+        },
+        "F1_50": 86.67,
+        "Precision_F1": 89.22,
+        "Recall_F1": 84.26,
+        "segm": {
+          "mAP50_95": 72.41,
+          "mAP50": 91.4,
+          "mAP75": 81.07,
+          "AP_s": 0.0,
+          "AP_m": 44.8,
+          "AP_l": 75.07
+        },
+        "deployed_params": 2849467,
+        "ms_per_image": 8.65,
+        "fps": 115.6
+      },
+      "yolo26n_standard": {
+        "bbox": {
+          "mAP50_95": 74.97,
+          "mAP50": 93.72,
+          "mAP75": 82.87,
+          "AP_s": 0.0,
+          "AP_m": 56.15,
+          "AP_l": 76.95
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 94.15,
+          "mAP50_95": 76.01
+        },
+        "F1_50": 87.11,
+        "Precision_F1": 83.76,
+        "Recall_F1": 90.74,
+        "segm": {
+          "mAP50_95": 74.75,
+          "mAP50": 92.91,
+          "mAP75": 84.51,
+          "AP_s": 0.0,
+          "AP_m": 50.3,
+          "AP_l": 77.15
+        },
+        "deployed_params": 2703783,
+        "ms_per_image": 24.58,
+        "fps": 40.7,
+        "train_sec": 387.2
+      },
+      "maskrcnn_r50_v2": {
+        "bbox": {
+          "mAP50_95": 76.46,
+          "mAP50": 92.82,
+          "mAP75": 85.4,
+          "AP_s": 0.0,
+          "AP_m": 49.13,
+          "AP_l": 79.24
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 93.78,
+          "mAP50_95": 79.21
+        },
+        "F1_50": 85.59,
+        "Precision_F1": 83.33,
+        "Recall_F1": 87.96,
+        "segm": {
+          "mAP50_95": 74.91,
+          "mAP50": 93.0,
+          "mAP75": 83.98,
+          "AP_s": 0.0,
+          "AP_m": 46.24,
+          "AP_l": 77.67
+        },
+        "deployed_params": 45880411,
+        "imgsz": 640,
+        "ms_per_image": 35.79,
+        "fps": 27.9,
+        "train_sec": 813.3
+      }
+    },
+    "deeppcb": {
+      "key": "deeppcb",
+      "title": "DeepPCB Trace Defects",
+      "domain": "Electronics AOI Copper Traces (6 tiny defect classes)",
+      "task": "detect",
+      "epochs": 35,
+      "batch": 32,
+      "imgsz": 640,
+      "sparrow_train_sec": 199.9,
+      "yolo11n_train_sec": 50.1,
+      "sparrow_standard": {
+        "bbox": {
+          "mAP50_95": 74.88,
+          "mAP50": 95.44,
+          "mAP75": 88.94,
+          "AP_s": 74.21,
+          "AP_m": 75.71,
+          "AP_l": 80.0
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 95.95,
+          "mAP50_95": 75.74
+        },
+        "F1_50": 92.93,
+        "Precision_F1": 92.33,
+        "Recall_F1": 93.54,
+        "deployed_params": 2654755,
+        "backend": "cuda-triton-graph",
+        "ms_per_image": 4.65,
+        "fps": 214.8
+      },
+      "sparrow_multiscale": {
+        "bbox": {
+          "mAP50_95": 76.7,
+          "mAP50": 97.27,
+          "mAP75": 90.08,
+          "AP_s": 74.8,
+          "AP_m": 77.94,
+          "AP_l": 80.0
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 97.66,
+          "mAP50_95": 77.75
+        },
+        "F1_50": 94.98,
+        "Precision_F1": 95.03,
+        "Recall_F1": 94.94,
+        "deployed_params": 2654755,
+        "backend": "cuda-eager",
+        "ms_per_image": 109.79,
+        "fps": 9.1
+      },
+      "yolo11n_standard": {
+        "bbox": {
+          "mAP50_95": 76.02,
+          "mAP50": 97.03,
+          "mAP75": 90.62,
+          "AP_s": 76.11,
+          "AP_m": 76.28,
+          "AP_l": 75.0
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 97.62,
+          "mAP50_95": 77.21
+        },
+        "F1_50": 95.16,
+        "Precision_F1": 96.07,
+        "Recall_F1": 94.27,
+        "deployed_params": 2598266,
+        "ms_per_image": 4.58,
+        "fps": 218.4
+      },
+      "yolo26n_standard": {
+        "bbox": {
+          "mAP50_95": 73.11,
+          "mAP50": 96.08,
+          "mAP75": 87.01,
+          "AP_s": 71.84,
+          "AP_m": 74.04,
+          "AP_l": 80.0
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 96.65,
+          "mAP50_95": 73.93
+        },
+        "F1_50": 93.58,
+        "Precision_F1": 94.83,
+        "Recall_F1": 92.36,
+        "deployed_params": 2390950,
+        "ms_per_image": 16.6,
+        "fps": 60.2,
+        "train_sec": 172.3
+      },
+      "effdet_d0": {
+        "bbox": {
+          "mAP50_95": 73.6,
+          "mAP50": 95.38,
+          "mAP75": 86.27,
+          "AP_s": 71.65,
+          "AP_m": 75.08,
+          "AP_l": 70.0
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 95.86,
+          "mAP50_95": 74.13
+        },
+        "F1_50": 93.12,
+        "Precision_F1": 92.25,
+        "Recall_F1": 94.01,
+        "deployed_params": 3830927,
+        "imgsz": 512,
+        "ms_per_image": 43.29,
+        "fps": 23.1,
+        "train_sec": 697.8
+      },
+      "ssdlite_mbv3": {
+        "bbox": {
+          "mAP50_95": 22.66,
+          "mAP50": 58.6,
+          "mAP75": 10.72,
+          "AP_s": 19.53,
+          "AP_m": 24.46,
+          "AP_l": 50.0
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 58.77,
+          "mAP50_95": 22.74
+        },
+        "F1_50": 61.22,
+        "Precision_F1": 60.04,
+        "Recall_F1": 62.45,
+        "deployed_params": 2275820,
+        "imgsz": 320,
+        "ms_per_image": 22.96,
+        "fps": 43.6,
+        "train_sec": 253.9
+      }
+    },
+    "neudet": {
+      "key": "neudet",
+      "title": "NEU-DET Steel Surface",
+      "domain": "Industrial Hot-Rolled Steel (6 texture defect classes)",
+      "task": "detect",
+      "epochs": 35,
+      "batch": 32,
+      "imgsz": 640,
+      "sparrow_train_sec": 295.0,
+      "yolo11n_train_sec": 71.0,
+      "sparrow_standard": {
+        "bbox": {
+          "mAP50_95": 42.34,
+          "mAP50": 76.68,
+          "mAP75": 41.06,
+          "AP_s": 35.8,
+          "AP_m": 40.8,
+          "AP_l": 50.72
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 77.08,
+          "mAP50_95": 43.24
+        },
+        "F1_50": 74.59,
+        "Precision_F1": 82.78,
+        "Recall_F1": 67.88,
+        "deployed_params": 2654755,
+        "backend": "cuda-triton-graph",
+        "ms_per_image": 5.96,
+        "fps": 167.8
+      },
+      "sparrow_multiscale": {
+        "bbox": {
+          "mAP50_95": 42.87,
+          "mAP50": 79.24,
+          "mAP75": 40.66,
+          "AP_s": 34.4,
+          "AP_m": 41.54,
+          "AP_l": 46.56
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 79.76,
+          "mAP50_95": 44.16
+        },
+        "F1_50": 77.07,
+        "Precision_F1": 80.1,
+        "Recall_F1": 74.26,
+        "deployed_params": 2654755,
+        "backend": "cuda-eager",
+        "ms_per_image": 28.1,
+        "fps": 35.6
+      },
+      "yolo11n_standard": {
+        "bbox": {
+          "mAP50_95": 41.2,
+          "mAP50": 74.26,
+          "mAP75": 41.53,
+          "AP_s": 30.63,
+          "AP_m": 38.1,
+          "AP_l": 50.5
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 74.41,
+          "mAP50_95": 41.47
+        },
+        "F1_50": 70.99,
+        "Precision_F1": 76.72,
+        "Recall_F1": 66.06,
+        "deployed_params": 2598266,
+        "ms_per_image": 4.41,
+        "fps": 226.9
+      },
+      "yolo26n_standard": {
+        "bbox": {
+          "mAP50_95": 41.06,
+          "mAP50": 73.9,
+          "mAP75": 40.94,
+          "AP_s": 32.68,
+          "AP_m": 38.02,
+          "AP_l": 46.57
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 74.04,
+          "mAP50_95": 41.35
+        },
+        "F1_50": 69.95,
+        "Precision_F1": 76.14,
+        "Recall_F1": 64.69,
+        "deployed_params": 2390950,
+        "ms_per_image": 16.23,
+        "fps": 61.6,
+        "train_sec": 242.4
+      },
+      "effdet_d0": {
+        "bbox": {
+          "mAP50_95": 35.53,
+          "mAP50": 70.87,
+          "mAP75": 31.3,
+          "AP_s": 22.6,
+          "AP_m": 32.54,
+          "AP_l": 48.63
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 71.02,
+          "mAP50_95": 35.54
+        },
+        "F1_50": 68.01,
+        "Precision_F1": 66.81,
+        "Recall_F1": 69.25,
+        "deployed_params": 3830927,
+        "imgsz": 512,
+        "ms_per_image": 41.61,
+        "fps": 24.0,
+        "train_sec": 1095.5
+      },
+      "ssdlite_mbv3": {
+        "bbox": {
+          "mAP50_95": 33.63,
+          "mAP50": 69.82,
+          "mAP75": 27.87,
+          "AP_s": 24.46,
+          "AP_m": 29.44,
+          "AP_l": 45.98
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 70.03,
+          "mAP50_95": 33.77
+        },
+        "F1_50": 68.79,
+        "Precision_F1": 68.79,
+        "Recall_F1": 68.79,
+        "deployed_params": 2275820,
+        "imgsz": 320,
+        "ms_per_image": 18.38,
+        "fps": 54.4,
+        "train_sec": 261.3
+      }
+    },
+    "pascal_voc_zeroshot": {
+      "key": "pascal_voc_zeroshot",
+      "title": "Pascal VOC 2007 Test (Zero-Shot from COCO-80)",
+      "domain": "20-Class Natural Scenes (4,952 test imgs, 0 VOC training images)",
+      "task": "detect",
+      "baseline_model": "yolo26n.pt",
+      "sparrow_standard": {
+        "bbox": {
+          "mAP50_95": 63.46,
+          "mAP50": 82.85,
+          "mAP75": 69.98,
+          "AP_s": 27.09,
+          "AP_m": 46.1,
+          "AP_l": 70.76
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 79.5,
+          "mAP50_95": 61.21
+        },
+        "F1_50": 75.21,
+        "Precision_F1": 74.34,
+        "Recall_F1": 76.11,
+        "deployed_params": 2717004,
+        "backend": "cuda-triton-graph",
+        "ms_per_image": 6.19,
+        "fps": 161.5
+      },
+      "yolo26n_standard": {
+        "bbox": {
+          "mAP50_95": 64.3,
+          "mAP50": 84.18,
+          "mAP75": 70.64,
+          "AP_s": 33.36,
+          "AP_m": 46.98,
+          "AP_l": 70.57
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 81.63,
+          "mAP50_95": 62.88
+        },
+        "F1_50": 78.39,
+        "Precision_F1": 80.1,
+        "Recall_F1": 76.76,
+        "deployed_params": 2408932,
+        "ms_per_image": 5.92,
+        "fps": 168.8
+      },
+      "yolo11n_standard": {
+        "bbox": {
+          "mAP50_95": 63.07,
+          "mAP50": 83.63,
+          "mAP75": 69.42,
+          "AP_s": 27.31,
+          "AP_m": 47.53,
+          "AP_l": 69.07
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 81.11,
+          "mAP50_95": 61.71
+        },
+        "F1_50": 77.97,
+        "Precision_F1": 79.84,
+        "Recall_F1": 76.19,
+        "deployed_params": 2616248,
+        "ms_per_image": 16.63,
+        "fps": 60.1
+      },
+      "effdet_d0": {
+        "bbox": {
+          "mAP50_95": 60.94,
+          "mAP50": 85.67,
+          "mAP75": 66.7,
+          "AP_s": 21.76,
+          "AP_m": 45.09,
+          "AP_l": 67.32
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 83.43,
+          "mAP50_95": 59.77
+        },
+        "F1_50": 79.97,
+        "Precision_F1": 82.33,
+        "Recall_F1": 77.74,
+        "deployed_params": 3880067,
+        "imgsz": 512,
+        "ms_per_image": 42.82,
+        "fps": 23.4
+      },
+      "ssdlite_mbv3": {
+        "bbox": {
+          "mAP50_95": 47.49,
+          "mAP50": 71.92,
+          "mAP75": 51.46,
+          "AP_s": 0.71,
+          "AP_m": 20.31,
+          "AP_l": 58.37
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 70.65,
+          "mAP50_95": 46.77
+        },
+        "F1_50": 70.35,
+        "Precision_F1": 80.87,
+        "Recall_F1": 62.24,
+        "deployed_params": 3440060,
+        "imgsz": 320,
+        "ms_per_image": 44.53,
+        "fps": 22.5
+      }
+    },
+    "pascal_voc_finetuned": {
+      "key": "pascal_voc_finetuned",
+      "title": "Pascal VOC 07+12 -> 2007 Test",
+      "domain": "Classic 20-Class Object Detection (15,551 train / 4,952 official test)",
+      "task": "detect",
+      "baseline_model": "yolo26n.pt",
+      "epochs": 25,
+      "batch": 64,
+      "imgsz": 640,
+      "sparrow_train_sec": 1822.2,
+      "yolo_train_sec": 469.4,
+      "sparrow_standard": {
+        "bbox": {
+          "mAP50_95": 67.66,
+          "mAP50": 87.88,
+          "mAP75": 73.39,
+          "AP_s": 41.01,
+          "AP_m": 50.72,
+          "AP_l": 73.49
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 86.59,
+          "mAP50_95": 67.45
+        },
+        "F1_50": 82.89,
+        "Precision_F1": 84.34,
+        "Recall_F1": 81.5,
+        "deployed_params": 2662567,
+        "backend": "cuda-triton-graph",
+        "ms_per_image": 6.45,
+        "fps": 155.0
+      },
+      "sparrow_multiscale": {
+        "bbox": {
+          "mAP50_95": 66.39,
+          "mAP50": 89.96,
+          "mAP75": 72.24,
+          "AP_s": 42.56,
+          "AP_m": 51.78,
+          "AP_l": 71.48
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 88.49,
+          "mAP50_95": 66.32
+        },
+        "F1_50": 84.66,
+        "Precision_F1": 88.15,
+        "Recall_F1": 81.43,
+        "deployed_params": 2662567,
+        "backend": "cuda-eager",
+        "ms_per_image": 29.83,
+        "fps": 33.5
+      },
+      "yolo26n_standard": {
+        "bbox": {
+          "mAP50_95": 66.49,
+          "mAP50": 86.3,
+          "mAP75": 72.96,
+          "AP_s": 35.23,
+          "AP_m": 49.23,
+          "AP_l": 72.16
+        },
+        "yolo_envelope_bbox": {
+          "mAP50": 84.93,
+          "mAP50_95": 66.13
+        },
+        "F1_50": 82.2,
+        "Precision_F1": 84.87,
+        "Recall_F1": 79.7,
+        "deployed_params": 2394352,
+        "ms_per_image": 5.65,
+        "fps": 177.0
+      }
+    }
+  },
+  "sdk_voc_xml_parser_check": {
+    "dataset_yaml": "/content/bench_runs/sdk_neudet_voc_check/dataset.yaml",
+    "classes": [
+      "crazing",
+      "patches",
+      "inclusion",
+      "pitted_surface",
+      "rolled-in_scale",
+      "scratches"
+    ],
+    "splits": {
+      "train": 1430,
+      "val": 185,
+      "test": 185
+    }
+  },
+  "preflight_cuda_smoke_ok": true,
+  "completed_at": "2026-11-21T13:01:39Z",
+  "multi_model_baselines_hardware": "NVIDIA A100-SXM4-40GB"
+}

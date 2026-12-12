@@ -1,0 +1,8 @@
+# Keep shell scripts and release manifests consistent across checkouts.
+* text=auto eol=lf
+*.onnx binary
+*.wasm binary
+*.png binary
+*.jpg binary
+*.webp binary
+*.mp4 binary

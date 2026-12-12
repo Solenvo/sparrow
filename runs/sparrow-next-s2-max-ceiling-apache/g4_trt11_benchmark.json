@@ -1,0 +1,198 @@
+{
+  "trt_version": "11.5.0.63",
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "models": {
+    "YOLO26n-seg (E2E FP16)": {
+      "build_s": 13.95,
+      "parity": {},
+      "async_v3": {
+        "p10_ms": 0.779,
+        "p50_ms": 0.7804,
+        "mean_ms": 0.7804,
+        "std_ms": 0.0012
+      },
+      "cudaGraph": {
+        "p10_ms": 0.5668,
+        "p50_ms": 0.5689,
+        "mean_ms": 0.5688,
+        "std_ms": 0.0017
+      }
+    },
+    "Sparrow-Next-S1 (96v_128s)": {
+      "build_s": 31.94,
+      "parity": {
+        "det_gt_025": 100,
+        "ref_det_gt_025": 100,
+        "top1": 0.9431,
+        "ref_top1": 0.9427,
+        "max_box_diff_px": 398.839
+      },
+      "async_v3": {
+        "p10_ms": 1.1523,
+        "p50_ms": 1.1595,
+        "mean_ms": 1.1592,
+        "std_ms": 0.0053
+      },
+      "cudaGraph": {
+        "p10_ms": 0.8137,
+        "p50_ms": 0.8156,
+        "mean_ms": 0.8153,
+        "std_ms": 0.0012
+      }
+    },
+    "Sparrow-Next-S1 (64v_112s)": {
+      "build_s": 28.86,
+      "parity": {
+        "det_gt_025": 100,
+        "ref_det_gt_025": 100,
+        "top1": 0.9433,
+        "ref_top1": 0.9427,
+        "max_box_diff_px": 453.315
+      },
+      "async_v3": {
+        "p10_ms": 1.1342,
+        "p50_ms": 1.1406,
+        "mean_ms": 1.1398,
+        "std_ms": 0.0042
+      },
+      "cudaGraph": {
+        "p10_ms": 0.7891,
+        "p50_ms": 0.7911,
+        "mean_ms": 0.791,
+        "std_ms": 0.0014
+      }
+    },
+    "Sparrow-Next-S1 (48v_64s)": {
+      "build_s": 29.62,
+      "parity": {
+        "det_gt_025": 90,
+        "ref_det_gt_025": 100,
+        "top1": 0.9429,
+        "ref_top1": 0.9427,
+        "max_box_diff_px": 543.693
+      },
+      "async_v3": {
+        "p10_ms": 1.1754,
+        "p50_ms": 1.1828,
+        "mean_ms": 1.1823,
+        "std_ms": 0.0051
+      },
+      "cudaGraph": {
+        "p10_ms": 0.8188,
+        "p50_ms": 0.8208,
+        "mean_ms": 0.8206,
+        "std_ms": 0.0011
+      }
+    },
+    "Sparrow-Next-S1 (48v_64s pureFP16)": {
+      "build_s": 35.76,
+      "parity": {
+        "det_gt_025": 90,
+        "ref_det_gt_025": 100,
+        "top1": 0.9429,
+        "ref_top1": 0.9427,
+        "max_box_diff_px": 401.824
+      },
+      "async_v3": {
+        "p10_ms": 1.1162,
+        "p50_ms": 1.1223,
+        "mean_ms": 1.1221,
+        "std_ms": 0.0043
+      },
+      "cudaGraph": {
+        "p10_ms": 0.7788,
+        "p50_ms": 0.78,
+        "mean_ms": 0.7803,
+        "std_ms": 0.0011
+      }
+    },
+    "Sparrow-Next-S2 (96v_128s)": {
+      "build_s": 27.29,
+      "parity": {
+        "det_gt_025": 100,
+        "ref_det_gt_025": 100,
+        "top1": 0.9439,
+        "ref_top1": 0.9443,
+        "max_box_diff_px": 288.681
+      },
+      "async_v3": {
+        "p10_ms": 1.2437,
+        "p50_ms": 1.2478,
+        "mean_ms": 1.2477,
+        "std_ms": 0.0032
+      },
+      "cudaGraph": {
+        "p10_ms": 0.9068,
+        "p50_ms": 0.909,
+        "mean_ms": 0.9092,
+        "std_ms": 0.0021
+      }
+    },
+    "Sparrow-Next-S2 (64v_112s)": {
+      "build_s": 30.67,
+      "parity": {
+        "det_gt_025": 100,
+        "ref_det_gt_025": 100,
+        "top1": 0.9442,
+        "ref_top1": 0.9443,
+        "max_box_diff_px": 372.587
+      },
+      "async_v3": {
+        "p10_ms": 1.2352,
+        "p50_ms": 1.24,
+        "mean_ms": 1.2398,
+        "std_ms": 0.0034
+      },
+      "cudaGraph": {
+        "p10_ms": 0.9068,
+        "p50_ms": 0.9089,
+        "mean_ms": 0.9091,
+        "std_ms": 0.0017
+      }
+    },
+    "Sparrow-Next-S2 (48v_64s)": {
+      "build_s": 28.27,
+      "parity": {
+        "det_gt_025": 92,
+        "ref_det_gt_025": 100,
+        "top1": 0.9442,
+        "ref_top1": 0.9443,
+        "max_box_diff_px": 333.453
+      },
+      "async_v3": {
+        "p10_ms": 1.2322,
+        "p50_ms": 1.2373,
+        "mean_ms": 1.2369,
+        "std_ms": 0.0036
+      },
+      "cudaGraph": {
+        "p10_ms": 0.8987,
+        "p50_ms": 0.9007,
+        "mean_ms": 0.9011,
+        "std_ms": 0.0019
+      }
+    },
+    "Sparrow-Next-S2 (48v_64s pureFP16)": {
+      "build_s": 34.05,
+      "parity": {
+        "det_gt_025": 92,
+        "ref_det_gt_025": 100,
+        "top1": 0.9443,
+        "ref_top1": 0.9443,
+        "max_box_diff_px": 333.543
+      },
+      "async_v3": {
+        "p10_ms": 1.2099,
+        "p50_ms": 1.2155,
+        "mean_ms": 1.2151,
+        "std_ms": 0.0042
+      },
+      "cudaGraph": {
+        "p10_ms": 0.8772,
+        "p50_ms": 0.8802,
+        "mean_ms": 0.8795,
+        "std_ms": 0.0017
+      }
+    }
+  }
+}

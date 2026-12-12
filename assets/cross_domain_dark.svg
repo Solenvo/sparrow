@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 396" width="960" height="396" style="font-variant-numeric: tabular-nums;">
+  <rect width="960" height="396" fill="#0d1117"/>
+  <line x1="24" y1="8" x2="936" y2="8" stroke="#30363d" stroke-width="1"/>
+  <text x="24" y="36" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="650" letter-spacing="-0.015em" fill="#e6edf3">Cross-Domain Fine-Tuning Benchmarks</text>
+  <text x="24" y="55" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" fill="#8b949e">Matched train/val/test splits and epoch budgets · Held-out test mAP (50:95) via native-resolution pycocotools</text>
+  <rect x="668" y="26" width="9" height="9" rx="1.5" fill="#58a6ff"/>
+  <text x="683" y="34.5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="500" fill="#b1bac4">Sparrow (Apache-2.0)</text>
+  <rect x="818" y="26" width="9" height="9" rx="1.5" fill="#30363d"/>
+  <text x="833" y="34.5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="500" fill="#8b949e">Competing Models</text>
+  <line x1="24" y1="70" x2="936" y2="70" stroke="#21262d" stroke-width="1"/>
+  <line x1="480" y1="82" x2="480" y2="380" stroke="#21262d" stroke-width="0.75"/>
+  <line x1="24" y1="232" x2="936" y2="232" stroke="#21262d" stroke-width="0.75"/>
+  <text x="24" y="92" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="650" fill="#e6edf3">DSB2018 Cell Nuclei</text>
+  <text x="456" y="92" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#8b949e">Microscopy · Mask AP · 45 epochs</text>
+  <line x1="176.2" y1="106" x2="176.2" y2="202" stroke="#30363d" stroke-width="0.75"/>
+  <text x="176.2" y="216" text-anchor="middle" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#6e7681">40%</text>
+  <line x1="248.8" y1="106" x2="248.8" y2="202" stroke="#21262d" stroke-width="0.75" stroke-dasharray="2,3"/>
+  <text x="248.8" y="216" text-anchor="middle" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#6e7681">46%</text>
+  <line x1="321.4" y1="106" x2="321.4" y2="202" stroke="#21262d" stroke-width="0.75" stroke-dasharray="2,3"/>
+  <text x="321.4" y="216" text-anchor="middle" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#6e7681">52%</text>
+  <line x1="394.0" y1="106" x2="394.0" y2="202" stroke="#21262d" stroke-width="0.75" stroke-dasharray="2,3"/>
+  <text x="394.0" y="216" text-anchor="middle" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#6e7681">58%</text>
+  <text x="24" y="125.5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="650" fill="#e6edf3">Sparrow</text>
+  <rect x="152" y="118.0" width="195.8" height="8" rx="1.2" fill="#58a6ff"/>
+  <text x="456" y="125.5" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="650" fill="#58a6ff">54.18%</text>
+  <text x="24" y="148.5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#b1bac4">YOLO11n-seg</text>
+  <rect x="152" y="141.8" width="141.4" height="6.5" rx="1.2" fill="#30363d"/>
+  <text x="456" y="148.5" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#8b949e">49.69%</text>
+  <text x="24" y="171.5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#b1bac4">YOLO26n-seg</text>
+  <rect x="152" y="164.8" width="112.5" height="6.5" rx="1.2" fill="#30363d"/>
+  <text x="456" y="171.5" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#8b949e">47.30%</text>
+  <text x="24" y="194.5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#b1bac4">Mask R-CNN R50</text>
+  <rect x="152" y="187.8" width="72.0" height="6.5" rx="1.2" fill="#30363d"/>
+  <text x="456" y="194.5" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#8b949e">43.95%</text>
+  <line x1="152" y1="202" x2="394" y2="202" stroke="#21262d" stroke-width="0.75"/>
+  <text x="504" y="92" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="650" fill="#e6edf3">Kvasir-SEG Polyps</text>
+  <text x="936" y="92" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#8b949e">Endoscopy · Mask AP · 35 epochs</text>
+  <line x1="632.0" y1="106" x2="632.0" y2="202" stroke="#30363d" stroke-width="0.75"/>
+  <text x="632.0" y="216" text-anchor="middle" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#6e7681">68%</text>
+  <line x1="712.7" y1="106" x2="712.7" y2="202" stroke="#21262d" stroke-width="0.75" stroke-dasharray="2,3"/>
+  <text x="712.7" y="216" text-anchor="middle" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#6e7681">72%</text>
+  <line x1="793.3" y1="106" x2="793.3" y2="202" stroke="#21262d" stroke-width="0.75" stroke-dasharray="2,3"/>
+  <text x="793.3" y="216" text-anchor="middle" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#6e7681">76%</text>
+  <line x1="874.0" y1="106" x2="874.0" y2="202" stroke="#21262d" stroke-width="0.75" stroke-dasharray="2,3"/>
+  <text x="874.0" y="216" text-anchor="middle" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#6e7681">80%</text>
+  <text x="504" y="125.5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="650" fill="#e6edf3">Sparrow</text>
+  <rect x="632" y="118.0" width="204.9" height="8" rx="1.2" fill="#58a6ff"/>
+  <text x="936" y="125.5" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="650" fill="#58a6ff">78.16%</text>
+  <text x="504" y="148.5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#b1bac4">Mask R-CNN R50</text>
+  <rect x="632" y="141.8" width="139.4" height="6.5" rx="1.2" fill="#30363d"/>
+  <text x="936" y="148.5" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#8b949e">74.91%</text>
+  <text x="504" y="171.5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#b1bac4">YOLO26n-seg</text>
+  <rect x="632" y="164.8" width="136.1" height="6.5" rx="1.2" fill="#30363d"/>
+  <text x="936" y="171.5" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#8b949e">74.75%</text>
+  <text x="504" y="194.5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#b1bac4">YOLO11n-seg</text>
+  <rect x="632" y="187.8" width="88.9" height="6.5" rx="1.2" fill="#30363d"/>
+  <text x="936" y="194.5" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#8b949e">72.41%</text>
+  <line x1="632" y1="202" x2="874" y2="202" stroke="#21262d" stroke-width="0.75"/>
+  <text x="24" y="254" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="650" fill="#e6edf3">NEU-DET Steel Surface</text>
+  <text x="456" y="254" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#8b949e">Industrial Defects · Box AP · 35 epochs</text>
+  <line x1="152.0" y1="268" x2="152.0" y2="364" stroke="#30363d" stroke-width="0.75"/>
+  <text x="152.0" y="378" text-anchor="middle" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#6e7681">30%</text>
+  <line x1="232.7" y1="268" x2="232.7" y2="364" stroke="#21262d" stroke-width="0.75" stroke-dasharray="2,3"/>
+  <text x="232.7" y="378" text-anchor="middle" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#6e7681">35%</text>
+  <line x1="313.3" y1="268" x2="313.3" y2="364" stroke="#21262d" stroke-width="0.75" stroke-dasharray="2,3"/>
+  <text x="313.3" y="378" text-anchor="middle" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#6e7681">40%</text>
+  <line x1="394.0" y1="268" x2="394.0" y2="364" stroke="#21262d" stroke-width="0.75" stroke-dasharray="2,3"/>
+  <text x="394.0" y="378" text-anchor="middle" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#6e7681">45%</text>
+  <text x="24" y="287.5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="650" fill="#e6edf3">Sparrow</text>
+  <rect x="152" y="280.0" width="199.1" height="8" rx="1.2" fill="#58a6ff"/>
+  <text x="456" y="287.5" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="650" fill="#58a6ff">42.34%</text>
+  <text x="24" y="310.5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#b1bac4">YOLO11n</text>
+  <rect x="152" y="303.8" width="180.7" height="6.5" rx="1.2" fill="#30363d"/>
+  <text x="456" y="310.5" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#8b949e">41.20%</text>
+  <text x="24" y="333.5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#b1bac4">YOLO26n</text>
+  <rect x="152" y="326.8" width="178.4" height="6.5" rx="1.2" fill="#30363d"/>
+  <text x="456" y="333.5" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#8b949e">41.06%</text>
+  <text x="24" y="356.5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#b1bac4">EfficientDet-D0</text>
+  <rect x="152" y="349.8" width="89.2" height="6.5" rx="1.2" fill="#30363d"/>
+  <text x="456" y="356.5" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#8b949e">35.53%</text>
+  <line x1="152" y1="364" x2="394" y2="364" stroke="#21262d" stroke-width="0.75"/>
+  <text x="504" y="254" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="650" fill="#e6edf3">DeepPCB Circuit Traces</text>
+  <text x="936" y="254" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#8b949e">Micro-Defects · Box AP · 35 epochs</text>
+  <line x1="632.0" y1="268" x2="632.0" y2="364" stroke="#30363d" stroke-width="0.75"/>
+  <text x="632.0" y="378" text-anchor="middle" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#6e7681">70%</text>
+  <line x1="753.0" y1="268" x2="753.0" y2="364" stroke="#21262d" stroke-width="0.75" stroke-dasharray="2,3"/>
+  <text x="753.0" y="378" text-anchor="middle" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#6e7681">74%</text>
+  <line x1="874.0" y1="268" x2="874.0" y2="364" stroke="#21262d" stroke-width="0.75" stroke-dasharray="2,3"/>
+  <text x="874.0" y="378" text-anchor="middle" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10" fill="#6e7681">78%</text>
+  <text x="504" y="287.5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#b1bac4">YOLO11n</text>
+  <rect x="632" y="280.8" width="182.1" height="6.5" rx="1.2" fill="#30363d"/>
+  <text x="936" y="287.5" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#8b949e">76.02%</text>
+  <text x="504" y="310.5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="650" fill="#e6edf3">Sparrow</text>
+  <rect x="632" y="303.0" width="147.6" height="8" rx="1.2" fill="#58a6ff"/>
+  <text x="936" y="310.5" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="650" fill="#58a6ff">74.88%</text>
+  <text x="504" y="333.5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#b1bac4">EfficientDet-D0</text>
+  <rect x="632" y="326.8" width="108.9" height="6.5" rx="1.2" fill="#30363d"/>
+  <text x="936" y="333.5" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#8b949e">73.60%</text>
+  <text x="504" y="356.5" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#b1bac4">YOLO26n</text>
+  <rect x="632" y="349.8" width="94.1" height="6.5" rx="1.2" fill="#30363d"/>
+  <text x="936" y="356.5" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="450" fill="#8b949e">73.11%</text>
+  <line x1="632" y1="364" x2="874" y2="364" stroke="#21262d" stroke-width="0.75"/>
+</svg>

@@ -1,0 +1,135 @@
+{
+  "engine": "Sparrow-HyperEngine v6.5 (Silicon-Turbo Zero-Loss)",
+  "protocol": "COCO val2017 (5,000 images), pycocotools, scorer='v4', exact B=1 2-Stream CUDAGraph",
+  "v6_4_baselines": {
+    "Sparrow_Next_S1": {
+      "Exact512": {
+        "box_AP": 38.942,
+        "mask_AP": 33.664
+      },
+      "184_1wave": {
+        "box_AP": 38.194,
+        "mask_AP": 33.128
+      }
+    },
+    "Sparrow_Next_S2": {
+      "Exact512": {
+        "box_AP": 40.251,
+        "mask_AP": 34.863
+      },
+      "256_192_128": {
+        "box_AP": 40.071,
+        "mask_AP": 34.764
+      },
+      "184_1wave": {
+        "box_AP": 39.457,
+        "mask_AP": 34.348
+      }
+    }
+  },
+  "v6_5_b1_cudagraph_certified": {
+    "Sparrow_Next_S1": {
+      "reference": {
+        "box_AP": 38.942,
+        "mask_AP": 33.66
+      },
+      "Exact512_gate_m2.55_default": {
+        "budgets": [
+          512,
+          512,
+          400
+        ],
+        "gate": -2.55,
+        "box_AP": 38.954,
+        "mask_AP": 33.661,
+        "box_AP50": 54.12,
+        "mask_AP50": 51.479,
+        "box_delta": 0.012,
+        "mask_delta": 0.001,
+        "eval_sec": 99.6
+      },
+      "Exact512_gate_m2.90": {
+        "box_AP": 38.962,
+        "mask_AP": 33.668,
+        "box_AP50": 54.126,
+        "mask_AP50": 51.491,
+        "box_delta": 0.02,
+        "mask_delta": 0.008,
+        "eval_sec": 107.0
+      },
+      "Exact512_gate_m3.15": {
+        "box_AP": 38.962,
+        "mask_AP": 33.669,
+        "box_AP50": 54.123,
+        "mask_AP50": 51.492,
+        "box_delta": 0.02,
+        "mask_delta": 0.009,
+        "eval_sec": 115.4
+      }
+    },
+    "Sparrow_Next_S2": {
+      "reference": {
+        "box_AP": 40.238,
+        "mask_AP": 34.86
+      },
+      "Exact512_gate_m3.45_default": {
+        "budgets": [
+          512,
+          512,
+          400
+        ],
+        "gate": -3.45,
+        "box_AP": 40.239,
+        "mask_AP": 34.867,
+        "box_AP50": 55.76,
+        "mask_AP50": 53.116,
+        "box_delta": 0.001,
+        "mask_delta": 0.007,
+        "eval_sec": 99.4
+      },
+      "Pyr_512_288_128_gate_m3.45": {
+        "budgets": [
+          512,
+          288,
+          128
+        ],
+        "gate": -3.45,
+        "box_AP": 40.231,
+        "mask_AP": 34.859,
+        "box_AP50": 55.752,
+        "mask_AP50": 53.105,
+        "box_delta": -0.007,
+        "mask_delta": -0.001,
+        "eval_sec": 102.1,
+        "rtx4090_raw": {
+          "p10_ms": 0.6448,
+          "p50_ms": 0.6502,
+          "mean_ms": 0.7015
+        },
+        "rtx4090_e2e": {
+          "p10_ms": 0.6523,
+          "p50_ms": 0.6659,
+          "mean_ms": 0.6802
+        }
+      },
+      "Exact512_gate_m3.20": {
+        "box_AP": 40.239,
+        "mask_AP": 34.858,
+        "box_AP50": 55.767,
+        "mask_AP50": 53.105,
+        "box_delta": 0.001,
+        "mask_delta": -0.002,
+        "eval_sec": 100.7
+      },
+      "Exact512_gate_m3.00": {
+        "box_AP": 40.238,
+        "mask_AP": 34.856,
+        "box_AP50": 55.761,
+        "mask_AP50": 53.096,
+        "box_delta": 0.0,
+        "mask_delta": -0.004,
+        "eval_sec": 114.4
+      }
+    }
+  }
+}

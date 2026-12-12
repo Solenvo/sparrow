@@ -1,0 +1,227 @@
+{
+  "started_at": "2026-11-21T14:00:06Z",
+  "checks": {
+    "1_silicon_turbo_speed": {
+      "status": "PASS",
+      "sparrow_coco80_b1": {
+        "model": "sparrow",
+        "device": "cuda",
+        "backend": "cuda-turbo (Silicon-Turbo v6.5 CUDAGraph)",
+        "batch": 1,
+        "imgsz": 640,
+        "p10_ms": 0.671,
+        "p50_ms": 0.677,
+        "mean_ms": 0.677,
+        "p90_ms": 0.682,
+        "fps": 1477.4
+      },
+      "sparrow_coco80_e2e_nms_masks_b1": {
+        "p10_ms": 0.561,
+        "p50_ms": 0.563,
+        "mean_ms": 0.563,
+        "p90_ms": 0.565,
+        "fps": 1776.1,
+        "pinned_l2_mib": 14.24
+      },
+      "sparrow_coco80_b8": {
+        "model": "sparrow",
+        "device": "cuda",
+        "backend": "cuda-turbo (Silicon-Turbo v6.5 CUDAGraph)",
+        "batch": 8,
+        "imgsz": 640,
+        "p10_ms": 2.967,
+        "p50_ms": 2.981,
+        "mean_ms": 2.982,
+        "p90_ms": 2.995,
+        "fps": 2683.3
+      },
+      "sparrow_coco80_b32": {
+        "model": "sparrow",
+        "device": "cuda",
+        "backend": "cuda-turbo (Silicon-Turbo v6.5 CUDAGraph)",
+        "batch": 32,
+        "imgsz": 640,
+        "p10_ms": 13.332,
+        "p50_ms": 13.355,
+        "mean_ms": 13.359,
+        "p90_ms": 13.39,
+        "fps": 2396.2
+      },
+      "sparrow_scratch_coco80_b1": {
+        "model": "sparrow-scratch",
+        "device": "cuda",
+        "backend": "cuda-turbo (Silicon-Turbo v6.5 CUDAGraph)",
+        "batch": 1,
+        "imgsz": 640,
+        "p10_ms": 0.651,
+        "p50_ms": 0.655,
+        "mean_ms": 0.656,
+        "p90_ms": 0.663,
+        "fps": 1526.0
+      },
+      "sparrow_kvasir_1c_seg_b1": {
+        "model": "s2",
+        "device": "cuda",
+        "backend": "cuda-turbo (Silicon-Turbo v6.5 CUDAGraph)",
+        "batch": 1,
+        "imgsz": 640,
+        "p10_ms": 0.765,
+        "p50_ms": 0.768,
+        "mean_ms": 0.77,
+        "p90_ms": 0.775,
+        "fps": 1301.7
+      },
+      "sparrow_voc_20c_det_b1": {
+        "model": "s2",
+        "device": "cuda",
+        "backend": "cuda-turbo (Silicon-Turbo v6.5 CUDAGraph)",
+        "batch": 1,
+        "imgsz": 640,
+        "p10_ms": 0.652,
+        "p50_ms": 0.654,
+        "mean_ms": 0.655,
+        "p90_ms": 0.659,
+        "fps": 1528.3
+      },
+      "yolo26n_voc_20c_det_b1": {
+        "p10_ms": 2.906,
+        "p50_ms": 2.921,
+        "mean_ms": 2.921,
+        "p90_ms": 2.936,
+        "fps": 342.4
+      },
+      "yolo11n_seg_kvasir_b1": {
+        "p10_ms": 2.827,
+        "p50_ms": 2.841,
+        "mean_ms": 2.842,
+        "p90_ms": 2.859,
+        "fps": 351.9
+      }
+    },
+    "2_turbo_accuracy_parity": {
+      "status": "PASS",
+      "kvasir_seg_turbo": {
+        "backend": "cuda-turbo (Silicon-Turbo v6.5 CUDAGraph)",
+        "bbox": {
+          "mAP50_95": 79.41,
+          "mAP50": 93.74,
+          "mAP75": 86.86,
+          "AP_s": 0.0,
+          "AP_m": 57.48,
+          "AP_l": 82.01
+        },
+        "segm": {
+          "mAP50_95": 78.0,
+          "mAP50": 93.93,
+          "mAP75": 85.79,
+          "AP_s": 0.0,
+          "AP_m": 49.72,
+          "AP_l": 80.29
+        }
+      },
+      "kvasir_seg_reference_triton_graph": {
+        "bbox_mAP50_95": 79.42,
+        "segm_mAP50_95": 78.16
+      },
+      "voc2007_test_turbo": {
+        "backend": "cuda-turbo (Silicon-Turbo v6.5 CUDAGraph)",
+        "bbox": {
+          "mAP50_95": 67.66,
+          "mAP50": 87.88,
+          "mAP75": 73.37,
+          "AP_s": 40.99,
+          "AP_m": 50.72,
+          "AP_l": 73.49
+        },
+        "ms_per_image": 5.03
+      },
+      "voc2007_test_reference_triton_graph": {
+        "bbox_mAP50": 87.88,
+        "bbox_mAP50_95": 67.66
+      }
+    },
+    "3_cpu_avx2_spinpool": {
+      "status": "PASS",
+      "active_tier": "cpu-avx2 (C++17 F16C+AVX2 SpinPool)",
+      "e2e_p50_ms": 13.02,
+      "e2e_fps": 76.8
+    },
+    "4_waterfall_5tier_consistency": {
+      "status": "PASS",
+      "image": "VOC2007_000001.jpg",
+      "tiers": {
+        "cuda_turbo": {
+          "active_tier": "cuda-turbo (Silicon-Turbo v6.5 CUDAGraph)",
+          "num_dets": 2,
+          "top1_cls": 0,
+          "top1_conf": 0.9872
+        },
+        "cuda_graph": {
+          "active_tier": "cuda-triton-graph",
+          "num_dets": 2,
+          "top1_cls": 0,
+          "top1_conf": 0.9872
+        },
+        "cuda_eager": {
+          "active_tier": "cuda-eager",
+          "num_dets": 2,
+          "top1_cls": 0,
+          "top1_conf": 0.9872
+        },
+        "cpu_avx2": {
+          "active_tier": "cpu-avx2 (C++17 F16C+AVX2 SpinPool)",
+          "num_dets": 2,
+          "top1_cls": 0,
+          "top1_conf": 0.9933
+        },
+        "cpu_pytorch": {
+          "active_tier": "cpu-pytorch",
+          "num_dets": 2,
+          "top1_cls": 0,
+          "top1_conf": 0.9871
+        }
+      }
+    },
+    "5_sparrow_large_and_kd": {
+      "status": "PASS",
+      "sparrow_l_b1": {
+        "model": "sparrow-l",
+        "device": "cuda",
+        "backend": "cuda-triton-graph",
+        "batch": 1,
+        "imgsz": 640,
+        "p10_ms": 5.284,
+        "p50_ms": 5.295,
+        "mean_ms": 5.295,
+        "p90_ms": 5.303,
+        "fps": 188.9
+      },
+      "kd_epochs_completed": 2,
+      "kd_final_loss": 12.5212
+    },
+    "6_onnx_and_torchscript_export": {
+      "status": "PASS",
+      "onnx_size_mb": 17.01,
+      "scatter_nd_count": 0,
+      "ort_vs_torchscript_max_box_px_diff": 0.006012,
+      "ort_vs_torchscript_max_proto_diff": 0.000135,
+      "deployed_pt_exists": true
+    },
+    "7_resume_continuity": {
+      "status": "PASS",
+      "epochs_recorded": [
+        1,
+        2
+      ],
+      "losses": [
+        24.6791,
+        28.5796
+      ]
+    },
+    "8_cli_subcommands": {
+      "status": "PASS",
+      "commands_verified": 5
+    }
+  },
+  "completed_at": "2026-11-21T14:33:29Z"
+}

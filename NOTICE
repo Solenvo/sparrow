@@ -1,0 +1,41 @@
+Sparrow Vision Platform
+Copyright 2026 Sparrow Contributors
+
+This product includes software developed as first-party original work for the
+Sparrow project and distributed under the Apache License, Version 2.0 (see LICENSE).
+
+================================================================================
+Third-Party Runtime & Optional Library Attributions
+================================================================================
+The presentation site and Sparrow Offline include ONNX Runtime Web 1.22.0
+by Microsoft Corporation. Its MIT license appears in docs/vendor/ort/LICENSE
+and in the offline application's About dialog.
+
+The Python package uses standard runtime imports for the following libraries:
+  - PyTorch & Torchvision (BSD-3-Clause)
+  - NumPy & SciPy (BSD-3-Clause)
+  - Pillow, PyYAML, Triton, ONNX Runtime (MIT)
+  - pycocotools (BSD-2-Clause)
+  - ONNX & OpenCV (Apache-2.0)
+
+================================================================================
+Pretrained Model Weights & Dataset Attribution
+================================================================================
+No dataset images are distributed in this repository. Official COCO-80 pretrained
+checkpoints (`sparrow.pt`, `sparrow-scratch.pt`, `sparrow-l.pt`) were trained and
+evaluated on the Microsoft COCO 2017 dataset:
+  - COCO 2017 Annotations: Copyright COCO Consortium, licensed under the
+    Creative Commons Attribution 4.0 International License (CC BY 4.0)
+    (https://cocodataset.org/#termsofuse).
+  - Underlying COCO 2017 photographs remain subject to their individual Flickr
+    image licenses and COCO Terms of Use; zero COCO images are bundled here.
+
+Checkpoint Provenance Summary:
+  - `sparrow-scratch.pt` (2.79M) & `sparrow-l.pt` (13.67M): Trained 100% from
+    random initialization on COCO 2017 with zero external models, teachers, or
+    synthetic labels.
+  - `sparrow.pt` (2.72M Flagship): Trained from random initialization on COCO
+    2017 via our first-party `Apache-2.0` historical 16.39M Cycle-5 teacher
+    (`sparrow-l1-historical.pt`, with strictly
+    `Apache-2.0` upstream models `D-FINE`, `SAM 2.1`, and `DINOv2` referenced
+    during earlier teacher-stage research).

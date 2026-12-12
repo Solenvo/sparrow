@@ -1,0 +1,186 @@
+# Deployment, Export & Hardware Portability Guide
+
+Sparrow (`pip install sparrow-vision`, imported as `import sparrow`) is engineered so that **one model checkpoint** runs everywhere, from an `NVIDIA T4 / L4 / A100 / RTX 5090` server down to an `AMD ROCm` workstation, Apple Silicon MacBook (`M1 to M4`), Intel OpenVINO CPU, or zero-PyTorch edge container, without touching research knobs.
+
+---
+
+## 1. Automatic Backend Waterfall (`backend="auto"`)
+
+When you initialize `Sparrow("sparrow", device="auto", backend="auto")`, `sparrow/backends.py` probes your hardware and activates the fastest verified backend automatically:
+
+1. **`cuda-turbo` (`Silicon-Turbo v6.5`)**:
+   - **Requirements**: Linux/WSL2, NVIDIA Ampere or newer (`sm_80+`: RTX 30xx, A100, L4, G4, RTX 40xx, H100, RTX 50xx / Blackwell), `nvcc` + `triton` installed, FP16 `640×640`.
+   - **Under the hood**: Halo-cached SMEM depthwise kernels, horizontal head fusion, single-CTA Vernier + Solver, `CUDAGraph` replay, and L2 SRAM weight pinning (`~0.56 ms` `B=1` on `sparrow`).
+2. **`cuda-triton-graph` / `cuda-graph`**:
+   - **Requirements**: Any CUDA-capable NVIDIA GPU on **Windows or Linux** (including `Tesla T4` `sm_75`, RTX 20xx, or systems without `nvcc`). Replays an algebraically folded FP16 `CUDAGraph` with zero host launch overhead.
+3. **`rocm-graph` / `rocm-eager`**:
+   - **Requirements**: AMD Radeon / Instinct GPU with PyTorch ROCm (`torch.version.hip`).
+4. **`mps-fast`**:
+   - **Requirements**: macOS with Apple Silicon (`M1 / M2 / M3 / M4`). Folds all `BatchNorm2d` and `RepDWConv` branches in exact `float64` on CPU before running native Metal (`mps`).
+5. **`cpu-avx2` / `cpu-neon` / `cpu-int8`**:
+   - **Requirements**: `x86_64` (`AVX2 + F16C`, optional `AVX-VNNI`/`AVX-512`) or `ARM64` (`NEON`, optional `FP16`/`SDOT` on Apple Silicon & Raspberry Pi) with `g++`, `clang++`, or Windows `MSVC` (`cl.exe`).
+   - **Universal coverage**: Accelerates **all custom class counts (`1..1,000+`)** and **both `task="detect"` and `task="segment"`** (lossless FP32/F16C by default, scoring **`39.45%` Box / `34.20%` Mask AP** on `COCO val2017` at `34.1 ms` 4-core / `24.3 ms` 8-core `p50`; opt-in zero-calibration dynamic W8A8 via `backend="cpu-int8"`), with runtime ISA checks so `SIGILL` crashes never occur.
+6. **`onnxruntime` / `cpu-pytorch`**:
+   - Seamless fallback on systems without a C++ compiler (`onnxruntime` multi-threaded `MLAS` / `OpenVINO` / `DirectML` / `CoreML`) or `ARM64` CPU.
+   - **Qualcomm QNN NPU support**: Pass `backend="qnn"` (or run on Windows/Linux ARM64 with `onnxruntime-qnn` installed) to target `QNNExecutionProvider`. Sparrow automatically locates `QnnHtp.dll` on Windows ARM64 when available and falls back safely to `CPUExecutionProvider` if hardware EP initialization fails.
+
+Inspect your active hardware tier anytime:
+
+```bash
+sparrow doctor
+sparrow benchmark model=sparrow imgsz=640 batch=1
+```
+
+> **Benchmark Attribution & Apples-to-Apples Comparisons**: `backend="auto"` measures **Sparrow's packaged in-repo inference harness** (`Silicon-Turbo v6.5`, `CUDAGraph`, or the native `C++17 SpinPool` engine), which is returned in `result["harness"]`. To compare raw eager PyTorch vs. PyTorch (`backend="pytorch"`) or external runtimes:
+>
+> ```bash
+> sparrow benchmark model=sparrow backend=pytorch imgsz=640   # Raw eager PyTorch baseline
+> sparrow benchmark model=sparrow backend=cpu-int8 imgsz=640  # Opt-in zero-calib Dynamic INT8 CPU harness
+> ```
+
+---
+
+## 2. Exporting to ONNX (`FP32 / FP16 / INT8`), TensorRT, OpenVINO & CoreML
+
+`SparrowHyperOnnxModel` compiles Sparrow's 2-pass `VernierBoxAlign` caliper and overflow-proof unit-rescaled Gram-Schmidt `BoxProtoSolver` into a **100% standard Opset-17 Zero-`ScatterND` graph** with embedded `class_names`, `task`, and `imgsz` metadata:
+
+```python
+from sparrow import Sparrow
+
+model = Sparrow("sparrow")  # or "sparrow-l", or "runs/train/exp/weights/best.pt"
+
+# 1. Standard, Half-Precision & 2-View TTA ONNX (defaults to Peak-3x3 384/160/64 Vernier, 256 Solver, max_det=640:
+#    39.98% Box / 34.40% Mask AP pre-calibrator, 40.12% Box / 34.53% Mask AP wide single-pass + calibrator,
+#    or 41.04% Box / 35.65% Mask AP with tta=True; pass max_det=100 for the compact low-latency graph)
+model.export(format="onnx", imgsz=640)                       # -> sparrow.onnx (FP32 Peak-3x3, max_det=640)
+model.export(format="onnx", imgsz=640, half=True)            # -> sparrow_fp16.onnx (FP16 Peak-3x3, max_det=640)
+model.export(format="onnx", imgsz=640, tta=True)             # -> sparrow_tta.onnx (2-view flip ensemble, max_det=1000)
+
+# 2. INT8 Quantized ONNX (dynamic or static-calibrated on a folder / dataset.yaml)
+model.export(format="onnx", imgsz=640, int8=True, data="dataset.yaml")
+
+# 3. Intel OpenVINO IR (.xml + .bin) & NVIDIA TensorRT (.engine)
+model.export(format="openvino", imgsz=640, half=True)        # -> sparrow_openvino_model/
+model.export(format="tensorrt", imgsz=640, half=True)        # -> sparrow.engine
+
+# 4. Pure-Conv NPU & WebGPU ONNX (`0` GridSample, `0` TopK, for Hailo, RKNN, QNN, TFLite, NCNN & WebGPU)
+model.export(format="onnx-npu", imgsz=640)                   # -> sparrow_npu.onnx
+
+# 5. Apple CoreML (.mlpackage), Pickle-Free Safetensors (.safetensors), Fused PyTorch (.pt), or TorchScript
+model.export(format="coreml", imgsz=640, half=True)
+model.export(format="safetensors", output="sparrow.safetensors")
+model.export(format="deployed", output="sparrow_deployed.pt")
+```
+
+Equivalent CLI syntax:
+
+```bash
+sparrow export --model sparrow --format onnx --half
+sparrow export --model sparrow --format onnx --tta
+sparrow export --model sparrow --format onnx --int8 --data dataset.yaml
+sparrow export --model sparrow --format openvino --half
+sparrow export --model sparrow --format tensorrt --half
+```
+
+---
+
+## 3. Running Exported Models (`Sparrow` SDK & Zero-PyTorch Edge Script)
+
+### Option A: Unified `Sparrow(...)` Loader (Zero Sidecar YAML Required)
+ONNX embeds the class names and task. When copying a TensorRT engine, keep its matching `.metadata.json` beside it. Copy the full OpenVINO folder, including `sparrow_metadata.json`.
+
+```python
+from sparrow import Sparrow
+
+edge_model = Sparrow("sparrow.onnx")              # or "sparrow_openvino_model" or "sparrow.engine"
+results = edge_model("street.jpg", conf=0.25)
+results[0].save("out.jpg")
+```
+
+### Option B: Zero-PyTorch Edge Container (`numpy + pillow + onnxruntime` Only)
+Deploying into a minimal Docker/microservice or edge device without `torch`? Copy the single-file [`examples/onnx_standalone.py`](examples/onnx_standalone.py) script (`< 50 MB` total environment footprint):
+
+```bash
+pip install numpy pillow onnxruntime
+python examples/onnx_standalone.py --model sparrow.onnx --source street.jpg --output out.jpg
+```
+
+### Option C: Raw Tensor I/O Contract (`C++`, `Rust`, `Swift`, `Kotlin` & `DeepStream`)
+Integrating an exported `.onnx`, TensorRT `.engine`, OpenVINO `.xml`, or CoreML `.mlpackage` artifact directly into a non-Python application? Every exported Sparrow graph obeys a deterministic, post-Vernier / post-Solver I/O contract:
+
+| Tensor Name | Direction | Shape &amp; Dtype | Semantics |
+| :--- | :---: | :--- | :--- |
+| **`images`** | Input `0` | `float32 [B, 3, H, W]` | Planar `RGB` normalized to `[0.0, 1.0]` (`uint8 / 255.0`), centered aspect-preserving letterbox padded with gray `(114, 114, 114)` (`114.0 / 255.0`). |
+| **`detections`** | Output `0` | `float32 [B, max_det, 6]` | Top-`max_det` candidates per image: `[x1, y1, x2, y2, score, class_id]` in **letterbox pixel coordinates** (`[0..W, 0..H]`). Filter `score >= conf` and apply class-wise greedy NMS (`iou = 0.50`). |
+| **`coefficients`** | Output `1` *(segment)* | `float32 [B, max_det, C_proto]` | Gram-Schmidt instance mask basis coefficients (`C_proto = 32` single-view, `64` when exported with `tta=True`) aligned `1:1` with `detections`. Omitted when exported with `masks=False` or `task="detect"`. |
+| **`prototypes`** | Output `2` *(segment)* | `float32 [B, C_proto, H/4, W/4]` | Shared spatial mask prototype planes at stride `4` (`C_proto = 32` single-view, `64` when `tta=True`). Omitted when `masks=False` or `task="detect"`. |
+
+**1. Preprocess (`orig_w × orig_h` -> `in_w × in_h`):**
+- `r = min(in_w / orig_w, in_h / orig_h)`
+- `nw = max(1, round(orig_w * r))`, `nh = max(1, round(orig_h * r))`
+- `left = (in_w - nw) // 2`, `top = (in_h - nh) // 2`
+- Bilinearly resize RGB image to `(nw, nh)`, paste into `[top : top + nh, left : left + nw]` on a `114`-filled `(in_h, in_w, 3)` buffer, transpose `HWC -> CHW`, and scale by `1.0 / 255.0`.
+
+**2. Box Restoration &amp; ROI Mask Decode:**
+- Restore surviving post-NMS boxes to native image coordinates (`sx = nw / orig_w`, `sy = nh / orig_h`):
+  `nat_x1 = clamp((x1 - left) / sx, 0, orig_w)`, `nat_y1 = clamp((y1 - top) / sy, 0, orig_h)` (same for `x2, y2`).
+- For each surviving instance `i` when `task == "segment"`: crop `prototypes[b, :, py1:py2, px1:px2]` around `[x1 * 0.25 - 1 .. x2 * 0.25 + 1]`, compute dot product `logit(y, x) = dot(prototypes[b, :, y, x], coefficients[b, i, :])`, apply `prob = 1 / (1 + exp(-logit))`, bilinearly upsample the cropped ROI to `(nat_x2 - nat_x1, nat_y2 - nat_y1)`, and threshold `prob > 0.50` (`0.47` for soft-edge parity).
+
+**3. Self-Describing Metadata Keys:**
+- Embedded in `onnx.ModelProto.metadata_props` (and written alongside OpenVINO/TensorRT/CoreML exports as `sparrow_metadata.json` / `<name>.metadata.json`): `preset`, `task` (`"segment"` or `"detect"`), `num_classes`, `class_names` (JSON string array), `category_ids` (JSON int array), `imgsz`, and `max_det`.
+
+---
+
+## 4. Streaming Video, Webcams, RTSP & Inference Modes
+
+### High-Throughput Video, Live Streams & Multi-Object Tracking (`O(1)` RAM)
+Pass `stream=True` to iterate over arbitrarily long `.mp4`/`.avi`/`.mov` videos, webcams (`source=0`), RTSP streams (`rtsp://...`), or huge image folders with constant memory usage. Sparrow pipelines asynchronous decoding, SIMD/pinned H2D letterboxing, `rect="auto"` stride-32 shapes, GPU micro-batching (`batch=4`), fast ROI mask decoding, and OpenCV BGR rendering (`res.plot_bgr()`) alongside ByteTrack + Kalman tracking (`model.track(...)`, `boxes.id`):
+
+```python
+from sparrow import Sparrow
+
+model = Sparrow("sparrow")
+
+# Batched video stream with persistent multi-object IDs and async MP4 writing
+for frame_res in model.track("traffic.mp4", conf=0.25, batch=4, rect="auto", stream=True, save=True):
+    print(frame_res.speed["frame"], len(frame_res), "tracks", frame_res.boxes.id)
+
+# Maximum-throughput detection only (`masks=False` skips mask decoding)
+for frame_res in model.predict("traffic.mp4", stream=True, batch=4, masks=False):
+    pass
+
+# Zero-PIL OpenCV frame loop (`bgr=True`) and zero-lag live webcam/RTSP (`drop_stale=True` automatic on live sources)
+# res = model.predict(frame_bgr, bgr=True)[0]
+# annotated_bgr = res.plot_bgr()
+for live_res in model.track(0, stream=True, drop_stale=True):
+    pass
+```
+
+Equivalent CLI syntax:
+
+```bash
+sparrow track model=sparrow source=traffic.mp4 save=True
+sparrow predict model=sparrow source=0 stream=True drop_stale=True
+```
+
+### Challenging-Scene Modes (`mode=`)
+- `mode="standard"` *(default)*: Fast single-view `640×640` letterbox.
+- `mode="foveated"`: Automatically adds overlapping high-resolution sub-tiles on panoramic (`W >= 1600, W/H >= 1.5`) and high-resolution (`max(W, H) >= 1600`) frames while preserving native-resolution instance masks and single-view speed on standard frames.
+- `mode="sliced"` (`slice_size=640, overlap=0.20`): Built-in `SAHI`-style `N×M` tiled inference for 4K/8K aerial, drone, satellite, and microscopy imagery with IoU + `IoS >= 0.75` border-fragment merging and full `RoiMask` preservation (plus `sparrow.create_sahi_detection_model` when using the `sahi` library directly).
+- `mode="multiscale"`: Multi-scale + exact canvas-space horizontal flip + View-Consensus Weighted Box Fusion (`γ = 0.05`) with matched instance masks for maximum offline evaluation accuracy (`+3.6%` to `+4.0%` `mAP50` with zero retraining).
+
+---
+
+## 5. Production HTTP Microservice (`sparrow serve`)
+
+Start a thread-safe HTTP inference server out of the box (uses `FastAPI` + `uvicorn` automatically when installed, or Python's built-in multi-threaded `ThreadingHTTPServer` with zero extra dependencies):
+
+```bash
+sparrow serve --model sparrow --host 127.0.0.1 --port 8000
+
+# JSON detections + polygons:
+curl -X POST "http://127.0.0.1:8000/predict?conf=0.38&classes=person,car" --data-binary @street.jpg
+
+# Rendered or mask-anonymized JPEG response:
+curl -X POST "http://127.0.0.1:8000/predict?classes=person&anonymize=blur" --data-binary @street.jpg -o redacted.jpg
+```

@@ -1,0 +1,135 @@
+# Sparrow Vision (`sparrow-vision`) - LLM Technical Reference
+
+> Compact Apache-2.0 Python, C++17, and ONNX computer vision library for object detection, sub-pixel instance segmentation, 60 FPS ByteTrack multi-object tracking, and spatial analytics (`PolygonZone`, `LineCounter`).
+
+- **PyPI Package**: `pip install sparrow-vision` (or `pip install "sparrow-vision[all]"`). **Important**: Always install `sparrow-vision` (which provides `import sparrow` and the `sparrow` CLI); never `pip install sparrow` (an unrelated legacy RDF library).
+- **License**: `Apache-2.0` across all source code and official weights (`sparrow`, `sparrow-l`, `sparrow-scratch`), with zero AGPL-3.0 dependencies or teachers.
+- **Repository**: https://github.com/Solenvo/sparrow
+- **Weights**: https://huggingface.co/AndreiBulzan/sparrow
+- **Requirements**: Python >= 3.10, PyTorch >= 2.6 (or zero-PyTorch deployment via ONNX Runtime / C++17 `cpu-avx2` / TensorRT / OpenVINO).
+
+## 1. Official Checkpoints (`COCO val2017`, `640x640` single-pass, `conf=0.001`, `max_det=100`)
+
+| Preset | Params | Size | Box AP | Mask AP | SHA-256 Prefix | Lineage |
+| :--- | :---: | :---: | :---: | :---: | :--- | :--- |
+| `sparrow` (default) | 2.72M | 12.1 MB | 40.37% | 34.86% | `81e9e1a4...` | COCO train2017 (140+20 ep) + first-party Apache-2.0 historical 16.39M teacher |
+| `sparrow-l` (teacher) | 13.67M | 56.4 MB | 45.92% | 39.82% | `03d7417c...` | COCO train2017 from scratch |
+| `sparrow-scratch` | 2.79M | 12.1 MB | 38.32% | 32.73% | `91774e71...` | 100% pure COCO train2017 scratch baseline (0 teachers) |
+
+Note on `scorer="v5"` vs `scorer="v4"`: Both evaluate the exact same `sparrow.pt` (`81e9e1a4...`) weights on standard PyTorch (`>= 2.6`). `v5` (default) adds a 34-constant post-NMS box-confidence logistic calibrator fitted strictly on 640 `COCO train2017` images (`0` `val2017` images), improving raw `v4` Box AP from `40.25%` to `40.37%` (`+0.12`, `~0.03 ms`, `0` weight bytes) while leaving box coordinates and masks (`34.86%` Mask AP) untouched.
+
+## 2. Python SDK Recipes
+
+### Predict, Cutouts, and Ecosystem Export
+```python
+from sparrow import Sparrow
+
+model = Sparrow("sparrow")  # or "sparrow-l", "sparrow.onnx", "sparrow.engine"
+
+# Single image, folder, URL, PIL.Image, or OpenCV BGR ndarray (`bgr=True`)
+res = model("avenue.jpg", save=True)[0]
+boxes_xyxy = res.boxes.xyxy          # float32 [N, 4]
+scores     = res.boxes.conf          # float32 [N]
+class_ids  = res.boxes.cls           # int64 [N]
+masks_bool = res.masks.data          # bool [N, H, W] (when task == "segment")
+
+cutouts = [item["image"] for item in res.crops(mask_cutout=True)]  # RGBA PIL images
+# sv_det = res.to_supervision()  # pip install supervision
+```
+
+### Real-Time Multi-Object Tracking & Spatial Analytics (`O(1)` Streaming RAM)
+```python
+from sparrow import LineCounter, PolygonZone, Sparrow
+
+model = Sparrow("sparrow")
+zone  = PolygonZone([(190, 170), (1070, 170), (1165, 620), (115, 620)], name="Atrium")
+gate  = LineCounter((130, 392), (1150, 392), name="Concourse Gate")
+
+for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=["person"]):
+    in_zone = zone.trigger(res)
+    entered, exited = gate.trigger(res)
+    track_ids = res.boxes.id         # int64 [N] persistent causal 1-pass IDs
+    bgr_vis = res.plot_bgr()
+```
+
+### Custom Fine-Tuning & Auto-Labeling
+```python
+from sparrow import Sparrow
+
+# Auto-label raw photos with the 13.67M pure-scratch teacher into stratified 80/10/10 splits
+teacher = Sparrow("sparrow-l")
+report = teacher.autolabel(
+    source="raw_photos/",
+    output_dir="datasets/custom_yolo/",
+    classes=["person", "car", "truck"],
+    conf=0.40,
+    ratios=(0.80, 0.10, 0.10),
+)
+
+# Train directly on YOLO, COCO JSON, Pascal VOC XML, LabelMe, or Roboflow datasets
+student = Sparrow("sparrow")
+student.train(data=report["dataset_yaml"], epochs=35, batch=16, imgsz=640, cache="auto")
+metrics = student.val(data=report["dataset_yaml"], split="test", protocol="coco")
+```
+
+### Self-Describing Export (ONNX, TensorRT, OpenVINO, CoreML, NPU)
+```python
+from sparrow import Sparrow
+
+model = Sparrow("sparrow")
+model.export(format="onnx", half=True)       # -> sparrow_fp16.onnx (embeds class_names, task & imgsz)
+model.export(format="onnx", tta=True)        # -> sparrow_tta.onnx (2-view flip: 41.04% Box / 35.65% Mask AP)
+model.export(format="tensorrt", half=True)   # -> sparrow.engine
+model.export(format="openvino", half=True)   # -> sparrow_openvino_model/
+model.export(format="onnx-npu", imgsz=640)   # -> pure-Conv graph (0 GridSample, 0 TopK) for Hailo/RKNN/QNN
+```
+
+### Command Line Interface
+```bash
+sparrow doctor
+sparrow predict model=sparrow source=video.mp4 save=True
+sparrow track model=sparrow source=video.mp4 save=True
+sparrow autolabel model=sparrow-l source=raw_imgs/
+sparrow train model=sparrow data=dataset.yaml epochs=30
+sparrow export model=sparrow format=onnx half=True
+sparrow serve --model sparrow --host 127.0.0.1 --port 8000
+python examples/onnx_standalone.py --model sparrow.onnx --source street.jpg --output out.jpg
+```
+
+## 3. Verified Benchmarks & Hardware Speed
+
+### COCO val2017 & Hardware Summary (`5,000` images, `640x640`)
+- **Sparrow (`sparrow.pt`, 2.72M, Apache-2.0)**: `40.37%` Box AP / `34.86%` Mask AP · On `NVIDIA RTX PRO 6000`: `1,912 FPS` (`0.52 ms`) 256-mode graph with mask decoding off during timing (`34.76%` Mask AP measured separately), `1,776 FPS` (`0.56 ms`) GPU stream with up to 32 masks at 160 × 160, `1,558 FPS` (`0.64 ms`) Exact512 graph (`34.87%` Mask AP), `1,136 FPS` (`0.88 ms`) TensorRT FP16. On `NVIDIA GeForce RTX 4090`: `1,516 FPS` (`0.66 ms` graph / `0.85 ms` E2E w/ masks) 64-mode, `1,449 FPS` (`0.69 ms` / `0.88 ms` E2E, `34.76%` Mask AP) 256-mode, `1,287 FPS` (`0.78 ms` / `0.97 ms` E2E, `34.86%` Mask AP) Exact512, and `879 FPS` (`1.14 ms`, `35.66%` Mask AP) 2-view flip, beating 1-view `YOLO26n-seg` (`848 FPS`, `1.18 ms` / `1.20 ms` E2E) on the same `RTX 4090`.
+- **Sparrow Native C++17 `cpu-avx2` & `cpu-int8` Across 3 CPU Architectures (2.72M, Apache-2.0)**:
+  - `AMD Zen 5 (24-Core Server)`: `3.80 ms` (`263.0 FPS`) `cpu-int8` and `6.59 ms` (`151.8 FPS`) `cpu-avx2` on 24 threads (`2.62x` faster than 24t `YOLO26n-seg` ONNX `17.24 ms`); `5.04 ms` (`198.4 FPS`) `cpu-int8` and `8.68 ms` (`115.2 FPS`) `cpu-avx2` on 16 threads (`1.86x` faster than 16t `YOLO26n-seg` ONNX `16.19 ms`; `YOLO26n-seg` ONNX peaks at `10.32 ms` / `96.9 FPS` on 8 threads).
+  - `Intel Core i9-13900K`: `13.02 ms` (`76.8 FPS`) on 16 threads, `19.38 ms` (`51.6 FPS`, stock) on pinned 8 cores, and `24.29 ms` (`41.2 FPS`, 256-mode at `39.45%` Box / `34.20%` Mask AP) on pinned 8 cores (`1.32x` faster at `conf=0.25` and `1.67x` faster at `conf=0.001` than 8-core `YOLO26n-seg` ONNX `31.95 ms`, while beating both YOLO ONNX heads on Mask AP).
+  - `Intel Xeon @ 2.00 GHz (2-vCPU Cloud VM)`: OpenVINO FP16 `179.42 ms` (`5.6 FPS`), ONNX FP32 `206.63 ms` (`4.8 FPS`), C++17 `cpu-avx2` `248.89 ms` (`4.0 FPS`, `1.78x` faster than PyTorch FP32).
+- **Sparrow Single-Pass ONNX (`sparrow.onnx`)**: `39.98% - 40.12%` Box AP / `34.40% - 34.53%` Mask AP (`51.0 ms` 8-core `i9-13900K`).
+- **Sparrow 2-View Flip (`tta=True`)**: ONNX scored `41.04` box AP and `35.65` mask AP (`258.6 ms` on four CPU cores). Native CUDA scored `40.93` and `35.66` (`0.92 ms` graph time on RTX PRO 6000).
+- **YOLO26n-seg, NMS-enabled (2.70M, AGPL-3.0)**: `40.36%` Box AP / `34.32%` Mask AP (`31.95 ms` 8-core ONNX at `33.76%` deployed Mask AP; within 0.01 box AP, `-0.54` Mask AP vs Sparrow, `-1.68` Mask AP at strict `IoU 0.85`, `-1.74` Small Box AP).
+- **YOLO26n-seg, NMS-free (2.70M, AGPL-3.0)**: `39.43%` Box AP / `33.65%` Mask AP (`1.28 ms` / `782 FPS` PyTorch CUDA; `0.57 ms` / `1,758 FPS` TensorRT FP16; `32.11 ms` 8-core ONNX at `33.12%` Mask AP).
+- **YOLO11n-seg (2.85M, AGPL-3.0)**: `38.25%` Box AP / `31.15%` Mask AP (`38.9% / 32.0%` published rectangular).
+- **Additional Compact & Edge Single-Stage Models (3.9M - 8.4M)**: `RF-DETR Pico` (`~8.40M`, PML-1.0, box-only `41.60%` Box AP, `N/A` Mask); `RTMDet-Ins-tiny` (`5.60M`, Apache-2.0, `2.06x` Sparrow params, `40.50%` Box / `35.40%` Mask AP); `RF-DETR Femto` (`~7.90M`, PML-1.0, box-only `37.80%` Box AP); `EfficientDet-D0` (`3.90M`, Apache-2.0, box-only `33.80%` val2017 Box AP); `YOLOX-Tiny` (`5.06M`, Apache-2.0, box-only `32.80%` Box AP).
+- **Cross-Domain Fine-Tuning (Held-Out Test AP)**:
+  - `DSB2018 Cell Nuclei` (45 ep): Sparrow `60.02% / 54.18%` Box/Mask AP vs YOLO26n-seg `52.75% / 47.30%`, YOLO11n-seg `51.83% / 49.69%`, Mask R-CNN `55.04% / 43.95%`.
+  - `Kvasir-SEG Polyps` (35 ep): Sparrow `79.42% / 78.16%` Box/Mask AP vs Mask R-CNN `76.46% / 74.91%`, YOLO26n-seg `74.97% / 74.75%`.
+  - `NEU-DET Steel Defects` (35 ep): Sparrow `76.68% / 42.34%` AP50/AP (`79.24% / 42.87%` multiscale) vs YOLO11n `74.26% / 41.20%`, YOLO26n `73.90% / 41.06%`.
+  - `DeepPCB Circuit Traces` (35 ep): YOLO11n `97.03% / 76.02%` single-scale vs Sparrow `95.44% / 74.88%` (`97.27% / 76.70%` multiscale).
+  - `Pascal VOC 07+12 -> 07 Test` (25 ep): Sparrow `87.88% / 67.66%` AP50/AP vs YOLO26n `86.30% / 66.49%`.
+
+## 4. Exported ONNX / TensorRT Tensor I/O Contract
+- Input `images`: `float32 [B, 3, H, W]`, RGB normalized `[0, 1]`, aspect-preserving letterbox padded with `114/255`.
+- Output `detections`: `float32 [B, max_det, 6]` (`[x1, y1, x2, y2, score, class_id]` in letterbox pixel coordinates; filter `score >= conf` and apply class-wise NMS at `iou=0.50`).
+- Output `coefficients` (segmentation): `float32 [B, max_det, 32]` (`64` when `tta=True`).
+- Output `prototypes` (segmentation): `float32 [B, 32, H/4, W/4]` (`64` when `tta=True`).
+
+## 5. Citation
+```bibtex
+@software{sparrow_vision_2026,
+  title   = {Sparrow: Fast, Compact Apache-2.0 Object Detection and Instance Segmentation},
+  author  = {Sparrow Vision Contributors},
+  year    = {2026},
+  license = {Apache-2.0},
+  url     = {https://github.com/Solenvo/sparrow}
+}
+```

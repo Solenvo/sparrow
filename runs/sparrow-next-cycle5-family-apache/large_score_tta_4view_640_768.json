@@ -1,0 +1,61 @@
+{
+  "checkpoint": "/content/sparrow/runs/sparrow-next-cycle5-family-apache/official_sparrow_large_apache_champion.pt",
+  "checkpoint_sha256": "d258d35b177f94191460052c50243fc5be6b528f0943bebb3fff2bc94629ea8f",
+  "checkpoint_epoch": null,
+  "mode": "4view_640_768",
+  "base_size": 640,
+  "views": [
+    [
+      640,
+      false,
+      0.3
+    ],
+    [
+      640,
+      true,
+      0.3
+    ],
+    [
+      768,
+      false,
+      0.2
+    ],
+    [
+      768,
+      true,
+      0.2
+    ]
+  ],
+  "coco_backend": "pycocotools",
+  "data_signature": "e8c7f7908f1d7278341fae127d0da654f102f11bd7b21d8aeefa635b8c810b6f",
+  "device": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "seconds": 227.54182856899934,
+  "metrics": {
+    "AP": 0.4546617512466998,
+    "AP50": 0.6150954843730252,
+    "AP75": 0.49242409503068585,
+    "AP_small": 0.2677093409401803,
+    "AP_medium": 0.49456866555892387,
+    "AP_large": 0.6075986168838565,
+    "AR1": 0.358069624603134,
+    "AR10": 0.5868661965745281,
+    "AR100": 0.6308070615455978,
+    "AR_small": 0.41342917078551616,
+    "AR_medium": 0.6841052545097902,
+    "AR_large": 0.811886856842955,
+    "mask_AP": 0.3996289928707661,
+    "mask_AP50": 0.5956755914414854,
+    "mask_AP75": 0.4324660423656863,
+    "mask_AP_small": 0.1930896241437392,
+    "mask_AP_medium": 0.43081851641009045,
+    "mask_AP_large": 0.5839051139844987,
+    "mask_AR1": 0.32426442431506636,
+    "mask_AR10": 0.515755661321831,
+    "mask_AR100": 0.5442213378051226,
+    "mask_AR_small": 0.33076817125376584,
+    "mask_AR_medium": 0.5946878234444487,
+    "mask_AR_large": 0.7289389469046678,
+    "detections": 477138,
+    "images": 5000
+  }
+}

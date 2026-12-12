@@ -1,0 +1,221 @@
+name: Release Package & Weights
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+jobs:
+  # This download has its own build and smoke test. It never enters the PyPI distribution.
+  build-offline:
+    name: Build and verify Sparrow Offline
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Fetch pinned browser runtime and build the single-file app
+        run: |
+          python -m pip install onnx==1.21.0
+          mkdir -p build/runtime
+          (cd build/runtime && npm pack onnxruntime-web@1.22.0 --ignore-scripts --silent && tar -xzf onnxruntime-web-1.22.0.tgz package/dist)
+          python offline/build.py --ort-dist build/runtime/package/dist
+          (cd build/offline && sha256sum --check Sparrow-Offline.sha256)
+      - name: Check CPU inference and exports in a browser with networking disabled
+        run: |
+          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install ".[coco]" playwright
+          python -m playwright install --with-deps chromium
+          python offline/verify.py build/offline/Sparrow-Offline.html --photo demo/examples/street_scene.jpg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sparrow-offline
+          if-no-files-found: error
+          path: |
+            build/offline/Sparrow-Offline.zip
+            build/offline/Sparrow-Offline.sha256
+
+  attach-offline:
+    name: Attach the verified offline app to the tagged release
+    needs: [build-offline, github-release]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: sparrow-offline
+          path: offline_assets
+      - name: Upload the app and its checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" offline_assets/Sparrow-Offline.zip offline_assets/Sparrow-Offline.sha256 --repo "$GITHUB_REPOSITORY"
+
+  build-and-verify:
+    name: Test Suite Gate, Build Wheel & Clean-Machine Smoke Test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Build sdist and wheel from clean checkout
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          twine check dist/*
+
+      - name: Run Ruff linter and cold-checkout pytest gate (empty weights cache)
+        shell: bash
+        run: |
+          python -m venv /tmp/sparrow_test_venv
+          /tmp/sparrow_test_venv/bin/pip install --upgrade pip
+          /tmp/sparrow_test_venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          /tmp/sparrow_test_venv/bin/pip install -e ".[dev,export,coco]"
+          export SPARROW_CACHE_DIR="/tmp/sparrow_cold_cache"
+          set +e
+          /tmp/sparrow_test_venv/bin/sparrow doctor --release-check --json >/tmp/cold_doctor.json
+          COLD_RC=$?
+          set -e
+          test "${COLD_RC}" -eq 1
+          /tmp/sparrow_test_venv/bin/ruff check --config pyproject.toml sparrow/ tests/ examples/ reproduce/
+          /tmp/sparrow_test_venv/bin/pytest -q
+
+      - name: Stage and verify official and historical pretrained checkpoints
+        shell: bash
+        run: |
+          mkdir -p weights
+          STAGE_BASE="${SPARROW_WEIGHTS_STAGE_URL:-https://huggingface.co/AndreiBulzan/sparrow/resolve/main}"
+          while read -r sha fname; do
+            [ -z "${fname}" ] && continue
+            if [ ! -f "weights/${fname}" ]; then
+              echo "Staging ${fname} from ${STAGE_BASE}/${fname} ..."
+              curl -fsSL "${STAGE_BASE}/${fname}" -o "weights/${fname}"
+            fi
+          done < weights/SHA256SUMS.txt
+          (cd weights && sha256sum -c SHA256SUMS.txt)
+          /tmp/sparrow_test_venv/bin/sparrow doctor --release-check --json >/tmp/staged_doctor.json
+          /tmp/sparrow_test_venv/bin/pytest tests/test_release_hardening.py tests/test_release_platform.py -q
+
+      - name: Clean-venv wheel installation, release-check & pretrained smoke test
+        shell: bash
+        run: |
+          python -m venv /tmp/sparrow_clean_venv
+          /tmp/sparrow_clean_venv/bin/pip install --upgrade pip
+          /tmp/sparrow_clean_venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          /tmp/sparrow_clean_venv/bin/pip install dist/*.whl
+          python -m http.server 18923 --bind 127.0.0.1 --directory "${GITHUB_WORKSPACE}/weights" >/tmp/mirror.log 2>&1 &
+          MIRROR_PID=$!
+          trap "kill ${MIRROR_PID} 2>/dev/null || true" EXIT
+          sleep 1
+          export SPARROW_GITHUB_RELEASE_URL="http://127.0.0.1:18923"
+          export SPARROW_HF_RESOLVE_URL="http://127.0.0.1:18923"
+          export SPARROW_CACHE_DIR="/tmp/sparrow_clean_cache"
+          cd /tmp
+          /tmp/sparrow_clean_venv/bin/python -c "
+          import numpy as np
+          from PIL import Image
+          from sparrow import Sparrow
+          img = Image.fromarray(np.zeros((320, 320, 3), dtype=np.uint8))
+          for preset in ('sparrow', 'sparrow-scratch', 'sparrow-l', 'sparrow-l1-historical'):
+              m = Sparrow(preset, pretrained=True, device='cpu', quiet=True)
+              res = m.predict(img, imgsz=320, conf=0.5, quiet=True)
+              assert len(res) == 1
+          print('Clean-venv real pretrained download + SHA-256 + inference check passed.')
+          "
+          /tmp/sparrow_clean_venv/bin/sparrow doctor --release-check --check-remote --json | tee /tmp/doctor_release.json
+          /tmp/sparrow_clean_venv/bin/python -c "
+          import json
+          rep = json.loads(open('/tmp/doctor_release.json', encoding='utf-8').read())
+          rr = rep['release_readiness']
+          assert rr['local_ready'] is True, rr
+          assert rr['remote_ready'] is True, rr
+          assert rr['sha256sums_consistent'] is True, rr
+          assert rr['historical_models']['sparrow-l1-historical']['sha256_ok'] is True, rr
+          "
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sparrow-vision-dist
+          path: dist/*
+
+      - name: Upload verified pretrained weights and selection provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: sparrow-vision-weights
+          path: |
+            weights/sparrow.pt
+            weights/sparrow-scratch.pt
+            weights/sparrow-l.pt
+            weights/sparrow-l1-historical.pt
+            weights/SHA256SUMS.txt
+            runs/sparrow-next-s2-max-ceiling-apache/official_sparrow_s2_apache_champion.selection.json
+
+  github-release:
+    name: Publish GitHub Release Assets
+    needs: build-and-verify
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: sparrow-vision-dist
+          path: dist
+
+      - name: Download verified pretrained weights and selection provenance
+        uses: actions/download-artifact@v4
+        with:
+          name: sparrow-vision-weights
+          path: release_assets
+
+      - name: Attach distributions, pretrained weights, selection record, and checksum manifest to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*
+            release_assets/weights/sparrow.pt
+            release_assets/weights/sparrow-scratch.pt
+            release_assets/weights/sparrow-l.pt
+            release_assets/weights/sparrow-l1-historical.pt
+            release_assets/weights/SHA256SUMS.txt
+            release_assets/runs/sparrow-next-s2-max-ceiling-apache/official_sparrow_s2_apache_champion.selection.json
+
+  publish-pypi:
+    name: Publish to PyPI (Trusted Publisher)
+    needs: build-and-verify
+    if: startsWith(github.ref, 'refs/tags/v') && vars.PYPI_PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/sparrow-vision
+    permissions:
+      id-token: write
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: sparrow-vision-dist
+          path: dist
+
+      - name: Publish distribution to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

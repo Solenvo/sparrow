@@ -1,0 +1,1320 @@
+"""High-Level Python SDK for Sparrow (`from sparrow import Sparrow`)."""
+
+from __future__ import annotations
+
+import glob
+import io
+import json
+from pathlib import Path
+import threading
+import time
+import urllib.request
+from typing import Any, Iterator
+import warnings
+
+import numpy as np
+from PIL import Image, ImageOps
+import torch
+
+from .backends import AdaptiveInferenceEngine, align_imgsz, doctor_report
+from .datasets import IMAGE_EXTS, ResolvedDataset, audit_dataset, resolve_dataset, split_dataset
+from .evaluator import evaluate_split, infer_pil_advanced
+from .hub import COCO80_CATEGORY_IDS, COCO80_NAMES, MODEL_REGISTRY, load_sparrow_model
+from .onnx_hyper_export import SparrowFlipOnnxModel, SparrowHyperOnnxModel, SparrowNpuOnnxModel
+from .onnx_runtime import (
+    OnnxInferenceBackend,
+    OpenVinoInferenceBackend,
+    TensorRtEngineBackend,
+    embed_onnx_metadata,
+    optimize_and_quantize_onnx,
+    read_onnx_metadata,
+    read_sidecar_metadata,
+)
+from .results import Boxes, Masks, PredictionResult, filter_raw_detections
+from .tracker import SparrowTracker
+from .trainer import run_training
+from .ui import AdaptiveProgressBar
+from .utils import atomic_save, resolve_device, write_json
+from .video import (
+    FastFramePreprocessor,
+    compute_letterbox_shape,
+    is_live_stream_source,
+    is_video_or_stream_source,
+    iter_hyper_video,
+    resolve_rect_flag,
+)
+from .workflows import autolabel_folder
+
+
+def _exif_rgb(im: Image.Image) -> Image.Image:
+    """Apply smartphone EXIF orientation transpose if present before converting to RGB."""
+    try:
+        im = ImageOps.exif_transpose(im)
+    except Exception:
+        pass
+    return im.convert("RGB")
+
+
+class Sparrow:
+    """Unified interface for Sparrow detection, instance segmentation, training, validation, and export.
+
+    Examples:
+        >>> from sparrow import Sparrow
+        >>> model = Sparrow()                              # Flagship Sparrow (2.72M, COCO-80)
+        >>> results = model("image.jpg", save=True)        # Run inference on file, dir, PIL, numpy, or URL
+        >>> model.train(data="dataset.yaml", epochs=30)    # Fine-tune on any COCO, YOLO, or VOC dataset
+        >>> metrics = model.val(data="dataset.yaml")       # Evaluate under COCO, YOLO, and F1@0.5 standards
+        >>> model.export(format="onnx")                    # Export Zero-ScatterND Opset-17 ONNX
+    """
+
+    def __init__(
+        self,
+        model: str | Path = "sparrow",
+        *,
+        task: str | None = None,
+        device: str | torch.device = "auto",
+        backend: str = "auto",
+        pretrained: bool = True,
+        num_classes: int | None = None,
+        class_names: list[str] | None = None,
+        fp16: bool = True,
+        quiet: bool = False,
+        verify_hash: bool = True,
+        allow_unsafe_pickle: bool = False,
+    ):
+        self.model_spec = str(model)
+        self.device = resolve_device(device)
+        self.backend_pref = backend
+        self.fp16 = bool(fp16)
+        self.quiet = bool(quiet)
+        self._engine: Any = None
+        self._tracker: SparrowTracker | None = None
+        self._fast_preproc: FastFramePreprocessor | None = None
+        self._predict_lock = threading.RLock()
+
+        p_cand = Path(model).expanduser()
+        suffix = p_cand.suffix.lower()
+        is_ov_dir = p_cand.is_dir() and any(p_cand.glob("*.xml"))
+        if p_cand.is_dir() and not is_ov_dir:
+            for hf_name in ("model.safetensors", "sparrow.safetensors", "sparrow.pt", "best.pt"):
+                cand_f = p_cand / hf_name
+                if cand_f.is_file():
+                    model = cand_f
+                    p_cand = cand_f
+                    suffix = p_cand.suffix.lower()
+                    break
+        if (p_cand.is_file() and suffix in (".onnx", ".xml", ".engine", ".plan")) or is_ov_dir:
+            self.model = None
+            ext_meta = read_onnx_metadata(p_cand) if suffix == ".onnx" else read_sidecar_metadata(p_cand)
+            nc = int(num_classes or ext_meta.get("num_classes") or (len(class_names) if class_names else len(ext_meta.get("class_names") or COCO80_NAMES)))
+            c_names = list(class_names or ext_meta.get("class_names") or (COCO80_NAMES if nc == 80 else [f"class_{i}" for i in range(nc)]))
+            cat_ids = list(ext_meta.get("category_ids") or (COCO80_CATEGORY_IDS if nc == 80 and c_names == COCO80_NAMES else list(range(nc))))
+            eff_task = str(task or ext_meta.get("task") or "segment")
+            raw_sz = ext_meta.get("imgsz") or 640
+            def_sz: int | tuple[int, int] = (
+                (int(raw_sz[0]), int(raw_sz[1]))
+                if isinstance(raw_sz, (list, tuple)) and len(raw_sz) == 2
+                else int(raw_sz)
+            )
+            self.metadata = {
+                "source": str(p_cand.resolve()),
+                "preset": str(ext_meta.get("preset") or p_cand.stem),
+                "status": "exported",
+                "task": eff_task,
+                "num_classes": len(c_names),
+                "class_names": c_names,
+                "category_ids": cat_ids,
+                "imgsz": list(def_sz) if isinstance(def_sz, tuple) else def_sz,
+                "is_deployed": True,
+            }
+            self.names: dict[int, str] = {i: nm for i, nm in enumerate(c_names)}
+            self.category_ids: list[int] = cat_ids
+            self.task: str = eff_task
+            if suffix == ".onnx":
+                self._engine = OnnxInferenceBackend(
+                    p_cand,
+                    device_type=self.device.type,
+                    backend=self.backend_pref,
+                    imgsz=def_sz,
+                    num_classes=len(c_names),
+                )
+            elif suffix == ".xml" or is_ov_dir:
+                ov_dev = "GPU" if self.device.type == "cuda" and self.backend_pref.lower() == "gpu" else "CPU"
+                self._engine = OpenVinoInferenceBackend(
+                    p_cand,
+                    imgsz=def_sz,
+                    ov_device=ov_dev,
+                    num_classes=len(c_names),
+                )
+            else:
+                self._engine = TensorRtEngineBackend(
+                    p_cand,
+                    device=self.device,
+                    imgsz=def_sz,
+                    num_classes=len(c_names),
+                )
+            return
+
+        self.model, self.metadata = load_sparrow_model(
+            model,
+            num_classes=num_classes,
+            class_names=class_names,
+            task=task,
+            pretrained=pretrained,
+            device=self.device,
+            quiet=quiet,
+            verify_hash=verify_hash,
+            allow_unsafe_pickle=allow_unsafe_pickle,
+        )
+        self.names = {i: nm for i, nm in enumerate(self.metadata["class_names"])}
+        self.category_ids = list(self.metadata["category_ids"])
+        self.task = str(self.metadata["task"])
+
+    @property
+    def engine(self) -> Any:
+        if self._engine is None:
+            self._engine = AdaptiveInferenceEngine(
+                self.model,
+                device=self.device,
+                backend=self.backend_pref,
+                fp16=self.fp16,
+            )
+        return self._engine
+
+    def to(self, device: str | torch.device) -> "Sparrow":
+        self.device = resolve_device(device)
+        if self.model is not None:
+            self.model = self.model.to(self.device)
+            self._engine = None
+            self._fast_preproc = None
+        return self
+
+    def reset_tracker(self) -> None:
+        """Clear persistent ByteTrack state across streams."""
+        if self._tracker is not None:
+            self._tracker.reset()
+        self._tracker = None
+
+    def _default_conf(self) -> float:
+        """Return calibrated default `conf` (`0.38` for pretrained COCO-80 presets, `0.25` for custom/scratch-init)."""
+        if self.metadata.get("source") == "scratch-init":
+            return 0.25
+        preset_low = str(self.metadata.get("preset", "")).strip().lower()
+        if len(self.names) == 80 and (
+            preset_low in ("sparrow", "sparrow-s2", "s2", "sparrow-l", "sparrow-l2", "l2", "sparrow-scratch")
+            or list(self.names.values()) == COCO80_NAMES
+        ):
+            return 0.38
+        return 0.25
+
+    def __call__(self, source: Any, **kwargs) -> list[PredictionResult] | Iterator[PredictionResult]:
+        return self.predict(source, **kwargs)
+
+    @staticmethod
+    def _iter_sources(source: Any, *, bgr: bool = False) -> list[tuple[Image.Image, str | None]]:
+        if isinstance(source, Image.Image):
+            return [(_exif_rgb(source), None)]
+        if isinstance(source, np.ndarray):
+            arr = source
+            if arr.ndim == 2:
+                pil = Image.fromarray(arr.astype(np.uint8)).convert("RGB")
+            else:
+                if arr.dtype != np.uint8:
+                    arr_u8 = np.clip(arr * (255.0 if (arr.size > 0 and arr.max() <= 1.0) else 1.0), 0, 255).astype(np.uint8)
+                else:
+                    arr_u8 = arr
+                if bgr and arr_u8.ndim == 3 and arr_u8.shape[2] >= 3:
+                    arr_u8 = np.ascontiguousarray(arr_u8[:, :, :3][:, :, ::-1])
+                pil = Image.fromarray(arr_u8).convert("RGB")
+            return [(pil, None)]
+        if isinstance(source, torch.Tensor):
+            t = source.detach().cpu()
+            if t.ndim == 3:
+                t = t[None]
+            out = []
+            for i in range(t.shape[0]):
+                ti = t[i]
+                if ti.shape[0] in (1, 3):
+                    ti = ti.permute(1, 2, 0)
+                arr = ti.numpy()
+                scale = 255.0 if arr.max() <= 1.05 else 1.0
+                pil = Image.fromarray(np.clip(arr * scale, 0, 255).astype(np.uint8)).convert("RGB")
+                out.append((pil, None))
+            return out
+        if isinstance(source, (list, tuple)):
+            merged: list[tuple[Image.Image, str | None]] = []
+            for item in source:
+                merged.extend(Sparrow._iter_sources(item, bgr=bgr))
+            return merged
+        if isinstance(source, (str, Path)):
+            s = str(source)
+            if s.startswith(("http://", "https://")):
+                req = urllib.request.Request(s, headers={"User-Agent": "sparrow-vision/1.0"})
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    raw = resp.read()
+                with Image.open(io.BytesIO(raw)) as im_url:
+                    return [(_exif_rgb(im_url), s)]
+            p = Path(s).expanduser()
+            if p.is_file():
+                with Image.open(p) as im:
+                    return [(_exif_rgb(im), str(p.resolve()))]
+            if p.is_dir():
+                files = sorted(f for f in p.rglob("*") if f.is_file() and f.suffix.lower() in IMAGE_EXTS)
+                return [(f, str(f.resolve())) for f in files]  # type: ignore[misc]
+            matched = sorted(Path(m) for m in glob.glob(s, recursive=True) if Path(m).suffix.lower() in IMAGE_EXTS)
+            if matched:
+                return [(f, str(f.resolve())) for f in matched]  # type: ignore[misc]
+            raise FileNotFoundError(f"Input source not found: {source}")
+        raise TypeError(f"Unsupported input source type: {type(source)}")
+
+    def _resolve_tracker(
+        self,
+        *,
+        track: bool,
+        persist: bool,
+        conf: float,
+        tracker_buffer: int,
+    ) -> SparrowTracker | None:
+        if not track:
+            return None
+        if (
+            persist
+            and self._tracker is not None
+            and abs(self._tracker.high_thresh - float(conf)) < 1e-6
+            and self._tracker.track_buffer == max(1, int(tracker_buffer))
+        ):
+            return self._tracker
+        trk = SparrowTracker(high_thresh=float(conf), track_buffer=tracker_buffer, min_hits=4, coast_frames=6)
+        self._tracker = trk
+        return trk
+
+    def _resolve_allowed_classes(self, classes: Any) -> set[int] | None:
+        if classes is None:
+            return None
+        raw_items = [classes] if isinstance(classes, (int, str)) else list(classes)
+        inv = {nm.lower(): cid for cid, nm in self.names.items()}
+        allowed: set[int] = set()
+        for item in raw_items:
+            if isinstance(item, (int, np.integer)):
+                cid = int(item)
+                if cid < 0 or cid >= len(self.names):
+                    raise ValueError(f"Class index {cid} out of range [0, {len(self.names) - 1}]")
+                allowed.add(cid)
+            else:
+                s = str(item).strip()
+                low = s.lower()
+                if low in inv:
+                    allowed.add(inv[low])
+                elif s.isdigit() and int(s) in self.names:
+                    allowed.add(int(s))
+                else:
+                    raise ValueError(
+                        f"Unknown class {item!r}. Available classes: {list(self.names.values())[:20]}"
+                    )
+        return allowed
+
+    def predict(
+        self,
+        source: Any,
+        *,
+        conf: float | None = None,
+        iou: float = 0.50,
+        imgsz: int | tuple[int, int] = 640,
+        max_det: int = 100,
+        classes: Any = None,
+        agnostic_nms: bool = False,
+        mode: str = "standard",
+        slice_size: int | tuple[int, int] = 640,
+        overlap: float = 0.20,
+        masks: bool | None = None,
+        save: bool = False,
+        save_dir: str | Path = "runs/predict",
+        save_json: bool = False,
+        save_crop: bool = False,
+        stream: bool = False,
+        vid_stride: int = 1,
+        max_frames: int | None = None,
+        batch: int = 1,
+        rect: bool | str = "auto",
+        track: bool = False,
+        persist: bool = False,
+        tracker_buffer: int = 30,
+        drop_stale: bool | None = None,
+        bgr: bool = False,
+        color_format: str | None = None,
+        quiet: bool | None = None,
+    ) -> list[PredictionResult] | Iterator[PredictionResult]:
+        """Run inference across images, folders, globs, URLs, videos/webcams/RTSP, PIL, NumPy (`bgr=True` for OpenCV), or Torch tensors."""
+        q = self.quiet if quiet is None else bool(quiet)
+        eff_conf = self._default_conf() if conf is None else float(conf)
+        allowed_cls = self._resolve_allowed_classes(classes)
+        if color_format is not None:
+            cf = color_format.strip().lower()
+            if cf not in ("bgr", "rgb"):
+                raise ValueError(f"color_format must be 'bgr' or 'rgb', got {color_format!r}")
+            use_bgr = cf == "bgr"
+        else:
+            use_bgr = bool(bgr)
+
+        eng = self.engine
+        static_hw = getattr(eng, "_static_hw", None)
+        eff_imgsz: int | tuple[int, int] = (
+            (int(static_hw[0]), int(static_hw[1])) if static_hw is not None else align_imgsz(imgsz)
+        )
+        want_masks = (self.task == "segment") if masks is None else bool(masks)
+        tracker_obj = self._resolve_tracker(
+            track=track, persist=persist, conf=eff_conf, tracker_buffer=tracker_buffer
+        )
+
+        if is_video_or_stream_source(source):
+            if not stream:
+                if is_live_stream_source(source) and max_frames is None:
+                    raise ValueError(
+                        "Live webcam/RTSP streams are unbounded and cannot accumulate into a list; "
+                        "pass `stream=True` (recommended) or set `max_frames=...`."
+                    )
+                if max_frames is None and not q and isinstance(source, (str, Path)):
+                    try:
+                        import cv2  # type: ignore
+
+                        vp = Path(str(source)).expanduser()
+                        if vp.is_file():
+                            cap_chk = cv2.VideoCapture(str(vp))
+                            n_tot = int(cap_chk.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+                            cap_chk.release()
+                            est_f = n_tot // max(1, int(vid_stride))
+                            if est_f > 300:
+                                warnings.warn(
+                                    f"Materializing ~{est_f} video frames in RAM with `stream=False`; "
+                                    "pass `stream=True` for constant-memory O(1) streaming.",
+                                    ResourceWarning,
+                                    stacklevel=2,
+                                )
+                    except Exception:
+                        pass
+
+            v_gen = iter_hyper_video(
+                self,
+                source,
+                conf=eff_conf,
+                iou=iou,
+                imgsz=eff_imgsz,
+                max_det=max_det,
+                mode=mode,
+                want_masks=want_masks,
+                save=save,
+                save_path_or_dir=save_dir,
+                stride=vid_stride,
+                max_frames=max_frames,
+                batch=batch,
+                rect=rect,
+                drop_stale=drop_stale,
+                tracker=tracker_obj,
+                allowed_classes=allowed_cls,
+                agnostic_nms=bool(agnostic_nms),
+                save_crop=bool(save_crop),
+                slice_size=slice_size,
+                overlap=overlap,
+                quiet=q,
+            )
+            return v_gen if stream else list(v_gen)
+
+        mode_key = mode.strip().lower()
+        infer_conf = tracker_obj.low_thresh if tracker_obj is not None else eff_conf
+
+        # Zero-PIL fast path for single NumPy image / video-frame arrays
+        if isinstance(source, np.ndarray) and source.ndim in (2, 3) and mode_key in ("standard", "single", "fast"):
+            t0 = time.perf_counter()
+            arr = source
+            if arr.dtype != np.uint8:
+                scale = 255.0 if (arr.size > 0 and float(arr.max()) <= 1.05) else 1.0
+                arr_u8 = np.clip(arr * scale, 0, 255).astype(np.uint8)
+            else:
+                arr_u8 = arr
+            if arr_u8.ndim == 3 and arr_u8.shape[2] == 4:
+                arr_u8 = np.ascontiguousarray(arr_u8[:, :, :3])
+            oh, ow = int(arr_u8.shape[0]), int(arr_u8.shape[1])
+
+            with self._predict_lock:
+                prep_dev = getattr(eng, "device", None) or torch.device("cpu")
+                if self._fast_preproc is None or self._fast_preproc.device != prep_dev:
+                    self._fast_preproc = FastFramePreprocessor(prep_dev, fp16=getattr(eng, "fp16", False))
+                is_cpu_eng = getattr(eng, "device", None) is not None and eng.device.type == "cpu"
+                use_rect = resolve_rect_flag(eng, eff_imgsz, rect if (rect != "auto" or is_cpu_eng) else False)
+                dh, dw, sx, sy, left, top, nw, nh = compute_letterbox_shape(oh, ow, eff_imgsz, use_rect)
+                cached = getattr(self, "_single_canvas_u8", None)
+                if cached is None or cached.shape != (dh, dw, 3):
+                    cached = self._fast_preproc.make_canvas(dh, dw)
+                    self._single_canvas_u8 = cached
+                self._fast_preproc.letterbox_into(arr_u8, cached, oh, ow, dh, dw, left, top, nw, nh, convert_to_rgb=False)
+                if hasattr(eng, "can_infer_cpu_u8") and eng.can_infer_cpu_u8((dh, dw)):
+                    boxes_np, scores_np, labels_np, masks_any = eng.infer_single_u8_canvas(
+                        cached,
+                        (sx, sy, float(left), float(top)),
+                        (ow, oh),
+                        is_bgr=use_bgr,
+                        conf=infer_conf,
+                        iou=iou,
+                        max_det=max_det,
+                        want_masks=want_masks,
+                    )
+                else:
+                    x_t = self._fast_preproc.canvases_to_tensor([cached], input_is_bgr=use_bgr)
+                    boxes_np, scores_np, labels_np, masks_any = eng.infer_single_letterboxed(
+                        x_t,
+                        (sx, sy, float(left), float(top)),
+                        (ow, oh),
+                        conf=infer_conf,
+                        iou=iou,
+                        max_det=max_det,
+                        want_masks=want_masks,
+                    )
+                boxes_np, scores_np, labels_np, masks_any = filter_raw_detections(
+                    boxes_np,
+                    scores_np,
+                    labels_np,
+                    masks_any,
+                    allowed_classes=allowed_cls,
+                    agnostic_nms=bool(agnostic_nms),
+                    iou=iou,
+                )
+                track_ids = None
+                trails_map = None
+                lbl_ctx = None
+                if tracker_obj is not None:
+                    boxes_np, scores_np, labels_np, track_ids, masks_any = tracker_obj.update(
+                        boxes_np, scores_np, labels_np, masks_any, orig_shape=(oh, ow)
+                    )
+                    trails_map = tracker_obj.get_trails(track_ids)
+                    lbl_ctx = tracker_obj.get_label_context(track_ids)
+            dt_ms = (time.perf_counter() - t0) * 1000.0
+            if use_bgr and arr_u8.ndim == 3:
+                orig_bgr_val = arr_u8 if arr_u8.flags["C_CONTIGUOUS"] else np.ascontiguousarray(arr_u8)
+                orig_img_val = None
+            else:
+                orig_bgr_val = None
+                orig_img_val = Image.fromarray(arr_u8).convert("RGB")
+            res = PredictionResult(
+                boxes=Boxes(boxes_np, scores_np, labels_np, (oh, ow), id=track_ids),
+                masks=Masks(masks_any, (oh, ow)) if (want_masks and masks_any is not None) else None,
+                names=self.names,
+                orig_shape=(oh, ow),
+                path=None,
+                orig_img=orig_img_val,
+                speed={"total_ms": round(dt_ms, 2), "backend": eng.active_tier, "mode": mode},
+                orig_bgr=orig_bgr_val,
+                trails=trails_map,
+                label_context=lbl_ctx,
+            )
+            if save:
+                out_dir = Path(save_dir)
+                out_dir.mkdir(parents=True, exist_ok=True)
+                res.save(out_dir / "pred_0001.jpg", save_json=save_json)
+            if save_crop and len(res) > 0:
+                res.crops(save_dir=Path(save_dir) / "crops")
+            return iter([res]) if stream else [res]
+
+        items = self._iter_sources(source, bgr=use_bgr)
+
+        def _gen() -> Iterator[PredictionResult]:
+            show_bar = len(items) > 1 and not q
+            pbar = AdaptiveProgressBar(len(items), prefix="Predicting", quiet=not show_bar)
+            out_dir = Path(save_dir)
+            seen_save_names: set[str] = set()
+            if save:
+                out_dir.mkdir(parents=True, exist_ok=True)
+
+            for idx, (im_or_path, src_path) in enumerate(items, start=1):
+                t0 = time.perf_counter()
+                if isinstance(im_or_path, Path):
+                    with Image.open(im_or_path) as raw_im:
+                        pil_im = _exif_rgb(raw_im)
+                else:
+                    pil_im = im_or_path
+                orig_w, orig_h = pil_im.size
+                boxes_np, scores_np, labels_np, masks_any = infer_pil_advanced(
+                    eng,
+                    pil_im,
+                    imgsz=eff_imgsz,
+                    conf=infer_conf,
+                    iou=iou,
+                    max_det=max_det,
+                    mode=mode,
+                    want_masks=want_masks,
+                    slice_size=slice_size,
+                    overlap=overlap,
+                )
+                boxes_np, scores_np, labels_np, masks_any = filter_raw_detections(
+                    boxes_np,
+                    scores_np,
+                    labels_np,
+                    masks_any,
+                    allowed_classes=allowed_cls,
+                    agnostic_nms=bool(agnostic_nms),
+                    iou=iou,
+                )
+                track_ids = None
+                trails_map = None
+                lbl_ctx = None
+                if tracker_obj is not None:
+                    with self._predict_lock:
+                        boxes_np, scores_np, labels_np, track_ids, masks_any = tracker_obj.update(
+                            boxes_np, scores_np, labels_np, masks_any, orig_shape=(orig_h, orig_w)
+                        )
+                        trails_map = tracker_obj.get_trails(track_ids)
+                        lbl_ctx = tracker_obj.get_label_context(track_ids)
+                dt_ms = (time.perf_counter() - t0) * 1000.0
+                res = PredictionResult(
+                    boxes=Boxes(boxes_np, scores_np, labels_np, (orig_h, orig_w), id=track_ids),
+                    masks=Masks(masks_any, (orig_h, orig_w)) if (want_masks and masks_any is not None) else None,
+                    names=self.names,
+                    orig_shape=(orig_h, orig_w),
+                    path=src_path,
+                    orig_img=pil_im,
+                    speed={"total_ms": round(dt_ms, 2), "backend": eng.active_tier, "mode": mode},
+                    trails=trails_map,
+                    label_context=lbl_ctx,
+                )
+                if save:
+                    fname = Path(src_path).name if src_path and not src_path.startswith("http") else f"pred_{idx:04d}.jpg"
+                    if fname in seen_save_names:
+                        p_fn = Path(fname)
+                        fname = f"{p_fn.stem}_{idx:04d}{p_fn.suffix or '.jpg'}"
+                    seen_save_names.add(fname)
+                    res.save(out_dir / fname, save_json=save_json)
+                if save_crop and len(res) > 0:
+                    res.crops(save_dir=out_dir / "crops")
+                if show_bar:
+                    pbar.update(idx, {"dets": len(res), "ms": round(dt_ms, 1)})
+                yield res
+            if show_bar:
+                pbar.close()
+
+        return _gen() if stream else list(_gen())
+
+    def track(
+        self,
+        source: Any,
+        *,
+        persist: bool = False,
+        tracker_buffer: int = 30,
+        **kwargs,
+    ) -> list[PredictionResult] | Iterator[PredictionResult]:
+        """Run ByteTrack multi-object tracking across video streams, webcams, or sequential frames."""
+        return self.predict(
+            source,
+            track=True,
+            persist=persist,
+            tracker_buffer=tracker_buffer,
+            **kwargs,
+        )
+
+    def autolabel(
+        self,
+        source: str | Path,
+        output_dir: str | Path = "runs/autolabel",
+        *,
+        conf: float = 0.35,
+        iou: float = 0.50,
+        imgsz: int = 640,
+        mode: str = "standard",
+        masks: bool | None = None,
+        classes: list[str] | None = None,
+        format: str = "yolo",
+        ratios: tuple[float, float, float] = (80.0, 10.0, 10.0),
+        seed: int = 2026,
+        quiet: bool | None = None,
+    ) -> dict[str, Any]:
+        """Auto-label a folder of raw images into a stratified YOLO or COCO dataset ready for `model.train()`."""
+        q = self.quiet if quiet is None else bool(quiet)
+        return autolabel_folder(
+            self,
+            source=source,
+            output_dir=output_dir,
+            conf=conf,
+            iou=iou,
+            imgsz=imgsz,
+            mode=mode,
+            masks=masks,
+            classes=classes,
+            format=format,
+            ratios=ratios,
+            seed=seed,
+            quiet=q,
+        )
+
+    def train(
+        self,
+        *,
+        data: str | Path,
+        task: str | None = None,
+        epochs: int = 30,
+        imgsz: int = 640,
+        batch: int = 16,
+        accumulate: int = 1,
+        lr: float | None = None,
+        weight_decay: float = 0.02,
+        warmup_epochs: float = 2.0,
+        close_mosaic: int | None = None,
+        mosaic: float = 0.85,
+        multiscale: bool = False,
+        teacher: str | Path | None = None,
+        output_dir: str | Path = "runs/train/exp",
+        workers: int | None = None,
+        val_every: int = 2,
+        seed: int = 42,
+        amp: bool = True,
+        compile_model: bool = False,
+        cache: str | bool = "auto",
+        resume: str | Path | bool = False,
+        limit_train: int | None = None,
+        limit_val: int | None = None,
+        quiet: bool | None = None,
+    ) -> dict[str, Any]:
+        """Train or fine-tune Sparrow and automatically reload the best checkpoint into `self`."""
+        q = self.quiet if quiet is None else bool(quiet)
+        src = self.metadata.get("source", self.model_spec)
+        use_pretrained = src != "scratch-init"
+        model_arg = src if Path(str(src)).is_file() else self.model_spec
+        eff_task = task if task is not None else (self.task if self.metadata.get("source") == "scratch-init" else "auto")
+        summary = run_training(
+            model_or_path=model_arg,
+            data=data,
+            task=eff_task,
+            output_dir=output_dir,
+            epochs=epochs,
+            imgsz=imgsz,
+            batch=batch,
+            accumulate=accumulate,
+            lr=lr,
+            weight_decay=weight_decay,
+            warmup_epochs=warmup_epochs,
+            close_mosaic=close_mosaic,
+            mosaic=mosaic,
+            multiscale=multiscale,
+            pretrained=use_pretrained,
+            teacher=teacher,
+            device=self.device,
+            workers=workers,
+            val_every=val_every,
+            seed=seed,
+            amp=amp,
+            compile_model=compile_model,
+            cache=cache,
+            resume=resume,
+            limit_train=limit_train,
+            limit_val=limit_val,
+            quiet=q,
+        )
+        best_pt = summary.get("best_pt")
+        if best_pt and Path(best_pt).is_file():
+            self.model, self.metadata = load_sparrow_model(best_pt, device=self.device, quiet=True)
+            self.names = {i: nm for i, nm in enumerate(self.metadata["class_names"])}
+            self.category_ids = list(self.metadata["category_ids"])
+            self.task = str(self.metadata["task"])
+            self._engine = None
+        return summary
+
+    def val(
+        self,
+        *,
+        data: str | Path,
+        split: str = "val",
+        imgsz: int = 640,
+        conf: float = 0.001,
+        iou: float | None = None,
+        max_det: int = 100,
+        mode: str = "standard",
+        protocol: str = "all",
+        scorer: str = "v5",
+        limit: int | None = None,
+        output: str | Path | None = None,
+        quiet: bool | None = None,
+    ) -> dict[str, Any]:
+        """Evaluate on `val` or `test` split under `coco`, `yolo`, `f1`, `auto`, or `all` standards."""
+        q = self.quiet if quiet is None else bool(quiet)
+        res = evaluate_split(
+            self.engine,
+            data,
+            split=split,
+            imgsz=align_imgsz(imgsz),
+            conf=conf,
+            iou=iou,
+            max_det=max_det,
+            mode=mode,
+            protocol=protocol,
+            scorer=scorer,
+            task=self.task,
+            model_category_ids=self.category_ids,
+            model_class_names=list(self.names.values()),
+            limit=limit,
+            quiet=q,
+        )
+        if output:
+            write_json(res, Path(output))
+        return res
+
+    def export(
+        self,
+        *,
+        format: str = "onnx",
+        output: str | Path | None = None,
+        imgsz: int | tuple[int, int] = 640,
+        rect: bool = False,
+        masks: bool | None = None,
+        opset: int = 17,
+        max_det: int = 640,
+        half: bool = False,
+        int8: bool = False,
+        simplify: bool = True,
+        dynamic: bool = False,
+        npu: bool = False,
+        tta: bool = False,
+        vernier_per_level: int | tuple[int, int, int] | list[int] | None = None,
+        solver_top_k: int | None = None,
+        data: str | Path | None = None,
+    ) -> Path:
+        """Export Sparrow to `.onnx` (FP32/FP16/INT8, 2-view `tta=True`, or pure-Conv `onnx-npu`), `openvino`, `tensorrt` (`.engine`), `coreml`, `safetensors`, `deployed`, or `torchscript`."""
+        if self.model is None:
+            raise ValueError("Cannot re-export an already-compiled runtime artifact; load a `.pt` model or preset first.")
+
+        if isinstance(imgsz, (tuple, list)):
+            aligned = align_imgsz(imgsz)
+            assert isinstance(aligned, tuple)
+            in_h, in_w = int(aligned[0]), int(aligned[1])
+        else:
+            in_w = int(align_imgsz(int(imgsz)))
+            in_h = int(align_imgsz(max(64, round(in_w * 9.0 / 16.0)))) if rect else in_w
+        inc_masks = (self.task == "segment") if masks is None else bool(masks)
+        eff_task = "segment" if inc_masks else "detect"
+        fmt = format.strip().lower()
+        use_npu = bool(npu or fmt in ("onnx-npu", "npu"))
+        use_tta = bool(tta or fmt == "onnx-tta")
+        if use_npu and use_tta:
+            raise ValueError("Cannot combine `npu=True` (`onnx-npu`) with `tta=True` 2-view flip export.")
+        eff_max_det = (max(int(max_det), 1000) if int(max_det) == 640 else int(max_det)) if use_tta else int(max_det)
+        base_stem = Path(self.metadata.get("preset", "sparrow")).stem
+        export_meta: dict[str, Any] = {
+            "preset": str(self.metadata.get("preset", base_stem)),
+            "task": eff_task,
+            "num_classes": len(self.names),
+            "class_names": list(self.names.values()),
+            "category_ids": self.category_ids,
+            "imgsz": [in_h, in_w] if in_h != in_w else int(in_w),
+            "max_det": eff_max_det,
+            "nms_iou": 0.60 if use_tta else 0.65,
+        }
+        if use_npu:
+            export_meta["export_variant"] = "npu-pure-conv"
+        elif use_tta:
+            export_meta["export_variant"] = "tta-2view-flip"
+        else:
+            export_meta["export_variant"] = "peak3x3-asymmetric"
+
+        def _export_onnx_file(dest_onnx: Path, *, use_fp16: bool, use_int8: bool, use_dyn: bool) -> Path:
+            import inspect
+
+            dest_onnx.parent.mkdir(parents=True, exist_ok=True)
+            wrapper: torch.nn.Module
+            if use_npu:
+                wrapper = SparrowNpuOnnxModel(
+                    self.engine.raw_deployed_cpu,
+                    size=(in_h, in_w),
+                    include_masks=inc_masks,
+                ).eval()
+                out_names = ["boxes", "scores", "coefficients", "prototypes"] if inc_masks else ["boxes", "scores"]
+            elif use_tta:
+                wrapper = SparrowFlipOnnxModel(
+                    self.engine.raw_deployed_cpu,
+                    size=(in_h, in_w),
+                    max_detections=eff_max_det,
+                    include_masks=inc_masks,
+                ).eval()
+                if use_fp16 and not use_int8:
+                    wrapper.to_trt_fp16()
+                out_names = ["detections", "coefficients", "prototypes"] if inc_masks else ["detections"]
+            else:
+                wrapper = SparrowHyperOnnxModel(
+                    self.engine.raw_deployed_cpu,
+                    size=(in_h, in_w),
+                    max_detections=eff_max_det,
+                    vernier_per_level=vernier_per_level,
+                    solver_top_k=solver_top_k,
+                    include_masks=inc_masks,
+                ).eval()
+                if use_fp16 and not use_int8:
+                    wrapper.to_trt_fp16()
+                out_names = ["detections", "coefficients", "prototypes"] if inc_masks else ["detections"]
+            dummy = torch.zeros((1, 3, in_h, in_w), dtype=torch.float32)
+            onnx_kw: dict[str, Any] = {
+                "opset_version": int(opset),
+                "input_names": ["images"],
+                "output_names": out_names,
+                "do_constant_folding": True,
+            }
+            if use_dyn:
+                onnx_kw["dynamic_axes"] = {k: {0: "batch"} for k in ["images", *out_names]}
+            if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+                onnx_kw["dynamo"] = False
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=torch.jit.TracerWarning)
+                torch.onnx.export(wrapper, dummy, str(dest_onnx), **onnx_kw)
+
+            calib_imgs: list[Path] | None = None
+            if use_int8 and data is not None:
+                p_data = Path(data).expanduser()
+                if p_data.is_dir() and not any(p_data.glob("*.yaml")):
+                    calib_imgs = sorted(f for f in p_data.rglob("*") if f.is_file() and f.suffix.lower() in IMAGE_EXTS)[:128]
+                else:
+                    try:
+                        ds_cal: ResolvedDataset = resolve_dataset(p_data)
+                        sp_cal = ds_cal.splits.get("val") or ds_cal.splits.get("train")
+                        if sp_cal is not None:
+                            calib_imgs = sorted(
+                                f for f in sp_cal.images_dir.rglob("*") if f.is_file() and f.suffix.lower() in IMAGE_EXTS
+                            )[:128]
+                    except Exception:
+                        calib_imgs = None
+
+            final_onnx = optimize_and_quantize_onnx(
+                dest_onnx,
+                simplify=simplify,
+                int8=use_int8,
+                calib_images=calib_imgs,
+                imgsz=(in_h, in_w),
+                metadata=export_meta,
+            )
+            embed_onnx_metadata(final_onnx, export_meta)
+            return final_onnx.resolve()
+
+        if fmt in ("onnx", "onnx-tta", "onnx-npu", "npu"):
+            variant_tag = "_npu" if use_npu else ("_tta" if use_tta else "")
+            suffix_tag = "_int8" if int8 else ("_fp16" if half else "")
+            out_p = Path(output) if output else Path(f"{base_stem}{variant_tag}{suffix_tag}.onnx")
+            return _export_onnx_file(out_p, use_fp16=half, use_int8=int8, use_dyn=dynamic)
+
+        if fmt in ("openvino", "ov"):
+            try:
+                import openvino as ov  # type: ignore
+            except ImportError as exc:
+                raise ImportError("OpenVINO export requires `openvino`. Install via: `pip install openvino`") from exc
+            ov_dir = Path(output) if output else Path(f"{base_stem}_openvino_model")
+            if ov_dir.suffix.lower() == ".xml":
+                xml_out = ov_dir
+                ov_dir = xml_out.parent
+            else:
+                xml_out = ov_dir / f"{base_stem}.xml"
+            ov_dir.mkdir(parents=True, exist_ok=True)
+            tmp_onnx = ov_dir / f".{base_stem}_tmp.onnx"
+            try:
+                _export_onnx_file(tmp_onnx, use_fp16=False, use_int8=int8, use_dyn=dynamic)
+                ov_model = ov.convert_model(str(tmp_onnx))
+                ov.save_model(ov_model, str(xml_out), compress_to_fp16=bool(half))
+                write_json(export_meta, ov_dir / "sparrow_metadata.json")
+            finally:
+                tmp_onnx.unlink(missing_ok=True)
+                for p_aux in ov_dir.glob(f".{base_stem}_tmp*"):
+                    p_aux.unlink(missing_ok=True)
+            return ov_dir.resolve()
+
+        if fmt in ("tensorrt", "engine", "trt"):
+            import shutil
+            import subprocess
+
+            out_p = Path(output) if output else Path(f"{base_stem}.engine")
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            tmp_onnx = out_p.with_suffix(".trt_src.onnx")
+            built = False
+            try:
+                try:
+                    import tensorrt as trt  # type: ignore
+
+                    has_legacy_fp16 = hasattr(trt.BuilderFlag, "FP16")
+                    _export_onnx_file(
+                        tmp_onnx,
+                        use_fp16=bool(half and not has_legacy_fp16),
+                        use_int8=False,
+                        use_dyn=dynamic,
+                    )
+                    logger = trt.Logger(trt.Logger.WARNING)
+                    builder = trt.Builder(logger)
+                    net_flags = 0
+                    if hasattr(trt.NetworkDefinitionCreationFlag, "EXPLICIT_BATCH"):
+                        net_flags |= 1 << int(trt.NetworkDefinitionCreationFlag.EXPLICIT_BATCH)
+                    if half and not has_legacy_fp16 and hasattr(trt.NetworkDefinitionCreationFlag, "STRONGLY_TYPED"):
+                        net_flags |= 1 << int(trt.NetworkDefinitionCreationFlag.STRONGLY_TYPED)
+                    network = builder.create_network(net_flags)
+                    parser = trt.OnnxParser(network, logger)
+                    if not parser.parse_from_file(str(tmp_onnx)):
+                        errs = [str(parser.get_error(i)) for i in range(parser.num_errors)]
+                        raise RuntimeError("TensorRT ONNX parse failed: " + "; ".join(errs))
+                    config = builder.create_builder_config()
+                    config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, 2 << 30)
+                    if half and has_legacy_fp16 and getattr(builder, "platform_has_fast_fp16", True):
+                        config.set_flag(trt.BuilderFlag.FP16)
+                    if dynamic:
+                        profile = builder.create_optimization_profile()
+                        in_name = network.get_input(0).name
+                        profile.set_shape(in_name, (1, 3, in_h, in_w), (1, 3, in_h, in_w), (8, 3, in_h, in_w))
+                        config.add_optimization_profile(profile)
+                    serialized = builder.build_serialized_network(network, config)
+                    if serialized is None:
+                        raise RuntimeError("TensorRT build_serialized_network returned None.")
+                    out_p.write_bytes(bytes(serialized))
+                    built = True
+                except ImportError:
+                    _export_onnx_file(tmp_onnx, use_fp16=False, use_int8=False, use_dyn=dynamic)
+                    trtexec_bin = shutil.which("trtexec") or "/usr/src/tensorrt/bin/trtexec"
+                    if not Path(trtexec_bin).exists() and shutil.which("trtexec") is None:
+                        raise ImportError(
+                            "TensorRT export requires `tensorrt` Python package or `trtexec` on PATH."
+                        )
+                    cmd = [str(trtexec_bin), f"--onnx={tmp_onnx}", f"--saveEngine={out_p}"]
+                    if half:
+                        cmd.append("--fp16")
+                    subprocess.run(cmd, check=True)
+                    built = True
+                if built:
+                    write_json(export_meta, out_p.with_suffix(".metadata.json"))
+            finally:
+                tmp_onnx.unlink(missing_ok=True)
+            return out_p.resolve()
+
+        if fmt in ("coreml", "mlpackage"):
+            try:
+                import coremltools as ct  # type: ignore
+            except ImportError as exc:
+                raise ImportError("CoreML export requires `coremltools`. Install via: `pip install coremltools`") from exc
+            out_p = Path(output) if output else Path(f"{base_stem}.mlpackage")
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            wrapper = (
+                SparrowFlipOnnxModel(
+                    self.engine.raw_deployed_cpu,
+                    size=(in_h, in_w),
+                    max_detections=eff_max_det,
+                    include_masks=inc_masks,
+                ).eval()
+                if use_tta
+                else SparrowHyperOnnxModel(
+                    self.engine.raw_deployed_cpu,
+                    size=(in_h, in_w),
+                    max_detections=eff_max_det,
+                    vernier_per_level=vernier_per_level,
+                    solver_top_k=solver_top_k,
+                    include_masks=inc_masks,
+                ).eval()
+            )
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=torch.jit.TracerWarning)
+                traced = torch.jit.trace(wrapper, torch.zeros((1, 3, in_h, in_w), dtype=torch.float32))
+            prec = ct.precision.FLOAT16 if half else ct.precision.FLOAT32
+            mlmodel = ct.convert(
+                traced,
+                inputs=[ct.TensorType(name="images", shape=(1, 3, in_h, in_w))],
+                compute_precision=prec,
+            )
+            mlmodel.save(str(out_p))
+            write_json(export_meta, out_p.parent / "sparrow_metadata.json")
+            return out_p.resolve()
+
+        if fmt in ("deployed", "pt", "deployed-pt"):
+            out_p = Path(output) if output else Path(f"{base_stem}_deployed.pt")
+            dep = self.engine.raw_deployed_cpu
+            atomic_save(
+                {
+                    "format": "sparrow-deployed-v1",
+                    "task": self.task,
+                    "config": dep.config_dict() if hasattr(dep, "config_dict") else None,
+                    "state_dict": dep.state_dict(),
+                    "deployed_params": sum(p.numel() for p in dep.parameters()),
+                    "class_names": list(self.names.values()),
+                    "category_ids": self.category_ids,
+                },
+                out_p,
+            )
+            return out_p.resolve()
+
+        if fmt in ("safetensors", "st"):
+            from .utils import save_safetensors_file
+
+            suffix_tag = "_fp16" if half else ""
+            out_p = Path(output) if output else Path(f"{base_stem}{suffix_tag}.safetensors")
+            dep = self.engine.raw_deployed_cpu
+            sd = dep.state_dict()
+            if half:
+                sd = {k: (v.half() if v.is_floating_point() else v) for k, v in sd.items()}
+            st_meta: dict[str, str] = {
+                "format": "sparrow-deployed-safetensors-v1",
+                "preset": str(self.metadata.get("preset", base_stem)),
+                "task": self.task,
+                "class_names": json.dumps(list(self.names.values())),
+                "category_ids": json.dumps(self.category_ids),
+            }
+            if hasattr(dep, "config_dict"):
+                st_meta["config"] = json.dumps(dep.config_dict())
+            return save_safetensors_file(sd, out_p, metadata=st_meta).resolve()
+
+        if fmt in ("torchscript", "ts"):
+            out_p = Path(output) if output else Path(f"{base_stem}.torchscript.pt")
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            wrapper = (
+                SparrowFlipOnnxModel(
+                    self.engine.raw_deployed_cpu,
+                    size=(in_h, in_w),
+                    max_detections=eff_max_det,
+                    include_masks=inc_masks,
+                ).eval()
+                if use_tta
+                else SparrowHyperOnnxModel(
+                    self.engine.raw_deployed_cpu,
+                    size=(in_h, in_w),
+                    max_detections=eff_max_det,
+                    vernier_per_level=vernier_per_level,
+                    solver_top_k=solver_top_k,
+                    include_masks=inc_masks,
+                ).eval()
+            )
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=torch.jit.TracerWarning)
+                traced = torch.jit.trace(wrapper, torch.zeros((1, 3, in_h, in_w), dtype=torch.float32))
+            traced.save(str(out_p))
+            return out_p.resolve()
+
+        raise ValueError(
+            f"Unsupported export format '{format}'. Choose from: 'onnx', 'openvino', 'tensorrt', 'coreml', 'safetensors', 'deployed', 'torchscript'."
+        )
+
+    @torch.inference_mode()
+    def benchmark(
+        self,
+        *,
+        imgsz: int | tuple[int, int] = 640,
+        batch: int = 1,
+        warmup: int = 20,
+        runs: int = 100,
+    ) -> dict[str, Any]:
+        """Measure contention-free p10 / p50 / mean / p90 latency and FPS on the active backend."""
+        al = align_imgsz(imgsz)
+        in_h, in_w = al if isinstance(al, tuple) else (int(al), int(al))
+        eng = self.engine
+        # Only the native engine reuses CUDA graph output buffers. Exported
+        # runtimes do not accept its private cloning option.
+        exported = bool(getattr(eng, "is_exported_runtime", False))
+        forward_options = {} if exported else {"_clone_static": False}
+        # ONNX Runtime and OpenVINO return synchronous NumPy outputs, even
+        # when the requested device is CUDA. Their work may use another stream.
+        use_cuda_events = self.device.type == "cuda" and not isinstance(eng, (OnnxInferenceBackend, OpenVinoInferenceBackend))
+        x = torch.rand((batch, 3, in_h, in_w), dtype=torch.float32)
+        for _ in range(max(2, warmup)):
+            _ = eng.forward_tensor(x, allow_graph=True, **forward_options)
+        if use_cuda_events:
+            torch.cuda.synchronize(self.device)
+
+        times_ms: list[float] = []
+        if use_cuda_events:
+            s_ev = [torch.cuda.Event(enable_timing=True) for _ in range(runs)]
+            e_ev = [torch.cuda.Event(enable_timing=True) for _ in range(runs)]
+            for i in range(runs):
+                s_ev[i].record()
+                _ = eng.forward_tensor(x, allow_graph=True, **forward_options)
+                e_ev[i].record()
+            torch.cuda.synchronize(self.device)
+            times_ms = [float(s_ev[i].elapsed_time(e_ev[i])) for i in range(runs)]
+        else:
+            for _ in range(runs):
+                t0 = time.perf_counter()
+                _ = eng.forward_tensor(x, allow_graph=True, **forward_options)
+                if not exported and self.device.type == "mps" and hasattr(torch, "mps"):
+                    torch.mps.synchronize()
+                times_ms.append((time.perf_counter() - t0) * 1000.0)
+
+        arr = np.asarray(times_ms, dtype=np.float64)
+        mean_ms = float(arr.mean())
+        p50_ms = float(np.percentile(arr, 50))
+        if exported:
+            harness_name = "exported-runtime"
+        elif eng.active_tier in ("cpu-pytorch", "cuda-eager", "rocm-eager"):
+            harness_name = "pytorch-eager"
+        else:
+            harness_name = "sparrow-hyper-engine"
+        return {
+            "model": self.metadata.get("preset", self.model_spec),
+            "device": str(self.device),
+            "backend": eng.active_tier,
+            "harness": harness_name,
+            "harness_note": (
+                "Timed with Sparrow's in-repo inference harness; pass backend='pytorch' "
+                "for raw eager PyTorch or export to ONNX/TensorRT/OpenVINO for external runtime comparisons."
+            ),
+            "batch": batch,
+            "imgsz": imgsz,
+            "p10_ms": round(float(np.percentile(arr, 10)), 3),
+            "p50_ms": round(p50_ms, 3),
+            "mean_ms": round(mean_ms, 3),
+            "p90_ms": round(float(np.percentile(arr, 90)), 3),
+            "fps": round((1000.0 * batch) / max(1e-6, p50_ms), 1),
+        }
+
+    def info(self) -> dict[str, Any]:
+        if self.model is not None and hasattr(self.engine, "raw_deployed_cpu"):
+            dep = self.engine.raw_deployed_cpu
+            train_p = sum(p.numel() for p in self.model.parameters())
+            dep_p = sum(p.numel() for p in dep.parameters())
+        else:
+            train_p = 0
+            dep_p = 0
+        return {
+            "model": self.metadata.get("preset", self.model_spec),
+            "status": self.metadata.get("status", "stable"),
+            "source": self.metadata.get("source"),
+            "task": self.task,
+            "num_classes": len(self.names),
+            "train_parameters": int(train_p),
+            "deployed_parameters": int(dep_p),
+            "device": str(self.device),
+            "active_backend": self.engine.active_tier,
+            "available_presets": {
+                k: {
+                    "status": v.status,
+                    "params_m": v.params_m,
+                    "coco_mask_ap": v.coco_mask_ap,
+                    "coco_box_ap": v.coco_box_ap,
+                    "description": v.description,
+                }
+                for k, v in MODEL_REGISTRY.items()
+            },
+        }
+
+    def save_pretrained(self, save_directory: str | Path, *, half: bool = False) -> Path:
+        """Save model in Hugging Face Hub format (`model.safetensors` + `config.json`)."""
+        out_dir = Path(save_directory).expanduser()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        st_path = self.export(format="safetensors", output=out_dir / "model.safetensors", half=half)
+        dep = self.engine.raw_deployed_cpu if self.model is not None else None
+        hf_cfg = {
+            "architectures": ["SparrowNext"],
+            "model_type": "sparrow",
+            "license": "Apache-2.0",
+            "preset": str(self.metadata.get("preset", "sparrow")),
+            "task": self.task,
+            "num_classes": len(self.names),
+            "id2label": {str(k): v for k, v in self.names.items()},
+            "label2id": {v: k for k, v in self.names.items()},
+            "category_ids": self.category_ids,
+            "weights_file": st_path.name,
+            "config": dep.config_dict() if (dep is not None and hasattr(dep, "config_dict")) else None,
+        }
+        write_json(hf_cfg, out_dir / "config.json")
+        readme_p = out_dir / "README.md"
+        if not readme_p.exists():
+            pipe_tag = "image-segmentation" if self.task == "segment" else "object-detection"
+            card = (
+                "---\n"
+                "license: apache-2.0\n"
+                "library_name: sparrow-vision\n"
+                f"pipeline_tag: {pipe_tag}\n"
+                "tags:\n"
+                "  - sparrow\n"
+                "  - object-detection\n"
+                "  - instance-segmentation\n"
+                "---\n\n"
+                f"# Sparrow Vision (`{hf_cfg['preset']}`)\n\n"
+                "```python\n"
+                "from sparrow import Sparrow\n\n"
+                f'model = Sparrow.from_pretrained("{out_dir.name}")\n'
+                'results = model("image.jpg")\n'
+                "```\n"
+            )
+            readme_p.write_text(card, encoding="utf-8")
+        return out_dir.resolve()
+
+    @classmethod
+    def from_pretrained(cls, pretrained_model_name_or_path: str | Path, **kwargs: Any) -> "Sparrow":
+        """Load a Sparrow model from a local `save_pretrained` directory, preset name, or Hugging Face Hub repo ID."""
+        from .utils import default_cache_dir
+
+        p = Path(pretrained_model_name_or_path).expanduser()
+        if p.exists():
+            return cls(p, **kwargs)
+        spec_s = str(pretrained_model_name_or_path).strip()
+        if "/" not in spec_s or spec_s.lower() in MODEL_REGISTRY:
+            return cls(spec_s, **kwargs)
+
+        # Remote Hugging Face Hub repo ID (`org/repo`)
+        try:
+            from huggingface_hub import hf_hub_download  # type: ignore
+
+            for fname in ("model.safetensors", "sparrow.safetensors", "sparrow.pt"):
+                try:
+                    local_f = hf_hub_download(repo_id=spec_s, filename=fname)
+                    return cls(local_f, **kwargs)
+                except Exception:
+                    continue
+        except ImportError:
+            pass
+
+        cache_dir = default_cache_dir("hf_hub", spec_s.replace("/", "__"))
+        for fname in ("model.safetensors", "sparrow.pt"):
+            url = f"https://huggingface.co/{spec_s.strip('/')}/resolve/main/{fname}"
+            dest = cache_dir / fname
+            if dest.is_file():
+                return cls(dest, **kwargs)
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "sparrow-vision/1.0"})
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    dest.write_bytes(resp.read())
+                return cls(dest, **kwargs)
+            except Exception:
+                dest.unlink(missing_ok=True)
+        raise FileNotFoundError(
+            f"Could not resolve Hugging Face repository or local directory '{pretrained_model_name_or_path}'."
+        )
+
+    @staticmethod
+    def split_data(source: str | Path, output_dir: str | Path | None = None, **kwargs) -> Path:
+        return split_dataset(source, output_dir=output_dir, **kwargs)
+
+    @staticmethod
+    def audit_data(data: str | Path, **kwargs) -> dict[str, Any]:
+        return audit_dataset(data, **kwargs)
+
+    @staticmethod
+    def download_roboflow(
+        spec: str,
+        *,
+        api_key: str | None = None,
+        format: str = "yolov8",
+        output_dir: str | Path | None = None,
+    ) -> Path:
+        """Download a Roboflow dataset (`'roboflow://ws/proj/1'` or Universe URL) and return its `data.yaml` path."""
+        from .integrations import download_roboflow_dataset
+
+        return download_roboflow_dataset(spec, api_key=api_key, format=format, output_dir=output_dir)
+
+    @staticmethod
+    def upload_roboflow(
+        results: PredictionResult | list[PredictionResult],
+        *,
+        project: str,
+        api_key: str | None = None,
+        split: str = "train",
+        tag: str = "sparrow-active-learning",
+        min_conf: float = 0.0,
+        max_conf: float = 1.0,
+    ) -> dict[str, Any]:
+        """Upload `PredictionResult`s + pre-annotations to a Roboflow project for active-learning review."""
+        from .integrations import upload_to_roboflow
+
+        return upload_to_roboflow(
+            results,
+            project_spec=project,
+            api_key=api_key,
+            split=split,
+            tag=tag,
+            min_conf=min_conf,
+            max_conf=max_conf,
+        )
+
+    @staticmethod
+    def doctor(device: str = "auto") -> dict[str, Any]:
+        return doctor_report(device=device)

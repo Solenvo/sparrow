@@ -1,0 +1,227 @@
+{
+  "doctor_cuda": {
+    "environment": {
+      "python": "3.13.16",
+      "torch": "2.14.1+cu130",
+      "os": "Linux",
+      "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+      "machine": "x86_64",
+      "device": "cuda",
+      "cpu": "Intel(R) Xeon(R) CPU @ 2.00GHz",
+      "logical_cpus": 2,
+      "cpu_threads": 1,
+      "cpu_isa": [
+        "x86_64",
+        "avx2",
+        "fma",
+        "f16c"
+      ],
+      "cuda_runtime": "13.0",
+      "rocm_runtime": null,
+      "mps_available": false,
+      "gpu": "Tesla T4",
+      "capability": [
+        7,
+        5
+      ],
+      "vram_mib": 14913,
+      "gpu_vendor": "NVIDIA (CUDA)"
+    },
+    "compilers": {
+      "nvcc": "/usr/local/cuda/bin/nvcc",
+      "cxx": "/usr/bin/g++"
+    },
+    "optional_packages": {
+      "triton": "3.8.0",
+      "pycocotools": "installed",
+      "onnx": "1.23.2",
+      "onnxruntime": "1.32.0",
+      "onnxslim": "0.1.99",
+      "openvino": "2026.4.1-22982-e213a147257-releases/2026/4",
+      "tensorrt": "11.5.0.63",
+      "supervision": "0.32.1"
+    },
+    "recommended_backend": "cuda-graph (FP16 CUDAGraph, zero external compiler required)"
+  },
+  "doctor_cpu": {
+    "environment": {
+      "python": "3.13.16",
+      "torch": "2.14.1+cu130",
+      "os": "Linux",
+      "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+      "machine": "x86_64",
+      "device": "cpu",
+      "cpu": "Intel(R) Xeon(R) CPU @ 2.00GHz",
+      "logical_cpus": 2,
+      "cpu_threads": 1,
+      "cpu_isa": [
+        "x86_64",
+        "avx2",
+        "fma",
+        "f16c"
+      ],
+      "cuda_runtime": "13.0",
+      "rocm_runtime": null,
+      "mps_available": false
+    },
+    "compilers": {
+      "nvcc": "/usr/local/cuda/bin/nvcc",
+      "cxx": "/usr/bin/g++"
+    },
+    "optional_packages": {
+      "triton": "3.8.0",
+      "pycocotools": "installed",
+      "onnx": "1.23.2",
+      "onnxruntime": "1.32.0",
+      "onnxslim": "0.1.99",
+      "openvino": "2026.4.1-22982-e213a147257-releases/2026/4",
+      "tensorrt": "11.5.0.63",
+      "supervision": "0.32.1"
+    },
+    "recommended_backend": "cpu-avx2 (C++17 F16C+AVX2 SpinPool, all class counts & tasks)"
+  },
+  "models": {
+    "sparrow": {
+      "train_parameters": 3033229,
+      "deployed_parameters": 2717004,
+      "gpu_backend": "cuda-graph",
+      "gpu_b1_p50_ms": 12.532,
+      "gpu_b1_fps": 79.8,
+      "gpu_b8_per_img_ms": 10.835,
+      "gpu_b8_fps": 92.3,
+      "cpu_backend": "cpu-avx2 (C++17 F16C+AVX2 SpinPool)",
+      "cpu_b1_p50_ms": 248.892,
+      "cpu_b1_fps": 4.0
+    },
+    "sparrow-scratch": {
+      "train_parameters": 3056493,
+      "deployed_parameters": 2789372,
+      "gpu_backend": "cuda-graph",
+      "gpu_b1_p50_ms": 12.082,
+      "gpu_b1_fps": 82.8,
+      "gpu_b8_per_img_ms": 10.53,
+      "gpu_b8_fps": 95.0,
+      "cpu_backend": "cpu-avx2 (C++17 F16C+AVX2 SpinPool)",
+      "cpu_b1_p50_ms": 227.572,
+      "cpu_b1_fps": 4.4
+    },
+    "sparrow-l": {
+      "train_parameters": 14578341,
+      "deployed_parameters": 13674092,
+      "gpu_backend": "cuda-graph",
+      "gpu_b1_p50_ms": 20.112,
+      "gpu_b1_fps": 49.7,
+      "gpu_b8_per_img_ms": 18.548,
+      "gpu_b8_fps": 53.9,
+      "cpu_backend": "onnxruntime (CPUExecutionProvider)",
+      "cpu_b1_p50_ms": 608.063,
+      "cpu_b1_fps": 1.6
+    }
+  },
+  "cpu_custom_classes": {
+    "nc80_segment": {
+      "active_backend": "cpu-avx2 (C++17 F16C+AVX2 SpinPool)",
+      "fast_p50_ms": 260.676,
+      "pytorch_p50_ms": 443.628,
+      "speedup_x": 1.7
+    },
+    "nc4_detect": {
+      "active_backend": "cpu-avx2 (C++17 F16C+AVX2 SpinPool)",
+      "fast_p50_ms": 254.314,
+      "pytorch_p50_ms": 347.61,
+      "speedup_x": 1.37
+    },
+    "nc1_detect": {
+      "active_backend": "cpu-avx2 (C++17 F16C+AVX2 SpinPool)",
+      "fast_p50_ms": 250.856,
+      "pytorch_p50_ms": 346.158,
+      "speedup_x": 1.38
+    },
+    "nc6_segment": {
+      "active_backend": "cpu-avx2 (C++17 F16C+AVX2 SpinPool)",
+      "fast_p50_ms": 249.185,
+      "pytorch_p50_ms": 484.037,
+      "speedup_x": 1.94
+    }
+  },
+  "exports_and_parity": {
+    "onnx_fp32_cuda": {
+      "backend": "onnxruntime (CUDAExecutionProvider)",
+      "size_mb": 17.05,
+      "p50_ms": 13.722,
+      "fps": 72.9,
+      "box_iou_vs_fp32": 0.9994,
+      "mask_iou_vs_fp32": 0.9629,
+      "num_dets": 13
+    },
+    "onnx_fp16_cuda": {
+      "backend": "onnxruntime (CUDAExecutionProvider)",
+      "size_mb": 10.33,
+      "p50_ms": 16.359,
+      "fps": 61.1,
+      "box_iou_vs_fp32": 0.9992,
+      "mask_iou_vs_fp32": 0.9627,
+      "num_dets": 13
+    },
+    "onnx_fp32_cpu": {
+      "backend": "onnxruntime (CPUExecutionProvider)",
+      "size_mb": 17.05,
+      "p50_ms": 206.634,
+      "fps": 4.8,
+      "box_iou_vs_fp32": 0.9994,
+      "mask_iou_vs_fp32": 0.9629,
+      "num_dets": 13
+    },
+    "onnx_int8_cpu": {
+      "backend": "onnxruntime (CPUExecutionProvider)",
+      "size_mb": 11.21,
+      "p50_ms": 310.933,
+      "fps": 3.2,
+      "box_iou_vs_fp32": 0.9609,
+      "mask_iou_vs_fp32": 0.9515,
+      "num_dets": 16
+    },
+    "openvino_fp16_cpu": {
+      "backend": "openvino (CPU)",
+      "p50_ms": 179.422,
+      "fps": 5.6,
+      "box_iou_vs_fp32": 0.9992,
+      "mask_iou_vs_fp32": 0.9625,
+      "num_dets": 13
+    },
+    "tensorrt_fp16_gpu": {
+      "backend": "tensorrt-engine",
+      "size_mb": 208.2,
+      "p50_ms": 4.721,
+      "fps": 211.8,
+      "box_iou_vs_fp32": 0.9986,
+      "mask_iou_vs_fp32": 0.9625,
+      "num_dets": 13
+    },
+    "standalone_zero_pytorch": {
+      "box_iou_vs_fp32": 0.9849,
+      "num_dets": 13
+    }
+  },
+  "training_speedup": {
+    "cache_false": {
+      "total_wall_s": 85.98,
+      "epoch_times_s": [
+        40.95,
+        21.3,
+        19.95
+      ],
+      "steady_epoch_s": 20.62
+    },
+    "cache_ram": {
+      "total_wall_s": 35.38,
+      "epoch_times_s": [
+        9.0,
+        8.98,
+        8.83
+      ],
+      "steady_epoch_s": 8.91
+    },
+    "steady_epoch_speedup_x": 2.31
+  }
+}

@@ -1,0 +1,121 @@
+---
+license: apache-2.0
+library_name: sparrow-vision
+pipeline_tag: image-segmentation
+tags:
+  - object-detection
+  - instance-segmentation
+  - real-time
+  - edge-ai
+  - pytorch
+  - onnx
+  - tensorrt
+  - openvino
+datasets:
+  - coco
+---
+
+# Sparrow Vision
+
+Sparrow detects objects in 80 COCO categories and produces a separate mask for each instance. The [code](https://github.com/Solenvo/sparrow) and all four checkpoints use the [Apache-2.0 license](LICENSE).
+
+[Try a photo locally in your browser](https://solenvo.github.io/sparrow/#inspection) · [Training and evaluation](https://github.com/Solenvo/sparrow/tree/main/reproduce) · [Checksums](weights/SHA256SUMS.txt)
+
+## Quickstart
+
+Install `python -m pip install sparrow-vision`. Run the following beside a file named `photo.jpg`. The SDK downloads the requested preset on first use and verifies its SHA-256 checksum.
+
+```python
+from sparrow import Sparrow
+
+model = Sparrow("sparrow")
+result = model("photo.jpg")[0]
+for item in result.crops(mask_cutout=True, save_dir="cutouts"):
+    print(item["name"], item["saved_path"])
+```
+
+Choose `sparrow-l` for higher accuracy or `sparrow-scratch` to evaluate a compact model trained without distillation. The fourth file, `sparrow-l1-historical.pt`, is the 16.39M-parameter teacher used to train `sparrow.pt`. Its role is documented in [the training records](https://github.com/Solenvo/sparrow/tree/main/reproduce).
+
+---
+
+## 1. Official Model Lineup (`COCO val2017`)
+
+All headline accuracy metrics below are **single-pass `640x640` square letterbox** validation results on `COCO val2017` (`5,000` images, `80` classes, `instances_val2017.json` `SHA-256: e8c7f7908f1d7278341fae127d0da654f102f11bd7b21d8aeefa635b8c810b6f`) evaluated at native image resolution (`conf=0.001`, `max_det=100`) using official 101-point `pycocotools.COCOeval` via `Sparrow(preset).val(data="data/coco-full/dataset.yaml", protocol="coco")`:
+
+| Preset | Weights File & `SHA-256` (prefix) | Deployed Params | Size | Training Lineage | `Box AP50:95` | `Mask AP50:95` | License |
+| :--- | :--- | :---: | :---: | :--- | :---: | :---: | :---: |
+| **`sparrow`** *(Default)* | `sparrow.pt` (`81e9e1a4...`) | **`2,717,004` (`2.72M`)** | `12.1 MiB` | `COCO train2017` (`140+20` ep) + `Apache-2.0` `Sparrow-Large` KD | **`40.37%`** *(`v5` default)*<br>**`40.25%`** *(`v4` frozen)* | **`34.86%`** | `Apache-2.0` |
+| **`sparrow-l`** *(Large)* | `sparrow-l.pt` (`03d7417c...`) | **`13,674,092` (`13.67M`)** | `56.4 MiB` | **100% Pure Scratch** (`COCO train2017`, `0` teachers) | **`45.92%`** *(`v4`)* | **`39.82%`** | `Apache-2.0` |
+| **`sparrow-scratch`** | `sparrow-scratch.pt` (`91774e71...`) | **`2,789,372` (`2.79M`)** | `12.1 MiB` | **100% Pure Scratch** (`COCO train2017`, `0` teachers) | **`38.32%`** *(`v4`)* | **`32.73%`** *(34.34% 4v)* | `Apache-2.0` |
+
+### Inference Path, Decoder & Backend Attribution
+
+Accuracy is **not** identical across all execution backends because real-time deployment graphs cap pre-NMS candidate budgets and ROI mask resolution for latency:
+- **Reference `pytorch-v5` & Frozen `pytorch-v4` Evaluators (`Sparrow(model).val(...)` on CPU & CUDA)**: `Scorer-v4` evaluates `1,000` multi-label candidates pre-NMS with `s^4 * IoU^4` cluster box voting, `s^6` mask-coefficient voting, native-resolution `tau=0.47` mask decoding, and expected-Jaccard `maskness` calibration (`40.24% - 40.25%` Box AP / `34.86%` Mask AP; certified in [`runs/sparrow-next-s2-max-ceiling-apache/turbo_v6_coco_val2017_cert.json`](runs/sparrow-next-s2-max-ceiling-apache/turbo_v6_coco_val2017_cert.json)). Default `Scorer-v5` preserves `v4` intact and blends (`0.5 / 0.5` in logit space) a class-agnostic 11-feature post-NMS box-quality logistic calibrator (`34` float constants, `~0.03 ms` per image, `0` model weight bytes, `0` mask or box-coordinate modification) fitted strictly on `640` `COCO train2017` images (`60,732` proposals, `0` `val2017` images), reaching **`40.37%` Box AP / `34.86%` Mask AP** (`+0.123` Box AP over `v4`, paired `95%` interval `+0.07` to `+0.17`).
+- **Real-Time `cuda-turbo` E2E Visualization Path (`0.56 ms` warmed GPU graph on RTX PRO 6000)**: Uses `conf=0.25` and decodes at most `32` masks at `160x160` prototype resolution for high-FPS streaming, rather than `conf=0.001` `100`-detection native-resolution `COCOeval`.
+- **Export & CPU Runtime Tiers (`onnxruntime`, `openvino`, `tensorrt`, `cpu-avx2`)**: Default `model.export(format="onnx")` (`Peak-3x3` asymmetric `(384, 160, 64)` Vernier / `256` Solver / `max_det=640` candidates, plus independent box/mask ranking and the `train2017` box calibrator in validation) scores **`39.98%` Box AP / `34.40%` Mask AP** pre-calibrator on full `COCO val2017` CPU FP32 and **`40.12%` Box AP / `34.53%` Mask AP** on the wide single-pass export (`vernier_per_level=(640, 256, 96), solver_top_k=384`) with the `train2017` box calibrator; **`41.04%` Box / `35.65%` Mask AP** when exported as a self-contained 2-view horizontal-flip graph via `model.export(format="onnx", tta=True)`; and **`39.45%` Box / `34.20%` Mask AP** on the native C++17 `cpu-avx2` SpinPool engine (`+1.19` Box / `+1.04` Mask AP over pre-Vernier voting, running at `34.1 ms` 4-core / `24.3 ms` 8-core `p50` at `conf=0.25`). Always benchmark a specific runtime's exact accuracy via `Sparrow(model, backend="<tier>").val(..., scorer="runtime")`.
+
+### Baseline & Validation Selection Context
+- **Matched `COCO val2017` CPU FP32 Comparison (`640x640`, `conf=0.001`, `max_det=100`)**:
+
+  | Model and inference path | Box AP | Mask AP | Settings & Checksum |
+  | :--- | :---: | :---: | :--- |
+  | **`Sparrow`, PyTorch `v5` default** | **`40.37%`** | **`34.86%`** | `sparrow val --model sparrow --device cpu --data data/coco-full/dataset.yaml --protocol coco` (`81e9e1a4...`) |
+  | **`Sparrow`, PyTorch `v4` frozen reference** | **`40.25%`** | **`34.86%`** | `sparrow val --model sparrow --device cpu --scorer v4 --data data/coco-full/dataset.yaml --protocol coco` |
+  | **`Sparrow`, single-pass ONNX export** | `39.98% - 40.12%` | `34.40% - 34.53%` | `sparrow export --model sparrow --format onnx` (`Peak-3x3` `39.98% / 34.40%`; wide + calibrator `40.12% / 34.53%`) |
+  | **`Sparrow`, native C++17 `cpu-avx2`** | `39.45%` | `34.20%` | `sparrow val --model sparrow --device cpu --backend cpu-avx2 --scorer runtime` (`34.1 ms` 4c / `24.3 ms` 8c `p50`) |
+  | **`Sparrow`, 2-view flip ONNX export (`tta=True`)** | **`41.04%`** | **`35.65%`** | `sparrow export --model sparrow --format onnx --tta` (`sparrow_tta.onnx`, `258.6 ms` 4-core CPU `p50` at `conf=0.25`) |
+  | **`YOLO26n-seg`, native NMS-enabled** | **`40.36%`** *(`40.6%` pub.)* | `34.32%` *(`34.4%` pub.)* | `Ultralytics 8.4.51` (`yolo26n-seg.pt` `361fbfab...`), `imgsz=640, rect=False, conf=0.001, iou=0.7, max_det=100, end2end=False, save_json=True` |
+  | **`YOLO26n-seg`, native NMS-free** | `39.43%` *(`39.6%` pub.)* | `33.65%` *(`33.9%` pub.)* | `Ultralytics 8.4.51` (`yolo26n-seg.pt` `361fbfab...`), `imgsz=640, rect=False, conf=0.001, iou=0.7, max_det=100, end2end=True, save_json=True` |
+
+  Single-pass Sparrow (`v5`, `v4`, `sparrow.onnx`, and native `cpu-avx2`) leads `YOLO26n-seg` NMS-free on both Box and Mask AP (`+0.94 / +1.21` for `v5`) and leads `YOLO26n-seg` NMS-enabled on **Mask AP** (`+0.54` for `v5`/`v4`; `+0.08` to `+0.21` for single-pass ONNX). On Box AP against `YOLO26n-seg` NMS-enabled (`40.36%`), `Scorer-v5` reaches `40.37%` (`+0.014` AP, paired `95%` interval `-0.48` to `+0.51`, i.e., statistical parity) while frozen `Scorer-v4` scores `40.25%` (`-0.11` AP). Exporting with `tta=True` (`sparrow_tta.onnx`) produces a single 2-view `.onnx` graph that leads both single-pass `YOLO26n-seg` heads on both Box and Mask AP at ~2x inference work.
+- **Validation Selection**: All `COCO` numbers are `val2017` results (`test-dev2017` was not used). For `sparrow.pt`, `24` candidate checkpoints (`s1_final` plus Stage-2 EMA, Slow-EMA, and tail-SWA snapshots) were evaluated on `val2017` ([`official_sparrow_s2_apache_champion.selection.json`](runs/sparrow-next-s2-max-ceiling-apache/official_sparrow_s2_apache_champion.selection.json)), spanning `40.06% - 40.27%` Box AP and `34.74% - 34.86%` Mask AP (`40.19% - 40.27%` Box / `34.79% - 34.86%` Mask across the 23 Stage-2 candidates).
+
+---
+
+## 2. Architecture Summary
+
+Sparrow replaces coarse single-shot anchor heads and uncalibrated linear mask prototypes with four components that fold algebraically at `.deploy()` time:
+
+1. **Foveal 2D-RoPE Rep-Hybrid Backbone**: Reallocates deep `20x20` `C5` channels into higher-acuity `80x80` (`C3`) and `40x40` (`C4`) stages, paired with multi-branch `RepDWConv` (`5x5 + 3x3 + 1x5 + 5x1 + Identity`, folded into a single `5x5` depthwise kernel in `float64` at deploy time) and 2D Rotary Position Embedding (`2D-RoPE`) global context.
+2. **Lossless `C2 -> P3` Space-to-Depth Detail BiFPN**: Folds `160x160` stride-4 `C2` edge cues into the `80x80` `P3` feature pyramid without stride-4 feature-map memory overhead.
+3. **2-Pass Iterative `VernierBoxAlign` Caliper**: Samples sub-pixel edge features along all four predicted box boundaries to refine coordinates iteratively.
+4. **Overflow-Proof Gram-Schmidt `BoxProtoSolver`**: Solves per-instance `32`-channel mask prototype coefficients inside each refined ROI using unit-rescaled Gram-Schmidt null-space background suppression, compiling cleanly into standard Opset-17 `ONNX`, `TensorRT FP16`, and `OpenVINO`.
+
+---
+
+## 3. Provenance, Checksum Verification & Safe Loading
+
+- **Codebase & Weights License**: 100% original implementation and weights under `Apache-2.0` ([LICENSE](LICENSE), [NOTICE](NOTICE)), with zero AGPL-3.0 dependencies or teachers.
+- **Safe Checkpoint Loading**: All official `.pt` weights load with PyTorch's restricted `weights_only=True` unpickler on `PyTorch >= 2.6.0` (`GHSA-53q9-r3pm-6pq6` floor enforced at package and runtime levels; `.safetensors` exports require zero pickle) and are `SHA-256` verified on download and local preset resolution (`verify_hash=True`, `allow_unsafe_pickle=False` by default).
+- **Complete Distillation Lineage**:
+  - `sparrow-l.pt` (`13.67M`) and `sparrow-scratch.pt` (`2.79M`) were trained **100% from random initialization** on unmodified human `COCO train2017` (`118,287` images, `0` external or internal teachers).
+  - Shipped `sparrow.pt` (`2.72M`) trained for `140 + 20` epochs on human `COCO train2017`, distilling from our Cycle-5 `16.39M` `Apache-2.0` `Sparrow-Next-Large` teacher published as release asset `sparrow-l1-historical.pt` in [`weights/SHA256SUMS.txt`](weights/SHA256SUMS.txt) (`SHA-256: d258d35b177f94191460052c50243fc5be6b528f0943bebb3fff2bc94629ea8f`, `44.52%` Box / `38.69%` Mask AP, selection record at [`official_sparrow_large_apache_champion.selection.json`](runs/sparrow-next-cycle5-family-apache/official_sparrow_large_apache_champion.selection.json); trained via Net2Net widening from an earlier `Apache-2.0` `Sparrow-Next` small checkpoint across `36` epochs on a first-party `Apache-2.0`-enriched `COCO train2017` manifest plus `8` human-annotation settlement epochs, with intermediate bootstrap artifacts superseded for clean from-scratch training by `sparrow-l.pt`). [`reproduce/reproduce_sparrow_distilled.sh`](reproduce/reproduce_sparrow_distilled.sh) supports both `sparrow-l1-historical` and the standalone pure-scratch `13.67M` `weights/sparrow-l.pt` teacher.
+
+---
+
+## 4. Intended Uses & Limitations
+
+### Intended Uses
+- Commercial and open-source object detection and instance segmentation across cloud GPUs, edge workstations, laptops, and multi-core CPUs.
+- Custom domain fine-tuning (`task="detect"` and `task="segment"`) on aerial, industrial inspection, medical imaging, robotics, agriculture, and retail datasets.
+- Dataset bootstrapping via `Sparrow("sparrow-l").autolabel(...)` followed by compact `sparrow` (`2.72M`) student training.
+
+### Limitations & Recommendations
+- **Extreme Wide-Angle / Tiny Horizon Targets**: On ultra-wide `16:9` / `21:9` panoramic scenes (`>= 1600 px` wide) where distant objects occupy `< 8 px`, single-pass `640x640` letterboxing downsamples fine horizon detail. Pass `mode="foveated"` (panoramic tiling) or `mode="multiscale"` (offline evaluation) for higher small-object recall.
+- **Scale Trade-Offs Under Multi-Scale TTA**: On datasets dominated by large objects (such as Pascal VOC), `mode="multiscale"` can raise loose `AP50` (`87.88% -> 89.96%`) while slightly softening strict `AP50:95` (`67.66% -> 66.39%`) due to multi-view WBF box averaging; prefer `mode="standard"` when strict high-IoU localization on large targets is primary.
+- **Domain Shift**: Pretrained `COCO-80` weights cover 80 everyday object categories; specialized industrial, microscopy, or clinical domains should fine-tune via `model.train(data=..., epochs=30)`.
+
+---
+
+## 5. Citation
+
+```bibtex
+@software{sparrow_vision_2026,
+  title   = {Sparrow: Fast, Compact Apache-2.0 Object Detection and Instance Segmentation},
+  author  = {Sparrow Vision Contributors},
+  year    = {2026},
+  license = {Apache-2.0},
+  url     = {https://github.com/Solenvo/sparrow}
+}
+```

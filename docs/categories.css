@@ -1,0 +1,417 @@
+/* COCO comparison, inside Section 05 */
+#benchmarks {padding-block:clamp(56px,6.6vw,88px);scroll-margin-top:32px}
+#benchmarks .sec-head { margin-bottom:26px;gap:14px 36px }
+#benchmarks .index-kicker { margin-bottom: 8px; }
+#benchmarks .footnote {color:#525e70;max-width:none}
+#benchmarks .footnote p + p {margin-top:7px}
+@media (max-width: 640px) {
+  #benchmarks > .tab-bar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 22px;
+  }
+  #benchmarks > .tab-bar button {
+    padding: 7px 0;
+    text-align: left;
+    font-size: 14px;
+  }
+}
+#categories, #coco-overview {
+  container: coco / inline-size;
+  scroll-margin-top: 92px;
+  color: var(--ink);
+  line-height: 1.45;
+  --soft: #525e70;
+  --rule: #d8e0e9;
+  --p: #224cce;
+  --y: #b34b2b;
+  --powder: #f3f6fb;
+  --paper: #fff;
+}
+/* One results table. The full view also works without JavaScript. */
+#coco-overview {margin-bottom:clamp(28px,3.8vw,46px);color:#142138}
+#coco-overview [hidden],
+#coco-overview.compact .extended,
+#coco-overview:not(.compact) .brief {display:none!important}
+#coco-overview figcaption {
+  display:grid;
+  grid-template-columns:1fr auto;
+  align-items:center;
+  gap:4px 12px;
+}
+#compact-title {font-size:clamp(21px,2.4cqi,25px);font-weight:620;letter-spacing:-.034em;line-height:1.2;text-wrap:balance}
+#coco-models {scroll-margin-top:96px}
+#coco-overview p {color:var(--soft);font-size:14px;text-wrap:pretty;grid-column:1/-1}
+#coco-overview .table-actions {display:flex;align-items:center;gap:22px;font-size:14px;font-weight:540}
+#coco-overview a {color:var(--p);padding:7px 0}
+#coco-overview a:hover {text-decoration:underline;text-underline-offset:3px}
+#coco-overview button {background:none;border:0;color:inherit;font:inherit;cursor:pointer}
+#coco-overview :focus-visible {outline:2px solid var(--p);outline-offset:3px}
+#coco-overview #coco-expand {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  min-height:38px;
+  min-width:138px;
+  border:1px solid #becbdb;
+  border-radius:5px;
+  padding:0 12px;
+}
+#coco-overview #coco-expand:hover {background:var(--powder);color:var(--p);border-color:#9bafd0}
+#coco-results {
+  margin-top:14px;
+  width:100%;
+  table-layout:fixed;
+  border-collapse:collapse;
+  font-size:15px;
+  line-height:1.35;
+  letter-spacing:-.01em;
+  --hair:#e7ecf2;
+  --inset:clamp(20px,4cqi,44px);
+  --score:60px;
+}
+#coco-results th {font-weight:560;text-align:left}
+#coco-results :is(.params,.ap) {text-align:right}
+#coco-results thead th {
+  color:var(--soft);
+  font-size:13px;
+  font-weight:550;
+  padding:10px 0;
+  white-space:nowrap;
+}
+#coco-results thead tr {border-block:1px solid var(--rule)}
+#coco-results tbody {border-bottom:1px solid var(--rule)}
+#coco-results tbody tr {border-top:1px solid var(--hair)}
+#coco-results tbody tr:hover {background:#f6f9fc}
+#coco-results tbody th {padding:7px 0;letter-spacing:-.015em}
+#coco-results tbody th span, #coco-results tbody td:not(.ap) {
+  color:var(--soft);
+  font-weight:400;
+  font-size:13px;
+  letter-spacing:0;
+}
+#coco-results .ap {white-space:nowrap}
+#coco-results .reference :is(th,.ap) {font-weight:700}
+#coco-results .reference .ap {color:var(--p)}
+#coco-results td[aria-label] {color:#73829a}
+
+/* Compact view. The two axes span eight points, with a guide every two. */
+.compact #coco-results thead th:first-child {width:23%}
+.compact #coco-results thead .params {width:7.5%}
+.compact #coco-results thead .ap {text-align:left}
+.compact #coco-results button:disabled {opacity:1;cursor:default}
+.compact #coco-results tbody th span {margin-left:5px}
+.compact #coco-results .ap {padding-left:var(--inset)}
+.compact #coco-results tbody tr {--mark:#c8d3e2}
+.compact #coco-results .reference {--mark:#214ed5}
+.compact #coco-results .peak {--mark:#659ff6}
+.compact #coco-results .scratch {--mark:#50617b}
+.compact #coco-results tbody td.ap {position:relative}
+.compact #coco-results tbody td.ap::before,
+.compact #coco-results tbody td.ap::after {
+  content:"";
+  position:absolute;
+  inset:0 var(--score) 0 var(--inset);
+  margin:auto;
+}
+.compact #coco-results tbody td.ap::before {
+  background:linear-gradient(to right,#dee6f1 1px,transparent 1px) left / 25% 100% repeat-x;
+  box-shadow:inset -1px 0 #dee6f1;
+  mask-image:repeating-linear-gradient(#000 0 3px,transparent 3px 6px);
+}
+.compact #coco-results tbody td.ap::after {
+  background:var(--mark);
+  height:8px;
+  border-radius:1px;
+  width:calc((100% - var(--inset) - var(--score)) * var(--position));
+  right:auto;
+}
+.compact #coco-results tfoot div {
+  display:flex;
+  justify-content:space-between;
+  margin:7px calc(var(--score) - 1ch) 0 -1ch;
+  color:var(--soft);
+  font-size:12px;
+}
+
+/* Full table. Align scores in the same order, independent of the sort key. */
+#coco-overview:not(.compact) .table-note {margin-top:12px;font-size:13px}
+#coco-overview:not(.compact) thead {position:sticky;top:65px;background:#fff;z-index:2;box-shadow:0 1px var(--rule)}
+#coco-overview:not(.compact) thead th {padding:0;height:42px}
+#coco-overview:not(.compact) .params {--unit:8px;--gap:2px;--fill:#94a6bf}
+#coco-overview:not(.compact) .reference .params {--fill:var(--p)}
+#coco-overview:not(.compact) td.params {position:relative}
+#coco-overview:not(.compact) td.params::before {
+  content:"";
+  position:absolute;
+  inset:0 auto 0 0;
+  margin:auto;
+  height:var(--unit);
+  width:calc(var(--millions,0) * var(--unit) + var(--gaps,0) * var(--gap));
+  background:linear-gradient(to right,var(--fill) var(--unit),transparent var(--unit))
+             left center / calc(var(--unit) + var(--gap)) 100% repeat-x;
+}
+@container coco (width > 785px) {
+  #coco-param-unit {display:none}
+  #coco-results .params button:enabled {position:relative}
+  #coco-results .params button:enabled::before {
+    content:"= 1M";
+    position:absolute;
+    inset:0 auto 0 0;
+    display:flex;
+    align-items:center;
+    padding-left:calc(var(--unit) + 5px);
+    color:var(--soft);
+    font-size:12px;
+    font-weight:400;
+    background:linear-gradient(var(--fill) 0 0) left center / var(--unit) var(--unit) no-repeat;
+  }
+  #coco-overview:not(.compact) thead th:first-child {width:18%}
+  #coco-overview:not(.compact) thead .params {width:calc(9 * (var(--unit) + var(--gap)) + 56px)}
+  #coco-overview:not(.compact) thead th:nth-child(3) {width:13%}
+  #coco-overview:not(.compact) thead .ap {width:10%}
+  #coco-overview:not(.compact) tr > :is(:nth-child(3),:last-child) {padding-left:clamp(16px,3.25cqi,36px)}
+  #coco-results tbody td:last-child span {display:block}
+}
+#coco-overview:not(.compact) tbody th span {display:block;margin-top:1px}
+#coco-overview:not(.compact) tbody tr.reference {background:#f2f6ff}
+#coco-overview:not(.compact) tbody tr.reference:hover {background:#e8efff}
+#coco-results [aria-sort] button:enabled {color:var(--p);font-weight:650}
+#coco-results button:enabled {min-height:42px;width:100%;text-align:right}
+#coco-results button:enabled::after {content:"↕";margin-left:4px;color:#75849a}
+#coco-results button:enabled:hover,
+#coco-results button:enabled:hover::after {color:var(--p)}
+#coco-results [aria-sort="ascending"] button:enabled::after {content:"↑";color:inherit}
+#coco-results [aria-sort="descending"] button:enabled::after {content:"↓";color:inherit}
+#coco-results tbody td:last-child {padding-block:6px;line-height:1.42}
+
+@container coco (max-width:935px) {
+  #coco-results {font-size:14px;--score:52px}
+  #coco-overview:not(.compact) .params {--unit:6px}
+  .compact #coco-results tbody th span {display:block;margin:0;font-size:12px}
+  .compact #coco-results tbody th {height:46px;padding:4px 0}
+  #coco-overview:not(.compact) tr > :is(:nth-child(3),:last-child) {padding-left:18px}
+  #coco-overview:not(.compact) thead th:last-child {white-space:normal}
+}
+@container coco (max-width:785px) {
+  #coco-overview figcaption {grid-template-columns:1fr;gap:6px}
+  #coco-overview .table-actions {grid-row:3;justify-content:space-between;margin-top:4px}
+  #coco-overview a {padding-block:10px}
+  #coco-results {margin-top:10px}
+  #coco-overview:not(.compact) :is(table, thead, tbody, th, td) {display:block}
+  #coco-overview:not(.compact) tr {display:grid;grid-template-columns:39% 20% 21% 20%;align-items:center}
+  #coco-overview:not(.compact) thead .extended {display:none}
+  #coco-overview:not(.compact) thead tr > th {height:auto;padding:0}
+  #coco-overview:not(.compact) thead tr {min-height:42px}
+  #coco-overview:not(.compact) tbody th {grid-row:1/3;align-self:start;padding:0 6px 0 0}
+  #coco-overview:not(.compact) tbody tr {padding:10px 0}
+  #coco-overview:not(.compact) td.params {grid-column:2;grid-row:1/3;align-self:start}
+  #coco-overview:not(.compact) td.params::before {inset:calc(100% + 6px) 0 auto auto;transform:scaleX(-1)}
+  #coco-overview:not(.compact) tbody td:nth-child(3) {grid-column:3/-1;grid-row:2;text-align:right;font-size:12px;padding:0}
+  #coco-overview:not(.compact) tbody td:last-child {grid-column:1/-1;padding:5px 0 0}
+  #coco-results tbody td:last-child span::before {content:" · "}
+}
+@container coco (max-width:625px) {
+  #coco-overview p {font-size:13px;text-wrap:balance}
+  #coco-overview .table-actions {font-size:13px;gap:6px}
+  #coco-overview #coco-expand {min-width:126px;padding-inline:8px}
+  #coco-results {--inset:18px;--score:0px}
+  #coco-results thead th {font-size:12px}
+  .compact #coco-results thead th:first-child {width:37.5%}
+  .compact #coco-results thead .params {width:17%}
+  .compact #coco-results thead .ap {text-align:right;padding-left:0}
+  .compact #coco-results .params {font-size:12px}
+  .compact #coco-results tbody td.ap {padding-bottom:10px}
+  .compact #coco-results tbody td.ap::before {inset:auto 0 8px var(--inset);height:4px;box-shadow:none;background:#eef2f8;mask:none}
+  .compact #coco-results tbody td.ap::after {top:auto;bottom:8px;height:4px}
+  .compact #coco-results tfoot div {font-size:11px;margin:5px 0 0;align-items:center}
+  .compact #coco-results tfoot div::before {content:"";height:1px;background:var(--rule);flex:1;margin-inline:4px}
+  .compact #coco-results tfoot span:first-child {order:-1}
+  .compact #coco-results tfoot span:not(:first-child,:last-child) {display:none}
+}
+@container coco (max-width:390px) {
+  #coco-results {font-size:13px;--inset:14px}
+  #coco-overview:not(.compact) thead th {font-size:11px;letter-spacing:-.02em}
+  #coco-results tbody th span, #coco-results tbody td:not(.ap) {font-size:12px}
+  #coco-results button:enabled::after {margin-left:2px}
+}
+@container coco (max-width:350px) {
+  #coco-overview:not(.compact) .params {--unit:5px;--gap:1px}
+}
+@media (forced-colors:active) {
+  #coco-results .params button:enabled::before, #coco-overview:not(.compact) td.params::before, #coco-param-unit {display:none}
+}
+@media print {
+  #coco-overview .table-actions {display:none}
+  #coco-results {print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  #coco-results tr {break-inside:avoid}
+}
+#categories .print-source { display:none; }
+#coco-explorer[hidden],#coco-explorer [hidden] {display:none!important}
+#coco-explorer :where(button,select) {font:inherit;color:inherit;cursor:pointer;background:none;border:0;padding:0}
+#coco-explorer button:hover {color:var(--p)}
+#categories :focus-visible {outline:2px solid #366bfa;outline-offset:3px}
+#coco-explorer :is(.row,.seg,.headsel,.key,.scores,.meter,.choice) {display:flex;align-items:center}
+#coco-explorer .row {justify-content:space-between}
+#coco-title {font-size:clamp(25px,3.3cqi,34px);letter-spacing:-.043em;font-weight:625;line-height:1.13}
+#coco-explorer .row {gap:12px;flex-wrap:wrap;margin:0 0 10px}
+#coco-explorer .lead {font-size:clamp(16px,1.65cqi,18px);color:var(--soft);letter-spacing:-.01em}
+#coco-explorer .lead b{font-weight:620;color:var(--ink)}
+#coco-explorer .seg{border:1px solid #bdc8d8;border-radius:6px;overflow:hidden;font-size:14px;font-weight:560}
+#coco-explorer .seg button{padding:8px 18px;outline-offset:-3px}
+#coco-explorer .seg button[aria-pressed=true]{background:#172337;color:white}
+#coco-explorer .seg button:focus-visible{outline-color:#7197ff}
+#coco-explorer .scores{margin:28px 0 0;gap:26px;flex-wrap:wrap}
+#coco-explorer .key{gap:10px}
+#coco-explorer .key strong,#coco-explorer .overall b{font-size:26px;font-weight:640;letter-spacing:-.04em}
+#coco-explorer .key span{font-size:15px;letter-spacing:-.012em;font-weight:560}
+#coco-explorer .key i,#coco-explorer .mini i{display:inline-block;width:11px;height:11px;border-radius:2px;background:#2759d9}
+#coco-explorer .key.y i,#coco-explorer .mini .y i{background:#d86a45}
+#coco-explorer .p{color:var(--p)}#coco-explorer .y{color:var(--y)}
+#coco-explorer .key.y i{border-radius:50%}
+#coco-explorer .headsel select{padding:3px 1px;border-bottom:1px solid var(--rule);font-size:13px;font-weight:460;color:var(--soft);border-radius:0}
+#coco-explorer .overall{color:var(--soft);padding-left:22px;border-left:1px solid var(--rule);font-size:14px}
+#coco-explorer .overall b{margin-right:7px}
+#coco-explorer .scores>button{margin-left:auto}
+#coco-explorer .browse{font-size:14px;letter-spacing:-.01em;display:inline-flex;gap:9px;align-items:center;font-weight:550;min-height:32px}
+#coco-tip{position:absolute;pointer-events:none;border:1px solid #d5dce8;border-radius:4px;padding:8px 13px;gap:12px;display:flex;align-items:center;font-size:14px;font-weight:600;background:#fff;box-shadow:0 3px 13px #12203614}
+#coco-tip svg{width:37px;height:37px}
+#coco-tip b{display:block;font-weight:560;font-size:13px}
+#coco-graph{position:relative;margin:19px 0 15px}
+#coco-chart{display:block;width:100%;overflow:visible;user-select:none;touch-action:pan-y;cursor:crosshair}
+#coco-chart text,#coco-detailPlot text{font-family:inherit;font-variant-numeric:tabular-nums}
+#coco-chart .axis{font-size:12px;fill:var(--soft)}
+#coco-chart .tag,#coco-chart .amt{paint-order:stroke;stroke-width:6px;stroke:var(--paper)}
+#coco-chart .tag{font-weight:590;font-size:14px;letter-spacing:-.018em}
+#coco-chart .amt{font-size:13px;letter-spacing:-.008em}
+#coco-chart .selected {stroke:#122036;stroke-width:1.25}
+#coco-chart .callout{cursor:pointer}
+#coco-chart .callout:hover text{text-decoration:underline}
+#coco-chart:focus-visible{outline-offset:1px}
+#coco-caption{display:flex;justify-content:space-between;color:var(--soft);font-size:13px;gap:15px;margin-top:8px}
+#coco-caption strong{font-weight:540;color:var(--ink)}
+#coco-detail{border-top:1px solid #bdc8db;border-bottom:1px solid #bdc8db;padding:19px 0;display:grid;grid-template-columns:1.05fr 1fr 1.17fr;gap:28px;align-items:center}
+#coco-detail>div{min-width:0}
+#coco-explorer .choice{gap:17px}
+#coco-explorer .cut{width:100px;height:100px;flex:none;display:flex;align-items:center;justify-content:center;position:relative;color:var(--ink);background-color:var(--powder);background-image:linear-gradient(to right,#dee6f2 1px,transparent 1px),linear-gradient(to bottom,#dee6f2 1px,transparent 1px);background-size:12.5% 12.5%;background-position:-.5px -.5px;border-radius:3px}
+#coco-explorer .cut svg{width:81%;height:81%}
+#coco-explorer .what{min-width:0}
+#coco-selectCat{font-weight:650;font-size:23px;letter-spacing:-.035em;max-width:100%;margin-left:-3px;line-height:1.13}
+#coco-selectCat option{font-size:16px}
+#coco-count,#coco-example{font-size:13px;color:var(--soft);margin-top:5px}
+#coco-example{font-size:12px;margin-top:2px}
+#coco-detail .mini{font-size:14px}
+#coco-explorer .meter{gap:10px;display:grid;grid-template-columns:94px 1fr 41px;line-height:1.4;margin-bottom:8px;white-space:nowrap;letter-spacing:-.012em}
+#coco-explorer .meter b{text-align:right;font-size:15px}
+#coco-explorer .track{height:7px;background:#e8ecf1}
+#coco-explorer .track div{height:100%;transition:width .25s ease;background:#2759d9}
+#coco-explorer .y .track div{background:#d86a45}
+#coco-verdict{font-size:14px;text-align:right;font-weight:560;margin-top:11px}
+#coco-profile{border-left:1px solid var(--rule);padding-left:26px}
+#coco-detailPlot{width:100%;display:block}
+#coco-quality{font-size:13px;margin:0 0 4px;color:var(--soft);font-weight:540}
+#categories {margin-bottom:42px}
+#coco-explorer .bottom {position:relative;margin-top:6px;font-size:13px;color:var(--soft)}
+#coco-explorer summary {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  width:fit-content;
+  margin-inline:auto;
+  min-height:44px;
+  list-style:none;
+  cursor:pointer;
+  font-size:14px;
+  font-weight:540;
+  color:var(--ink);
+}
+#coco-explorer summary::-webkit-details-marker {display:none}
+#coco-explorer details[open] summary svg {transform:rotate(180deg)}
+#coco-explorer .bottom > a, #coco-explorer .exports {position:absolute;top:0;min-height:44px;display:flex;align-items:center}
+#coco-explorer .bottom > a {left:0;color:inherit}
+#coco-explorer .bottom :is(summary,a):hover {color:var(--accent)}
+#coco-explorer .exports {right:0;gap:20px}
+#coco-explorer .exports button {min-height:44px;white-space:nowrap}
+#coco-explorer .guide {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:22px clamp(28px,5cqi,56px);
+  max-width:880px;
+  margin:12px auto 0;
+  padding:24px 0 4px;
+  border-top:1px solid var(--rule);
+  font-size:14px;
+  line-height:1.58;
+  text-wrap:pretty;
+}
+#coco-explorer .guide h4 {font-size:16px;letter-spacing:-.015em;font-weight:570;color:var(--ink);margin-bottom:6px}
+#coco-grid{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px}
+#coco-grid button{font-size:12px;color:var(--ink);line-height:1.13;padding:9px 0;border-radius:3px}
+#coco-grid button:hover,#coco-grid button.on{background:#eef3fc;box-shadow:0 0 0 1px #dce5f6}
+#coco-grid svg{width:40px;height:40px;display:block;margin:auto auto 6px}
+#coco-grid b{display:block;margin-top:4px}
+@container coco (max-width:900px){
+ #coco-explorer .scores{gap:16px}#coco-explorer .key{gap:6px}#coco-explorer .overall{padding-left:15px}
+ #coco-detail{gap:18px;grid-template-columns:1fr 1fr 1fr}#coco-profile{padding-left:14px}
+ #coco-explorer .cut{width:72px;height:72px}#coco-explorer .choice{gap:9px}
+ #coco-selectCat{font-size:20px}#coco-explorer .meter{font-size:13px;grid-template-columns:87px 1fr 35px;gap:6px}#coco-explorer .meter b{font-size:13px}
+ #coco-grid{grid-template-columns:repeat(8,minmax(0,1fr))}
+}
+@container coco (max-width:770px){
+ #coco-explorer .bottom {display:grid;grid-template-columns:1fr auto;align-items:center}
+ #coco-explorer .bottom details {grid-column:1/-1;grid-row:1}
+ #coco-explorer .bottom > a, #coco-explorer .exports {position:static}
+ #coco-explorer .bottom > a {justify-self:start}
+ #coco-explorer .guide {margin-top:0;padding:16px 0 18px}
+ #coco-explorer .scores{display:grid;grid-template-columns:auto auto;gap:12px 8px;justify-content:space-between}
+ #coco-explorer .scores .overall{border:none;padding:0;order:2}#coco-explorer .browse{order:3}
+ #coco-explorer .key{gap:8px}#coco-explorer .key strong,#coco-explorer .overall b{font-size:22px}#coco-detail{grid-template-columns:1fr 1fr;gap:18px}#coco-profile{grid-column:span 2;display:grid;grid-template-columns:30% 1fr;align-items:center;padding:12px 0 0;border:0;border-top:1px solid var(--rule)}#coco-detailPlot{max-width:350px;justify-self:end}
+ #coco-grid{grid-template-columns:repeat(6,minmax(0,1fr))}
+}
+@container coco (max-width:570px){
+ #coco-explorer .row{margin:19px 0 9px;gap:14px}#coco-explorer .lead{font-size:15px;line-height:1.4}#coco-title{font-size:clamp(23px,7.25cqi,32px)}
+ #coco-explorer .seg button{padding:6px 15px;font-size:13px}#coco-explorer .scores{margin-top:17px;gap:5px 10px;grid-template-columns:auto 1fr}
+ #coco-explorer .key{display:grid;grid-template-columns:10px auto 1fr;gap:0 6px;align-items:center}
+ #coco-explorer .key i{width:9px;height:9px}#coco-explorer .key strong{grid-row:2;grid-column:2/4;font-size:23px}#coco-explorer .key span{font-size:14px}
+ #coco-explorer .headsel{grid-column:3/4;grid-row:1/3;max-width:88px;margin-left:5px}#coco-explorer .headsel select{font-size:12px;width:100%}#coco-explorer .key.y{justify-self:end}
+ #coco-explorer .overall{white-space:nowrap;font-size:12px}#coco-explorer .overall b{font-size:16px;margin-right:3px}#coco-explorer .browse{font-size:12px;gap:6px}
+ #coco-graph{margin:12px 0}#coco-chart .axis{font-size:11px}#coco-chart .amt,#coco-chart .tag{font-size:12px}
+ #coco-caption{font-size:12px;margin-top:3px;line-height:1.3}#coco-caption>span:first-child{max-width:72%}
+ #coco-grid{grid-template-columns:repeat(4,minmax(0,1fr))}#coco-grid button{font-size:11px}
+ #coco-detail{padding:12px 0;gap:10px 0;grid-template-columns:1fr}#coco-profile{grid-column:auto;display:flex;flex-direction:column;align-items:stretch}
+ #coco-explorer .choice{gap:13px}#coco-explorer .cut{width:66px;height:66px}#coco-selectCat{font-size:21px}#coco-count{margin-top:1px}#coco-example{margin-top:1px}
+ #coco-explorer .meter{margin:4px 0}#coco-explorer .bottom{font-size:12px}#coco-explorer .exports{gap:12px}
+ #coco-explorer .guide{grid-template-columns:1fr;gap:16px;max-width:44ch}
+ #coco-verdict{margin-top:5px}#coco-quality{margin:0}#coco-detailPlot{margin:auto}
+}
+@container coco (max-width:344px){#coco-explorer .headsel{max-width:77px;margin-left:0}#coco-explorer .key span{font-size:12px}}
+@media(prefers-reduced-motion:reduce){#coco-explorer *{transition:none!important}}
+
+/* The figure's export button prints only this comparison. Normal page printing is unaffected. */
+@media print {
+  body.print-categories > :not(.page-shell),
+  .print-categories .page-shell > :not(main),
+  .print-categories main > :not(#benchmarks),
+  .print-categories #benchmarks > :not(#bench-coco),
+  .print-categories #bench-coco > :not(#categories),
+  .print-categories #coco-explorer :is(.browse,.bottom,#coco-tip,#coco-hint),
+  .print-categories #coco-explorer .seg button[aria-pressed=false] {display:none!important}
+  .print-categories .page-shell, .print-categories #benchmarks {display:block;margin:0;padding:0;border:none}
+  .print-categories #categories {print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  .print-categories #categories select {appearance:none;border:0}
+  .print-categories #categories .print-source {display:block;color:var(--soft);font-size:12px;margin:17px 0 0;line-height:1.55}
+  .print-categories #categories :focus-visible {outline:none}
+  .print-categories #coco-explorer .scores {display:flex;gap:26px;margin-top:16px}
+  .print-categories #coco-explorer .overall {order:initial}
+  .print-categories #coco-chart {height:auto}
+  .print-categories #coco-detail {grid-template-columns:1fr 1fr 1.15fr;gap:14px;padding:12px 0;break-inside:avoid}
+  .print-categories #coco-profile {display:block;grid-column:auto;border:0;padding:0}
+  .print-categories #coco-explorer .cut {width:52px;height:52px}
+  .print-categories #coco-selectCat {font-size:17px}
+  .print-categories :is(#coco-count,#coco-example,#coco-quality) {font-size:11px}
+  .print-categories #coco-grid {grid-template-columns:repeat(10,minmax(0,1fr));gap:2px}
+  .print-categories #coco-grid button {break-inside:avoid;font-size:10px;padding:4px 0}
+  .print-categories #coco-grid svg {height:29px;width:29px;margin:0 auto 2px}
+}

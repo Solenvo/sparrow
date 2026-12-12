@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use Sparrow in your research or production systems, please cite it using this metadata."
+title: "Sparrow: Fast, Compact Object Detection and Instance Segmentation"
+version: "1.0.0"
+license: "Apache-2.0"
+type: software
+authors:
+  - name: "Sparrow Vision Contributors"
+repository-code: "https://github.com/Solenvo/sparrow"
+url: "https://github.com/Solenvo/sparrow"
+keywords:
+  - object-detection
+  - instance-segmentation
+  - real-time-vision
+  - edge-ai
+  - pytorch

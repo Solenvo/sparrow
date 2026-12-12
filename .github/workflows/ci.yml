@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-test:
+    name: ${{ matrix.os }} • Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python-version: "3.10"
+          - os: ubuntu-latest
+            python-version: "3.12"
+          - os: macos-latest
+            python-version: "3.12"
+          - os: windows-latest
+            python-version: "3.11"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install CPU PyTorch & Sparrow test dependencies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip build
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          else
+            pip install torch torchvision
+          fi
+          pip install -e ".[dev,export]"
+
+      - name: Verify wheel and sdist packaging
+        run: python -m build --outdir dist_ci
+
+      - name: Verify base wheel in clean venv without optional extras
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python -m venv /tmp/sparrow_base_venv
+          /tmp/sparrow_base_venv/bin/pip install --upgrade pip
+          /tmp/sparrow_base_venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          /tmp/sparrow_base_venv/bin/pip install dist_ci/*.whl
+          cd /tmp
+          /tmp/sparrow_base_venv/bin/python -c "
+          import importlib.util, tempfile
+          from pathlib import Path
+          import numpy as np, yaml
+          from PIL import Image
+          assert importlib.util.find_spec('scipy') is None
+          assert importlib.util.find_spec('pycocotools') is None
+          from sparrow import Sparrow
+          m = Sparrow('sparrow-nano', pretrained=False, num_classes=2, class_names=['person', 'car'], device='cpu', quiet=True)
+          im = Image.fromarray(np.zeros((160, 160, 3), dtype=np.uint8))
+          assert len(m.predict(im, imgsz=160, conf=0.5, quiet=True)) == 1
+          with tempfile.TemporaryDirectory() as td:
+              root = Path(td)
+              (root / 'images').mkdir()
+              (root / 'labels').mkdir()
+              for i in range(4):
+                  im.save(root / 'images' / f's{i}.jpg')
+                  (root / 'labels' / f's{i}.txt').write_text('0 0.5 0.5 0.4 0.4\n', encoding='utf-8')
+              dy = root / 'data.yaml'
+              dy.write_text(yaml.safe_dump({'path': str(root), 'train': 'images', 'val': 'images', 'names': {0: 'person', 1: 'car'}}), encoding='utf-8')
+              m.train(data=dy, epochs=1, imgsz=160, batch=2, workers=0, val_every=1, output_dir=root / 'run', quiet=True)
+          "
+
+      - name: Run Ruff linter & Apache-2.0 hygiene checks
+        run: ruff check --config pyproject.toml sparrow/ tests/ examples/ reproduce/
+
+      - name: Verify Sparrow Doctor CLI
+        run: sparrow doctor
+
+      - name: Run full test suite (including release hardening)
+        run: pytest -q

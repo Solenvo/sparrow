@@ -1,0 +1,56 @@
+{
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "sparrow_l2_deployed_params": 13674092,
+  "sparrow_l2_fp16_mib": 26.08,
+  "isotropic_ortho_init": {
+    "ortho_convs": 150,
+    "ortho_linears": 18,
+    "woken_gates": 7
+  },
+  "fp16_vs_fp32_grad_cosine": NaN,
+  "inference_l2_b1": {
+    "active_tier": "cuda-turbo (Silicon-Turbo v6.5 CUDAGraph)",
+    "batch": 1,
+    "p10_ms": 1.024,
+    "p50_ms": 1.03,
+    "p90_ms": 1.035,
+    "fps": 970.9
+  },
+  "inference_l2_b8": {
+    "active_tier": "cuda-turbo (Silicon-Turbo v6.5 CUDAGraph)",
+    "batch": 8,
+    "p10_ms": 6.477,
+    "p50_ms": 6.544,
+    "p90_ms": 6.564,
+    "fps": 1222.6
+  },
+  "inference_legacy_l1_b1": {
+    "active_tier": "cuda-triton-graph",
+    "batch": 1,
+    "p10_ms": 5.221,
+    "p50_ms": 5.237,
+    "p90_ms": 5.254,
+    "fps": 190.9
+  },
+  "hyper_trainer_stage1_512": {
+    "stage": "Stage 1 (512x512, B=96, FixRes 1.25x)",
+    "size": 512,
+    "batch": 96,
+    "ms_per_step": 400.58,
+    "images_per_sec": 239.7,
+    "coco_epoch_sec": 493.6,
+    "coco_epoch_min": 8.23,
+    "peak_vram_mib": 40658.5
+  },
+  "hyper_trainer_stage2_640": {
+    "stage": "Stage 2/3 (640x640, B=64, Full Horizon)",
+    "size": 640,
+    "batch": 64,
+    "ms_per_step": 402.05,
+    "images_per_sec": 159.2,
+    "coco_epoch_sec": 743.1,
+    "coco_epoch_min": 12.38,
+    "peak_vram_mib": 41562.2
+  },
+  "projected_140ep_total_hours": 23.98
+}

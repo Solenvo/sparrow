@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 466" width="960" height="466" style="font-variant-numeric: tabular-nums;">
+  <rect width="960" height="466" fill="#ffffff"/>
+  <line x1="24" y1="8" x2="936" y2="8" stroke="#18181b" stroke-width="1"/>
+  <text x="24" y="35" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="15.5" font-weight="600" letter-spacing="-0.015em" fill="#09090b">Mask Accuracy vs. Inference Speed (GPU &amp; 8-Core CPU)</text>
+  <text x="24" y="54" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" fill="#71717a">COCO val2017 · GPU graph timing excludes final masks. YOLO TensorRT uses native NMS-free reference AP.</text>
+  <circle cx="630" cy="31" r="4.8" fill="#1d4ed8"/>
+  <text x="641" y="35" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="500" fill="#18181b">Sparrow (2.72M, Apache-2.0)</text>
+  <line x1="798" y1="31" x2="816" y2="31" stroke="#1d4ed8" stroke-width="1.5" stroke-dasharray="3,2.5"/>
+  <circle cx="830" cy="31" r="4.2" fill="#ffffff" stroke="#71717a" stroke-width="1.7"/>
+  <text x="840" y="35" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#52525b">YOLO Baselines (AGPL)</text>
+  <line x1="24" y1="68" x2="936" y2="68" stroke="#e4e4e7" stroke-width="1"/>
+  <line x1="480" y1="80" x2="480" y2="424" stroke="#e4e4e7" stroke-width="0.75"/>
+  <text x="24" y="91" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="600" fill="#09090b">A. GPU graph speed vs. reference Mask AP</text>
+  <text x="452" y="91" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" fill="#71717a">RTX PRO 6000 · FP16</text>
+  <line x1="64.0" y1="357.5" x2="452.0" y2="357.5" stroke="#f4f4f5" stroke-width="1"/>
+  <text x="56.0" y="361.0" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" fill="#71717a">31%</text>
+  <line x1="64.0" y1="316.1" x2="452.0" y2="316.1" stroke="#f4f4f5" stroke-width="1"/>
+  <text x="56.0" y="319.6" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" fill="#71717a">32%</text>
+  <line x1="64.0" y1="274.7" x2="452.0" y2="274.7" stroke="#f4f4f5" stroke-width="1"/>
+  <text x="56.0" y="278.2" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" fill="#71717a">33%</text>
+  <line x1="64.0" y1="233.4" x2="452.0" y2="233.4" stroke="#f4f4f5" stroke-width="1"/>
+  <text x="56.0" y="236.9" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" fill="#71717a">34%</text>
+  <line x1="64.0" y1="192.0" x2="452.0" y2="192.0" stroke="#f4f4f5" stroke-width="1"/>
+  <text x="56.0" y="195.5" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" fill="#71717a">35%</text>
+  <line x1="64.0" y1="150.7" x2="452.0" y2="150.7" stroke="#f4f4f5" stroke-width="1"/>
+  <text x="56.0" y="154.2" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" fill="#71717a">36%</text>
+  <line x1="95.5" y1="130.0" x2="95.5" y2="374.0" stroke="#e4e4e7" stroke-width="0.75" stroke-dasharray="2,3"/>
+  <text x="95.5" y="390.0" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.8" fill="#52525b">350 FPS</text>
+  <text x="95.5" y="122.0" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9" fill="#a1a1aa">2.86 ms</text>
+  <line x1="189.8" y1="130.0" x2="189.8" y2="374.0" stroke="#e4e4e7" stroke-width="0.75" stroke-dasharray="2,3"/>
+  <text x="189.8" y="390.0" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.8" fill="#52525b">800 FPS</text>
+  <text x="189.8" y="122.0" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9" fill="#a1a1aa">1.25 ms</text>
+  <line x1="305.2" y1="130.0" x2="305.2" y2="374.0" stroke="#e4e4e7" stroke-width="0.75" stroke-dasharray="2,3"/>
+  <text x="305.2" y="390.0" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.8" fill="#52525b">1,350 FPS</text>
+  <text x="305.2" y="122.0" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9" fill="#a1a1aa">0.74 ms</text>
+  <line x1="420.5" y1="130.0" x2="420.5" y2="374.0" stroke="#e4e4e7" stroke-width="0.75" stroke-dasharray="2,3"/>
+  <text x="420.5" y="390.0" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.8" fill="#52525b">1,900 FPS</text>
+  <text x="420.5" y="122.0" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9" fill="#a1a1aa">0.53 ms</text>
+  <line x1="64.0" y1="130.0" x2="64.0" y2="374.0" stroke="#d4d4d8" stroke-width="1"/>
+  <line x1="64.0" y1="374.0" x2="452.0" y2="374.0" stroke="#a1a1aa" stroke-width="1"/>
+  <text x="258.0" y="410.0" text-anchor="middle" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="500" fill="#52525b">GPU Speed (Frames / sec, further right is faster &#8594;)</text>
+  <text x="18" y="252.0" text-anchor="middle" transform="rotate(-90 18 252.0)" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="500" fill="#52525b">COCO Mask AP (%)</text>
+  <polygon points="64.0,164.7 250.0,164.7 348.8,197.4 423.1,202.0 423.1,374.0 64.0,374.0" fill="#1d4ed8" fill-opacity="0.035"/>
+  <polyline points="64.0,164.7 250.0,164.7 348.8,197.4 423.1,202.0 423.1,374.0" fill="none" stroke="#1d4ed8" stroke-width="1.5" stroke-dasharray="4,3"/>
+  <line x1="183.1" y1="253.1" x2="176.1" y2="265.9" stroke="#d4d4d8" stroke-width="1.15"/>
+  <text x="176.1" y="276.9" text-anchor="middle" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.8" font-weight="500" fill="#3f3f46">YOLO26n-seg (PyTorch)</text>
+  <text x="176.1" y="289.4" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" font-weight="400" fill="#71717a">33.65% · 782 FPS</text>
+  <line x1="394.7" y1="252.3" x2="406.8" y2="265.9" stroke="#d4d4d8" stroke-width="1.15"/>
+  <text x="402.8" y="276.9" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.8" font-weight="500" fill="#3f3f46">YOLO26n-seg (TensorRT)</text>
+  <text x="402.8" y="289.4" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" font-weight="400" fill="#71717a">33.65% · 1,758 FPS</text>
+  <polyline points="246.2,158.9 241.0,147.7 232.0,147.7" fill="none" stroke="#93c5fd" stroke-width="1.15"/>
+  <text x="228.0" y="143.7" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.8" font-weight="600" fill="#09090b">Sparrow (2-View Flip)</text>
+  <text x="228.0" y="156.2" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" font-weight="500" fill="#1d4ed8">35.66% · 1,087 FPS</text>
+  <polyline points="345.4,203.5 338.8,212.4 328.8,212.4" fill="none" stroke="#93c5fd" stroke-width="1.15"/>
+  <text x="324.8" y="208.4" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.8" font-weight="600" fill="#09090b">Sparrow (Standard GPU)</text>
+  <text x="324.8" y="220.9" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" font-weight="500" fill="#1d4ed8">34.87% · 1,558 FPS</text>
+  <line x1="423.1" y1="194.0" x2="423.1" y2="176.0" stroke="#93c5fd" stroke-width="1.15"/>
+  <text x="448" y="160.0" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.8" font-weight="600" fill="#09090b">Sparrow (256-mode graph)</text>
+  <text x="448" y="172.5" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" font-weight="500" fill="#1d4ed8">34.76% · 1,912 FPS</text>
+  <circle cx="186.1" cy="247.9" r="4.5" fill="#ffffff" stroke="#71717a" stroke-width="1.8"/>
+  <circle cx="390.8" cy="247.9" r="4.5" fill="#ffffff" stroke="#71717a" stroke-width="1.8"/>
+  <circle cx="250.0" cy="164.7" r="7.8" fill="#1d4ed8" fill-opacity="0.15"/>
+  <circle cx="250.0" cy="164.7" r="5.0" fill="#1d4ed8"/>
+  <circle cx="348.8" cy="197.4" r="8.3" fill="#1d4ed8" fill-opacity="0.15"/>
+  <circle cx="348.8" cy="197.4" r="5.5" fill="#1d4ed8"/>
+  <circle cx="423.1" cy="202.0" r="7.8" fill="#1d4ed8" fill-opacity="0.15"/>
+  <circle cx="423.1" cy="202.0" r="5.0" fill="#1d4ed8"/>
+  <text x="504" y="91" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="600" fill="#09090b">B. 8-Core CPU Speed vs. Mask Accuracy</text>
+  <text x="932" y="91" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" fill="#71717a">Intel i9-13900K · Full Masks</text>
+  <line x1="538.0" y1="350.8" x2="932.0" y2="350.8" stroke="#f4f4f5" stroke-width="1"/>
+  <text x="530.0" y="354.3" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" fill="#71717a">33.0%</text>
+  <line x1="538.0" y1="292.7" x2="932.0" y2="292.7" stroke="#f4f4f5" stroke-width="1"/>
+  <text x="530.0" y="296.2" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" fill="#71717a">33.5%</text>
+  <line x1="538.0" y1="234.6" x2="932.0" y2="234.6" stroke="#f4f4f5" stroke-width="1"/>
+  <text x="530.0" y="238.1" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" fill="#71717a">34.0%</text>
+  <line x1="538.0" y1="176.5" x2="932.0" y2="176.5" stroke="#f4f4f5" stroke-width="1"/>
+  <text x="530.0" y="180.0" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="10" fill="#71717a">34.5%</text>
+  <line x1="561.6" y1="130.0" x2="561.6" y2="374.0" stroke="#e4e4e7" stroke-width="0.75" stroke-dasharray="2,3"/>
+  <text x="561.6" y="390.0" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.8" fill="#52525b">65 ms</text>
+  <text x="561.6" y="122.0" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9" fill="#a1a1aa">15 FPS</text>
+  <line x1="679.8" y1="130.0" x2="679.8" y2="374.0" stroke="#e4e4e7" stroke-width="0.75" stroke-dasharray="2,3"/>
+  <text x="679.8" y="390.0" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.8" fill="#52525b">50 ms</text>
+  <text x="679.8" y="122.0" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9" fill="#a1a1aa">20 FPS</text>
+  <line x1="798.0" y1="130.0" x2="798.0" y2="374.0" stroke="#e4e4e7" stroke-width="0.75" stroke-dasharray="2,3"/>
+  <text x="798.0" y="390.0" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.8" fill="#52525b">35 ms</text>
+  <text x="798.0" y="122.0" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9" fill="#a1a1aa">29 FPS</text>
+  <line x1="882.4" y1="130.0" x2="882.4" y2="374.0" stroke="#e4e4e7" stroke-width="0.75" stroke-dasharray="2,3"/>
+  <text x="882.4" y="390.0" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.8" fill="#52525b">24.3 ms</text>
+  <text x="882.4" y="122.0" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9" fill="#a1a1aa">41 FPS</text>
+  <line x1="538.0" y1="130.0" x2="538.0" y2="374.0" stroke="#d4d4d8" stroke-width="1"/>
+  <line x1="538.0" y1="374.0" x2="932.0" y2="374.0" stroke="#a1a1aa" stroke-width="1"/>
+  <text x="735.0" y="410.0" text-anchor="middle" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="500" fill="#52525b">8-Core CPU Time per Image (ms, further right is faster &#8594;)</text>
+  <polygon points="538.0,173.0 578.2,173.0 672.0,188.1 882.4,211.3 882.4,374.0 538.0,374.0" fill="#1d4ed8" fill-opacity="0.035"/>
+  <polyline points="538.0,173.0 578.2,173.0 672.0,188.1 882.4,211.3 882.4,374.0" fill="none" stroke="#1d4ed8" stroke-width="1.5" stroke-dasharray="4,3"/>
+  <polyline points="816.2,263.4 810.1,261.5 800.1,261.5" fill="none" stroke="#d4d4d8" stroke-width="1.15"/>
+  <text x="796.1" y="257.5" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.8" font-weight="500" fill="#3f3f46">YOLO26n-seg ONNX (with NMS)</text>
+  <text x="796.1" y="270.0" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" font-weight="400" fill="#71717a">33.76% · 32.0 ms (31 FPS)</text>
+  <polyline points="814.9,337.8 808.8,335.8 798.8,335.8" fill="none" stroke="#d4d4d8" stroke-width="1.15"/>
+  <text x="794.8" y="331.8" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.8" font-weight="500" fill="#3f3f46">YOLO26n-seg ONNX (NMS-free)</text>
+  <text x="794.8" y="344.3" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" font-weight="400" fill="#71717a">33.12% · 32.1 ms (31 FPS)</text>
+  <polyline points="581.0,166.6 585.2,154.0 592.2,154.0" fill="none" stroke="#93c5fd" stroke-width="1.15"/>
+  <text x="596.2" y="150.0" text-anchor="start" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.8" font-weight="600" fill="#09090b">Sparrow (High-Recall ONNX)</text>
+  <text x="596.2" y="162.5" text-anchor="start" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" font-weight="500" fill="#1d4ed8">34.53% · 62.9 ms</text>
+  <line x1="672.0" y1="195.1" x2="672.0" y2="206.1" stroke="#93c5fd" stroke-width="1.15"/>
+  <text x="672.0" y="217.1" text-anchor="middle" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.8" font-weight="600" fill="#09090b">Sparrow (Standard ONNX)</text>
+  <text x="672.0" y="229.6" text-anchor="middle" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" font-weight="500" fill="#1d4ed8">34.40% · 51.0 ms</text>
+  <line x1="882.4" y1="203.3" x2="882.4" y2="185.3" stroke="#93c5fd" stroke-width="1.15"/>
+  <text x="928" y="169.3" text-anchor="end" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.8" font-weight="600" fill="#09090b">Sparrow (Native C++ CPU)</text>
+  <text x="928" y="181.8" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="9.5" font-weight="500" fill="#1d4ed8">34.20% · 24.3 ms (41 FPS)</text>
+  <circle cx="822.1" cy="262.5" r="4.5" fill="#ffffff" stroke="#71717a" stroke-width="1.8"/>
+  <circle cx="820.8" cy="336.8" r="4.5" fill="#ffffff" stroke="#71717a" stroke-width="1.8"/>
+  <circle cx="578.2" cy="173.0" r="7.6" fill="#1d4ed8" fill-opacity="0.15"/>
+  <circle cx="578.2" cy="173.0" r="4.8" fill="#1d4ed8"/>
+  <circle cx="672.0" cy="188.1" r="7.6" fill="#1d4ed8" fill-opacity="0.15"/>
+  <circle cx="672.0" cy="188.1" r="4.8" fill="#1d4ed8"/>
+  <circle cx="882.4" cy="211.3" r="8.4" fill="#1d4ed8" fill-opacity="0.15"/>
+  <circle cx="882.4" cy="211.3" r="5.6" fill="#1d4ed8"/>
+  <line x1="24" y1="432" x2="936" y2="432" stroke="#f4f4f5" stroke-width="1"/>
+  <text x="24" y="450" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="10.2" fill="#71717a">Plots matched same-chip &lt;3M instance segmenters · Additional 3.9M-8.4M models (RTMDet-Ins-tiny, RF-DETR Pico/Femto, EfficientDet-D0, YOLOX-Tiny) appear in Tab 01</text>
+</svg>

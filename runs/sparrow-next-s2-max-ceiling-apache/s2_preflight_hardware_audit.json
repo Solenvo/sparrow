@@ -1,0 +1,13 @@
+{
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "sparrow_next_s1": {
+    "deployed_parameters": 2789372,
+    "b1_compiled_fp16_ms": 3.521,
+    "b32_fp16_ms_per_img": 1.02
+  },
+  "sparrow_next_s2": {
+    "deployed_parameters": 2717004,
+    "b1_compiled_fp16_ms": 3.612,
+    "b32_fp16_ms_per_img": 1.079
+  }
+}

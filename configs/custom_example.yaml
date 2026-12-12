@@ -1,0 +1,9 @@
+# Example Custom Dataset Config (compatible with both Ultralytics YOLO and Sparrow layouts)
+path: ./datasets/my_dataset
+train: images/train
+val: images/val
+test: images/test
+
+names:
+  0: defect_a
+  1: defect_b

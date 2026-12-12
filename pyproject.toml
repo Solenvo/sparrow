@@ -1,0 +1,92 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sparrow-vision"
+version = "1.0.0"
+description = "Sparrow: Fast, Compact Object Detection & Instance Segmentation across NVIDIA, AMD, Apple Silicon, and CPU (Apache-2.0)"
+readme = ".github/PYPI.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+keywords = [
+  "computer-vision",
+  "object-detection",
+  "instance-segmentation",
+  "real-time",
+  "edge-ai",
+  "pytorch",
+  "onnx",
+]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: Apache Software License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Scientific/Engineering :: Image Recognition",
+]
+dependencies = [
+  "torch>=2.6",
+  "torchvision>=0.21",
+  "numpy>=1.24",
+  "pillow>=10.0",
+  "pyyaml>=6.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/Solenvo/sparrow"
+Repository = "https://github.com/Solenvo/sparrow"
+Documentation = "https://github.com/Solenvo/sparrow#readme"
+Issues = "https://github.com/Solenvo/sparrow/issues"
+Models = "https://huggingface.co/AndreiBulzan/sparrow"
+
+[project.optional-dependencies]
+coco = ["pycocotools>=2.0.7; platform_system != 'Windows' or platform_machine != 'ARM64'"]
+export = ["onnx>=1.15", "onnxruntime>=1.17", "onnxslim>=0.1.30"]
+openvino = ["openvino>=2024.0; (platform_system != 'Darwin' or platform_machine != 'x86_64') and (platform_system != 'Windows' or platform_machine != 'ARM64')"]
+video = ["opencv-python-headless>=4.8"]
+gpu = ["triton>=3.0; platform_system == 'Linux' and platform_machine == 'x86_64'"]
+dev = [
+  "pytest>=8.0",
+  "ruff>=0.6",
+  "pycocotools>=2.0.7; platform_system != 'Windows' or platform_machine != 'ARM64'",
+  "onnx>=1.15",
+  "onnxruntime>=1.17",
+  "opencv-python-headless>=4.8",
+]
+all = [
+  "pycocotools>=2.0.7; platform_system != 'Windows' or platform_machine != 'ARM64'",
+  "onnx>=1.15",
+  "onnxruntime>=1.17",
+  "onnxslim>=0.1.30",
+  "opencv-python-headless>=4.8",
+  "supervision>=0.20",
+]
+
+[project.scripts]
+sparrow = "sparrow.cli:main"
+
+[tool.setuptools.package-data]
+sparrow = ["*.cu", "*.cpp", "py.typed", "SHA256SUMS.txt"]
+
+[tool.setuptools.packages.find]
+include = ["sparrow*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 115
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+ignore = ["E402", "E701", "E702", "E731", "E741"]

@@ -1,0 +1,4067 @@
+<!DOCTYPE html>
+<html lang="en" id="top">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sparrow Vision: Compact Apache-2.0 Detection, Segmentation &amp; Tracking</title>
+  <meta name="description" content="Compact 2.72M object detection, sub-pixel instance segmentation, 60 FPS ByteTrack tracking, and spatial analytics under Apache-2.0. 40.37% Box AP and 34.86% Mask AP on COCO val2017." />
+  <link rel="canonical" href="https://solenvo.github.io/sparrow/" />
+  <meta property="og:title" content="Sparrow Vision: Compact Apache-2.0 Detection &amp; Segmentation" />
+  <meta property="og:description" content="2.72M deployed parameters, 40.37% Box AP / 34.86% Mask AP on COCO val2017, native C++17 CPU-AVX2, ONNX, TensorRT, and built-in spatial analytics." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://solenvo.github.io/sparrow/" />
+  <meta property="og:image" content="https://solenvo.github.io/sparrow/media/banner.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Sparrow Vision (sparrow-vision)" />
+  <meta name="twitter:description" content="Sub-pixel instance segmentation, detection, 60 FPS tracking, and spatial analytics in 2.72M parameters under Apache-2.0." />
+  <meta name="twitter:image" content="https://solenvo.github.io/sparrow/media/banner.png" />
+  <link rel="icon" type="image/png" href="media/sparrow_mark.png?v=6" />
+  <style>
+    :root {
+      --bg: #ffffff;
+      --surface-code: #fafafa;
+      --ink: #09090b;
+      --ink-body: #3f3f46;
+      --ink-muted: #71717a;
+      --rule: #e4e4e7;
+      --rule-subtle: #f4f4f5;
+      --rule-strong: #18181b;
+      --accent: #1d4ed8;
+      --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--bg);
+      color: var(--ink);
+    }
+
+    body {
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+      font-variant-numeric: tabular-nums;
+    }
+
+    a {
+      color: var(--ink);
+      text-decoration: none;
+      transition: color 0.14s ease;
+    }
+
+    a:hover {
+      color: var(--accent);
+    }
+
+    .wrap {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 0 36px;
+    }
+
+    .page-shell {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 0 36px;
+      display: grid;
+      grid-template-columns: 152px minmax(0, 1fr);
+      gap: 56px;
+      align-items: start;
+    }
+
+    .content-col {
+      min-width: 0;
+    }
+
+    /* Aesthetic Left Table of Contents Rail */
+    aside.toc-rail {
+      position: sticky;
+      top: 96px;
+      padding-top: 10px;
+      user-select: none;
+    }
+
+    .toc-heading {
+      font-family: var(--mono);
+      font-size: 0.68rem;
+      letter-spacing: 0.11em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+      margin-bottom: 14px;
+    }
+
+    .toc-list {
+      display: flex;
+      flex-direction: column;
+      border-left: 1px solid var(--rule);
+    }
+
+    .toc-link {
+      display: flex;
+      align-items: baseline;
+      gap: 9px;
+      padding: 6px 0 6px 14px;
+      margin-left: -1px;
+      border-left: 1.5px solid transparent;
+      font-size: 0.81rem;
+      line-height: 1.35;
+      color: var(--ink-muted);
+      transition: color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .toc-link:hover {
+      color: var(--ink);
+    }
+
+    .toc-link .toc-idx {
+      font-family: var(--mono);
+      font-size: 0.69rem;
+      color: #a1a1aa;
+      transition: color 0.15s ease;
+    }
+
+    .toc-link.active {
+      color: var(--ink);
+      font-weight: 500;
+      border-left-color: var(--accent);
+    }
+
+    .toc-link.active .toc-idx {
+      color: var(--accent);
+    }
+
+    .toc-tools {
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid var(--rule);
+    }
+
+    .toc-llm-btn {
+      appearance: none;
+      background: none;
+      border: none;
+      padding: 0;
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      color: var(--ink-muted);
+      cursor: pointer;
+      text-align: left;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      transition: color 0.14s ease;
+    }
+
+    .toc-llm-btn:hover {
+      color: var(--accent);
+    }
+
+    .llm-copy-btn {
+      appearance: none;
+      background: var(--surface-code);
+      border: 1px solid var(--rule);
+      padding: 5px 11px;
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      letter-spacing: 0.02em;
+      color: var(--ink);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 0.14s ease, color 0.14s ease;
+    }
+
+    .llm-copy-btn:hover {
+      border-color: var(--ink);
+      color: var(--accent);
+    }
+
+    /* Minimal Sticky Navigation */
+    header.topbar {
+      position: sticky;
+      top: 0;
+      z-index: 60;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--rule);
+    }
+
+    .topbar-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 64px;
+      gap: 24px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 11px;
+      font-weight: 600;
+      font-size: 1.02rem;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .brand img {
+      display: block;
+      width: 32px;
+      height: auto;
+    }
+
+    .nav-primary {
+      display: flex;
+      align-items: center;
+      gap: 26px;
+      font-size: 0.88rem;
+    }
+
+    .nav-primary a {
+      color: var(--ink-muted);
+    }
+
+    .nav-primary a:hover {
+      color: var(--ink);
+    }
+
+    .nav-meta {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 0.84rem;
+      font-family: var(--mono);
+    }
+
+    .nav-meta a {
+      color: var(--ink-muted);
+    }
+
+    .nav-meta a:hover {
+      color: var(--accent);
+    }
+
+    /* Editorial Hero */
+    .hero {
+      padding: 56px 0 48px;
+    }
+
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 1.12fr 0.88fr;
+      gap: 56px;
+      align-items: end;
+      margin-bottom: 40px;
+    }
+
+    .index-kicker {
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+      margin-bottom: 18px;
+    }
+
+    h1 {
+      text-wrap: balance;
+      font-size: clamp(2.35rem, 3.95vw, 3.38rem);
+      font-weight: 600;
+      line-height: 1.07;
+      letter-spacing: -0.035em;
+      color: var(--ink);
+      margin-bottom: 0;
+    }
+
+    .hero-lead {
+      font-size: 1.02rem;
+      line-height: 1.66;
+      color: var(--ink-body);
+      margin-bottom: 22px;
+    }
+
+    .install-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 20px;
+      margin-bottom: 18px;
+    }
+
+    .install-cmd {
+      display: inline-flex;
+      align-items: center;
+      gap: 18px;
+      padding: 11px 16px;
+      background: var(--surface-code);
+      border: 1px solid var(--rule);
+      font-family: var(--mono);
+      font-size: 0.88rem;
+      color: var(--ink);
+      cursor: pointer;
+      transition: border-color 0.14s ease;
+    }
+
+    .install-cmd:hover {
+      border-color: var(--ink);
+    }
+
+    .install-cmd .prompt {
+      color: var(--ink-muted);
+      user-select: none;
+    }
+
+    .install-cmd .copy-label {
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--accent);
+      border-left: 1px solid var(--rule);
+      padding-left: 14px;
+    }
+
+    .hero-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px 22px;
+      font-size: 0.91rem;
+    }
+
+    .hero-links a {
+      color: var(--ink);
+      border-bottom: 1px solid var(--rule);
+      padding-bottom: 2px;
+      transition: border-color 0.14s ease, color 0.14s ease;
+    }
+
+    .hero-links a:hover {
+      color: var(--accent);
+      border-color: var(--accent);
+    }
+
+    .hero-Links-primary {
+      font-weight: 500;
+      border-bottom-color: var(--ink) !important;
+    }
+
+    .hero-banner-stage {
+      width: 100%;
+      margin: 0;
+    }
+
+    .hero-banner-stage img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    /* Hairline Metric Ledger */
+    .ledger {
+      border-top: 1px solid var(--rule);
+      border-bottom: 1px solid var(--rule);
+      padding: 36px 0;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 36px;
+    }
+
+    .ledger-num {
+      font-size: clamp(1.48rem, 2.2vw, 1.92rem);
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      color: var(--ink);
+      line-height: 1.15;
+      margin-bottom: 6px;
+    }
+
+    .ledger-title {
+      font-size: 0.87rem;
+      font-weight: 500;
+      color: var(--ink-body);
+    }
+
+    .ledger-sub {
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      color: var(--ink-muted);
+      margin-top: 3px;
+    }
+
+    /* Section Structure */
+    section.editorial-sec {
+      padding: 108px 0;
+      border-bottom: 1px solid var(--rule);
+    }
+
+    .sec-head {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 48px;
+      align-items: end;
+      margin-bottom: 44px;
+    }
+
+    h2 {
+      font-size: clamp(1.75rem, 2.75vw, 2.35rem);
+      font-weight: 600;
+      line-height: 1.13;
+      letter-spacing: -0.028em;
+      color: var(--ink);
+      margin-top: 10px;
+    }
+
+    .sec-desc {
+      font-size: 0.99rem;
+      line-height: 1.68;
+      color: var(--ink-body);
+    }
+
+    code.inline {
+      font-family: var(--mono);
+      font-size: 0.85em;
+      color: var(--ink);
+      background: var(--surface-code);
+      padding: 1px 5px;
+      border: 1px solid var(--rule);
+      white-space: nowrap;
+    }
+
+    td.nowrap, th.nowrap {
+      white-space: nowrap;
+    }
+
+    /* Underlined Text Tabs (Zero Pills, Zero Buttons) */
+    .tab-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 32px;
+      border-bottom: 1px solid var(--rule);
+      margin-bottom: 28px;
+    }
+
+    .tab-link {
+      appearance: none;
+      background: none;
+      border: none;
+      border-bottom: 2px solid transparent;
+      padding: 0 0 13px;
+      margin-bottom: -1px;
+      font-family: var(--sans);
+      font-size: 0.91rem;
+      font-weight: 500;
+      color: var(--ink-muted);
+      cursor: pointer;
+      transition: color 0.14s ease, border-color 0.14s ease;
+    }
+
+    .tab-link:hover {
+      color: var(--ink);
+    }
+
+    .tab-link.active {
+      color: var(--ink);
+      border-bottom-color: var(--accent);
+    }
+
+    .tab-link .idx {
+      font-family: var(--mono);
+      font-size: 0.77rem;
+      color: var(--ink-muted);
+      margin-right: 4px;
+    }
+
+    .tab-link.active .idx {
+      color: var(--accent);
+    }
+
+    /* Section 01: Cinema Stage */
+    .cinema-stage {
+      position: relative;
+      width: 100%;
+      border: 1px solid var(--rule);
+      background: var(--surface-code);
+    }
+
+    .cinema-stage video {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 16 / 9;
+      background: #f4f4f5;
+    }
+
+    .cinema-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 5px 16px;
+      border-top: 1px solid var(--rule);
+      background: var(--bg);
+      font-family: var(--mono);
+      font-size: 0.77rem;
+      color: var(--ink-muted);
+      gap: 0 16px;
+      flex-wrap: wrap;
+    }
+
+    #filmMeta { flex: 1 1 420px; min-width: 0; padding-block: 6px; }
+    .cinema-controls { display: flex; align-items: center; gap: 16px; margin-left: auto; }
+    .cinema-controls button { min-height: 36px; }
+    .playback-rate {
+      display: inline-flex;
+      position: relative;
+      align-items: center;
+      color: var(--ink);
+      font: 500 14px var(--sans);
+    }
+    .playback-rate select {
+      appearance: none;
+      padding: 0 18px 0 4px;
+      min-height: 40px;
+      min-width: 68px;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      color: inherit;
+      background: transparent;
+      font: inherit;
+      font-variant-numeric: tabular-nums;
+      text-align: center;
+      text-align-last: center;
+    }
+    .playback-rate::after {
+      content: "";
+      position: absolute;
+      right: 7px;
+      top: calc(50% - 5px);
+      width: 7px;
+      height: 7px;
+      transform: rotate(45deg);
+      border: solid currentColor;
+      border-width: 0 1.5px 1.5px 0;
+      pointer-events: none;
+    }
+    .playback-rate:hover { color: var(--accent); }
+
+    .text-action {
+      appearance: none;
+      background: none;
+      border: none;
+      font-family: var(--mono);
+      font-size: 0.77rem;
+      color: var(--ink);
+      cursor: pointer;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    .text-action:hover {
+      color: var(--accent);
+    }
+
+    .cinema-notes {
+      display: grid;
+      grid-template-columns: 0.95fr 1.05fr;
+      gap: 48px;
+      margin-top: 28px;
+      align-items: start;
+    }
+
+    .cinema-notes > *,
+    .citation-grid > *,
+    .hero-grid > *,
+    .sec-head > * {
+      min-width: 0;
+    }
+
+    .cinema-caption-title {
+      font-size: 1.02rem;
+      font-weight: 600;
+      color: var(--ink);
+      margin-bottom: 8px;
+    }
+
+    .cinema-caption-body {
+      font-size: 0.93rem;
+      color: var(--ink-body);
+      line-height: 1.66;
+    }
+
+    .code-cell-wrap {
+      position: relative;
+      max-width: 100%;
+    }
+
+    pre.code-slab {
+      position: relative;
+      max-width: 100%;
+      background: var(--surface-code);
+      border-top: 1px solid var(--rule);
+      border-bottom: 1px solid var(--rule);
+      padding: 18px 76px 18px 20px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      line-height: 1.62;
+      color: var(--ink);
+    }
+
+    .copy-cell-btn {
+      position: absolute;
+      top: 11px;
+      right: 12px;
+      z-index: 2;
+      appearance: none;
+      background: #ffffff;
+      border: 1px solid var(--rule);
+      padding: 4px 10px;
+      font-family: var(--mono);
+      font-size: 0.71rem;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+      cursor: pointer;
+      transition: border-color 0.14s ease, color 0.14s ease;
+    }
+
+    .copy-cell-btn:hover {
+      border-color: var(--ink);
+      color: var(--accent);
+    }
+
+    /* Section 02: Interactive Split-Curtain & Layer Inspection */
+    .inspect-controls {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      flex-wrap: wrap;
+      gap: 14px;
+      border-bottom: 1px solid var(--rule);
+      margin-bottom: 28px;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .inspect-controls .tab-bar {
+      border-bottom: none;
+      margin-bottom: 0;
+      gap: 16px;
+    }
+
+    .inspect-controls .tab-link {
+      font-size: 0.83rem;
+      white-space: nowrap;
+    }
+
+    .mode-switch {
+      display: flex;
+      gap: 14px;
+      padding-bottom: 13px;
+      font-family: var(--mono);
+      font-size: 0.74rem;
+    }
+
+    .mode-btn {
+      appearance: none;
+      background: none;
+      border: none;
+      color: var(--ink-muted);
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      cursor: pointer;
+      padding: 0;
+      white-space: nowrap;
+    }
+
+    .mode-btn:hover {
+      color: var(--ink);
+    }
+
+    .mode-btn.active {
+      color: var(--accent);
+      text-decoration: underline;
+      text-underline-offset: 5px;
+    }
+
+    .curtain-viewport {
+      position: relative;
+      width: 100%;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: auto;
+      border: 1px solid var(--rule);
+      background: var(--bg);
+      cursor: default;
+    }
+
+    .curtain-viewport.split-mode {
+      cursor: ew-resize;
+      touch-action: none;
+    }
+
+    .curtain-viewport.rgba-mode {
+      border-color: transparent;
+    }
+
+    .curtain-viewport.file-drag-over {
+      border-color: var(--accent);
+      box-shadow: inset 0 0 0 1px var(--accent);
+    }
+
+    .inspect-status {
+      position: absolute;
+      left: 16px;
+      bottom: 16px;
+      z-index: 6;
+      background: rgba(255, 255, 255, 0.96);
+      border: 1px solid var(--ink);
+      padding: 7px 13px;
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      line-height: 1.4;
+      color: var(--ink);
+      pointer-events: none;
+      display: none;
+    }
+
+    .curtain-meta-left {
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .custom-photo-actions {
+      display: none;
+      align-items: baseline;
+      gap: 10px;
+    }
+
+    .meta-sep {
+      color: var(--ink-muted);
+      opacity: 0.55;
+    }
+
+    .curtain-base {
+      display: block;
+      width: 100%;
+      height: auto;
+      pointer-events: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-user-drag: none;
+    }
+
+    .curtain-overlay {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      clip-path: inset(0 50% 0 0);
+      will-change: clip-path;
+      pointer-events: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-user-drag: none;
+    }
+
+    .curtain-line {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      width: 1px;
+      background: #ffffff;
+      box-shadow: 0 0 0 1px rgba(9, 9, 11, 0.35);
+      pointer-events: none;
+    }
+
+    .curtain-handle {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 32px;
+      height: 32px;
+      background: rgba(255, 255, 255, 0.95);
+      border: 1px solid var(--ink);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      color: var(--ink);
+      pointer-events: none;
+    }
+
+    .curtain-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 14px;
+      font-family: var(--mono);
+      font-size: 0.77rem;
+      color: var(--ink-muted);
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .sr-slider {
+      width: 160px;
+      accent-color: var(--accent);
+      vertical-align: middle;
+    }
+
+    /* Section 03: Native Transparent RGBA Cutouts on Pure White */
+    .cutout-gallery {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 44px;
+      align-items: end;
+      padding: 28px 0 12px;
+    }
+
+    .cutout-item {
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+    }
+
+    .cutout-stage {
+      height: 250px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding-bottom: 22px;
+      background: #ffffff;
+    }
+
+    .cutout-stage img {
+      max-width: 100%;
+      max-height: 228px;
+      width: auto;
+      height: auto;
+      display: block;
+    }
+
+    .cutout-caption {
+      border-top: 1px solid var(--rule);
+      padding-top: 13px;
+    }
+
+    .cutout-name {
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .cutout-detail {
+      font-size: 0.81rem;
+      color: var(--ink-muted);
+      margin-top: 2px;
+    }
+
+    /* Section 05: Swiss Hairline Benchmark Tables & Vector Figures */
+    .vector-figure {
+      margin: 8px 0 44px;
+    }
+
+    .vector-figure img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .table-scroll {
+      width: 100%;
+      overflow-x: auto;
+    }
+
+    table.swiss-table {
+      width: 100%;
+      border-collapse: collapse;
+      border-top: 1px solid var(--rule-strong);
+      border-bottom: 1px solid var(--rule);
+      font-size: 0.88rem;
+    }
+
+    table.swiss-table th {
+      text-align: left;
+      padding: 11px 16px;
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--ink-muted);
+      background: #fafafa;
+      border-bottom: 1px solid var(--rule);
+      white-space: nowrap;
+      vertical-align: bottom;
+    }
+
+    table.swiss-table td {
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--rule);
+      color: var(--ink-body);
+      vertical-align: middle;
+    }
+
+    table.swiss-table th:first-child,
+    table.swiss-table td:first-child {
+      padding-left: 12px;
+    }
+
+    table.swiss-table th:last-child,
+    table.swiss-table td:last-child {
+      padding-right: 12px;
+    }
+
+    table.swiss-table th + th,
+    table.swiss-table td + td {
+      border-left: 1px solid var(--rule-subtle);
+    }
+
+    table.swiss-table th.num,
+    table.swiss-table td.num {
+      text-align: right;
+      padding-left: 18px;
+      padding-right: 18px;
+      white-space: nowrap;
+    }
+
+    table.swiss-table td.num {
+      font-family: var(--mono);
+      font-size: 0.81rem;
+      font-variant-numeric: tabular-nums;
+    }
+
+    table.swiss-table th.num + th:not(.num),
+    table.swiss-table td.num + td:not(.num) {
+      padding-left: 26px;
+      border-left: 1px solid var(--rule);
+    }
+
+    table.swiss-table tbody tr:hover td {
+      background: #fafafa;
+    }
+
+    table.swiss-table td.model-name {
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    table.swiss-table .muted-tag {
+      color: var(--ink-muted);
+      font-weight: 400;
+    }
+
+    table.swiss-table td.win-num,
+    .win-num {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .accent-num {
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .table-group-block {
+      margin-top: 34px;
+    }
+
+    .table-group-block.first-group {
+      margin-top: 6px;
+    }
+
+    .table-group-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin: 0 0 10px;
+    }
+
+    .table-group-title {
+      font-family: var(--sans);
+      font-size: 0.94rem;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--ink);
+    }
+
+    .table-group-sort {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.03em;
+      color: var(--ink-muted);
+    }
+
+    table.swiss-table th.sorted-col {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .footnote {
+      margin-top: 20px;
+      font-size: 0.83rem;
+      line-height: 1.62;
+      color: var(--ink-muted);
+      max-width: 960px;
+    }
+
+    .footnote a {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      color: var(--ink-body);
+    }
+
+    /* Section 06: Interactive Vector Architecture Zoom & Hairline Columns */
+    .arch-figure-wrap {
+      margin: 8px 0 36px;
+    }
+
+    .arch-zoom-trigger {
+      display: block;
+      width: 100%;
+      border: 1px solid transparent;
+      background: var(--bg);
+      padding: 4px;
+      margin: -4px;
+      cursor: zoom-in;
+      transition: border-color 0.14s ease;
+    }
+
+    .arch-zoom-trigger:hover {
+      border-color: var(--rule);
+    }
+
+    .arch-zoom-trigger img {
+      display: block;
+      width: 100%;
+      height: auto;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+
+    .arch-figure-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 12px;
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      color: var(--ink-muted);
+    }
+
+    .arch-lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 160;
+      background: #ffffff;
+      display: none;
+      flex-direction: column;
+    }
+
+    .arch-lightbox.open {
+      display: flex;
+    }
+
+    .arch-lb-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      min-height: 56px;
+      padding: 10px 32px;
+      border-bottom: 1px solid var(--rule);
+      background: rgba(255, 255, 255, 0.96);
+      font-family: var(--mono);
+      font-size: 0.77rem;
+      user-select: none;
+    }
+
+    .arch-lb-title {
+      display: flex;
+      align-items: baseline;
+      gap: 14px;
+      flex-wrap: wrap;
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .arch-lb-hint {
+      color: var(--ink-muted);
+      font-weight: 400;
+      font-size: 0.74rem;
+    }
+
+    .arch-lb-controls {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .arch-zoom-step {
+      appearance: none;
+      background: var(--surface-code);
+      border: 1px solid var(--rule);
+      min-width: 28px;
+      height: 28px;
+      padding: 0 8px;
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      color: var(--ink);
+      cursor: pointer;
+      transition: border-color 0.14s ease, color 0.14s ease;
+    }
+
+    .arch-zoom-step:hover {
+      border-color: var(--ink);
+      color: var(--accent);
+    }
+
+    .arch-zoom-readout {
+      min-width: 46px;
+      text-align: center;
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .arch-lb-stage {
+      flex: 1;
+      overflow: auto;
+      background: #ffffff;
+      cursor: grab;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .arch-lb-stage.dragging {
+      cursor: grabbing;
+    }
+
+    .arch-lb-inner {
+      min-width: 100%;
+      min-height: 100%;
+      display: flex;
+      padding: 28px 36px;
+    }
+
+    .arch-lb-img {
+      margin: auto;
+      display: block;
+      flex: 0 0 auto;
+      max-width: none;
+      height: auto;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+
+    .arch-columns {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 36px;
+      margin-top: 44px;
+    }
+
+    .arch-col {
+      border-top: 1px solid var(--rule);
+      padding-top: 18px;
+    }
+
+    .arch-col .num {
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      color: var(--ink-muted);
+      margin-bottom: 8px;
+    }
+
+    .arch-col h3 {
+      font-size: 1.01rem;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+      margin-bottom: 8px;
+    }
+
+    .arch-col p {
+      font-size: 0.89rem;
+      line-height: 1.64;
+      color: var(--ink-body);
+    }
+
+    /* Section 07: Code Recipes */
+    .code-stage {
+      position: relative;
+      background: var(--surface-code);
+      border-top: 1px solid var(--rule-strong);
+      border-bottom: 1px solid var(--rule);
+      padding: 26px 28px;
+      overflow-x: auto;
+    }
+
+    .code-stage pre {
+      font-family: var(--mono);
+      font-size: 0.85rem;
+      line-height: 1.66;
+      color: var(--ink);
+    }
+
+    .copy-floating {
+      position: absolute;
+      top: 16px;
+      right: 20px;
+      appearance: none;
+      background: none;
+      border: none;
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+      cursor: pointer;
+    }
+
+    .copy-floating:hover {
+      color: var(--accent);
+    }
+
+    /* Section 08: Provenance, Citation & Footer */
+    .citation-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 48px;
+      margin-top: 52px;
+      align-items: start;
+    }
+
+    .citation-grid h3 {
+      font-size: 1.05rem;
+      font-weight: 600;
+      margin-bottom: 10px;
+      color: var(--ink);
+    }
+
+    .citation-grid p {
+      font-size: 0.9rem;
+      color: var(--ink-body);
+      line-height: 1.65;
+    }
+
+    .next-model {
+      margin-top: 40px;
+      font-size: 0.94rem;
+      color: var(--ink-body);
+      text-wrap: pretty;
+    }
+
+    .next-model strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .next-model a {
+      color: var(--accent);
+      text-underline-offset: 3px;
+      text-decoration: underline;
+      white-space: nowrap;
+    }
+
+    footer.site-footer {
+      padding: 48px 0 68px;
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 24px;
+      font-size: 0.85rem;
+      color: var(--ink-muted);
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 22px;
+    }
+
+    .footer-links a {
+      color: var(--ink-muted);
+    }
+
+    .footer-links a:hover {
+      color: var(--ink);
+    }
+
+    @media (min-width: 1121px) and (max-width: 1240px) {
+      .topbar-inner, .nav-primary, .nav-meta { gap: 14px; }
+    }
+
+    @media (max-width: 1120px) {
+      .page-shell {
+        display: block;
+        max-width: 1120px;
+        padding: 0 28px;
+      }
+      aside.toc-rail {
+        display: none;
+      }
+      .nav-primary {
+        display: none;
+      }
+    }
+
+    @media (max-width: 960px) {
+      .hero-grid,
+      .sec-head,
+      .cinema-notes,
+      .citation-grid {
+        grid-template-columns: 1fr;
+        gap: 28px;
+      }
+      .ledger,
+      .cutout-gallery,
+      .arch-columns {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+
+    @media (max-width: 580px) {
+      .wrap,
+      .page-shell {
+        padding: 0 18px;
+      }
+      .topbar-inner {
+        gap: 10px;
+      }
+      .nav-meta {
+        gap: 11px;
+        font-size: 0.74rem;
+      }
+      .nav-meta > span {
+        display: none;
+      }
+      .llm-copy-btn {
+        padding: 4px 8px;
+        font-size: 0.69rem;
+      }
+      .hero {
+        padding: 56px 0 44px;
+      }
+      section.editorial-sec {
+        padding: 72px 0;
+      }
+      .ledger,
+      .cutout-gallery,
+      .arch-columns {
+        grid-template-columns: 1fr;
+        gap: 28px;
+      }
+      .tab-bar {
+        gap: 20px;
+      }
+      .inspect-controls .tab-bar,
+      .mode-switch {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        width: 100%;
+        gap: 8px 12px;
+      }
+      .inspect-controls .tab-link,
+      .inspect-controls .mode-btn {
+        white-space: normal;
+        min-height: 34px;
+        text-align: left;
+        padding: 4px 0;
+      }
+    }
+
+    @media (max-width: 380px) {
+      .topbar .nav-meta a[href*="huggingface.co"] {
+        display: none;
+      }
+    }
+  </style>
+  <link rel="stylesheet" href="precision.css?v=5" />
+  <script defer src="media/wing-field.js?v=2"></script>
+  <script defer src="precision.js?v=6"></script>
+  <link rel="stylesheet" href="categories.css?v=4" />
+  <script defer src="media/coco-categories.js?v=1"></script>
+  <script defer src="categories.js?v=4"></script>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a href="#top" class="brand">
+      <img src="media/sparrow_mark.png?v=6" alt="Sparrow emblem" width="32" height="31" />
+      <span>Sparrow</span>
+    </a>
+    <nav class="nav-primary" aria-label="Sections">
+      <a href="#film">Videos</a>
+      <a href="#inspection">Inspection</a>
+      <a href="#cutouts">Cutouts</a>
+      <a href="#precision">Zoom</a>
+      <a href="#benchmarks">Benchmarks</a>
+      <a href="#architecture">Architecture</a>
+      <a href="#code">Code</a>
+      <a href="#models">Models</a>
+    </nav>
+    <div class="nav-meta">
+      <button type="button" class="llm-copy-btn" id="topLlmBtn" onclick="copyPageForLlms(this)" title="Copy complete Sparrow technical reference and code recipes as Markdown for LLMs">Copy for LLMs</button>
+      <a href="https://github.com/Solenvo/sparrow" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://huggingface.co/AndreiBulzan/sparrow" target="_blank" rel="noopener">Weights</a>
+      <span>Apache-2.0</span>
+    </div>
+  </div>
+</header>
+
+<div class="page-shell">
+  <aside class="toc-rail" aria-label="Table of contents">
+    <div class="toc-heading">Contents</div>
+    <nav class="toc-list" id="sideToc">
+      <a href="#top" class="toc-link active" data-section="top"><span class="toc-idx">00</span><span>Overview</span></a>
+      <a href="#film" class="toc-link" data-section="film"><span class="toc-idx">01</span><span>Video demos</span></a>
+      <a href="#inspection" class="toc-link" data-section="inspection"><span class="toc-idx">02</span><span>Inspection</span></a>
+      <a href="#cutouts" class="toc-link" data-section="cutouts"><span class="toc-idx">03</span><span>RGBA Cutouts</span></a>
+      <a href="#precision" class="toc-link" data-section="precision"><span class="toc-idx">04</span><span>Sub-pixel zoom</span></a>
+      <a href="#benchmarks" class="toc-link" data-section="benchmarks"><span class="toc-idx">05</span><span>Benchmarks</span></a>
+      <a href="#architecture" class="toc-link" data-section="architecture"><span class="toc-idx">06</span><span>Architecture</span></a>
+      <a href="#code" class="toc-link" data-section="code"><span class="toc-idx">07</span><span>Code &amp; CLI</span></a>
+      <a href="#models" class="toc-link" data-section="models"><span class="toc-idx">08</span><span>Checkpoints</span></a>
+    </nav>
+    <div class="toc-tools">
+      <button type="button" class="toc-llm-btn" onclick="copyPageForLlms(this)">Copy page for LLMs</button>
+    </div>
+  </aside>
+
+<main class="content-col">
+  <!-- Editorial Hero -->
+  <section class="hero" aria-label="Introduction">
+    <div class="hero-grid">
+      <div>
+        <h1>Compact vision,<br />engineered to the sub&#8209;pixel.</h1>
+      </div>
+      <div>
+        <p class="hero-lead">
+          Detection, segmentation, 60 FPS tracking, and spatial analytics in 2.72M parameters. <strong>40.37 box AP</strong> and <strong>34.86 mask AP</strong> on COCO val2017. <strong>1,776 FPS</strong> in GPU streaming mode. Apache-2.0.
+        </p>
+        <div class="install-row">
+          <button type="button" class="install-cmd" onclick="copyText('pip install sparrow-vision', this.querySelector('.copy-label'))" aria-label="Copy pip install command">
+            <span class="prompt">$</span>
+            <span>pip install sparrow-vision</span>
+            <span class="copy-label">Copy</span>
+          </button>
+        </div>
+        <div class="hero-links">
+          <a href="#film" class="hero-Links-primary">Watch the demos</a>
+          <a href="#inspection">Try your photo</a>
+          <a href="#precision">Explore a pixel</a>
+          <a href="https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/01_quickstart_and_modes.ipynb" target="_blank" rel="noopener">Quickstart Colab</a>
+          <a href="https://github.com/Solenvo/sparrow/blob/main/MODEL_CARD.md" target="_blank" rel="noopener">Model Card</a>
+          <a href="https://github.com/Solenvo/sparrow/blob/main/ARCHITECTURE.md" target="_blank" rel="noopener">Architecture</a>
+        </div>
+      </div>
+    </div>
+    <figure class="hero-banner-stage">
+      <img src="media/banner.png" alt="Sparrow Two-Worlds Portal hero banner showing natural photography transitioning into sub-pixel bird mask contours and Vernier calipers" width="1920" height="740" />
+    </figure>
+  </section>
+
+  <!-- Architectural Hairline Metric Ledger -->
+  <div class="ledger" role="region" aria-label="Headline metrics">
+    <div>
+      <div class="ledger-num">40.37 / 34.86</div>
+      <div class="ledger-title">COCO val2017 Box / Mask AP (%)</div>
+      <div class="ledger-sub">sparrow 2.72M &middot; calibrated scorer (40.25 raw)</div>
+    </div>
+    <div>
+      <div class="ledger-num">1,776 FPS</div>
+      <div class="ledger-title">0.56 ms GPU &middot; 24.3 ms 8-core CPU</div>
+      <div class="ledger-sub">RTX PRO 6000 FP16 &amp; i9-13900K AVX2</div>
+    </div>
+    <div>
+      <div class="ledger-num">2.72M &middot; 12.1 MB</div>
+      <div class="ledger-title">Deployed parameter footprint</div>
+      <div class="ledger-sub">2.72M default &amp; 13.67M scratch teacher</div>
+    </div>
+    <div>
+      <div class="ledger-num">Apache-2.0</div>
+      <div class="ledger-title">Code, checkpoints &amp; lineage</div>
+      <div class="ledger-sub">Zero AGPL-3.0 copyleft obligations</div>
+    </div>
+  </div>
+
+  <!-- 01 / Real-Time Video & Spatial Analytics Cinema Stage -->
+  <section id="film" class="editorial-sec">
+    <div class="sec-head">
+      <div>
+        <div class="index-kicker">01 / Real-Time Inference &amp; Spatial Analytics</div>
+        <h2>Live tracking, sub-pixel masks, and geometric zones.</h2>
+      </div>
+      <p class="sec-desc">
+        Single-pass output from the <code class="inline">2.72M</code> <code class="inline">sparrow</code> checkpoint: online <code class="inline">ByteTrack</code> Kalman association, <code class="inline">160x160</code> mask prototypes, <code class="inline">PolygonZone</code> occupancy, and directional <code class="inline">LineCounter</code> gates.
+      </p>
+    </div>
+
+    <div class="tab-bar" role="tablist" aria-label="Inference film selector">
+      <button type="button" class="tab-link active" role="tab" aria-selected="true" onclick="selectFilm('concourse', this)">
+        <span class="idx">01 </span>Atrium Spatial Analytics (PolygonZone + LineCounter)
+      </button>
+      <button type="button" class="tab-link" role="tab" aria-selected="false" onclick="selectFilm('plaza', this)">
+        <span class="idx">02 </span>60 FPS Plaza Multi-Object Tracking
+      </button>
+      <button type="button" class="tab-link" role="tab" aria-selected="false" onclick="selectFilm('highway', this)">
+        <span class="idx">03 </span>4K Freight &amp; Carriageway Flow
+      </button>
+    </div>
+
+    <div class="cinema-stage">
+      <video id="showcaseVideo" src="media/concourse_analytics.mp4?v=8" poster="media/concourse_poster.jpg?v=8" autoplay loop muted playsinline preload="metadata"></video>
+      <div class="cinema-bar">
+        <span id="filmMeta">1280x720 @ 25 FPS &middot; 1-pass Sparrow("sparrow").track(imgsz=800) &middot; PolygonZone + LineCounter</span>
+        <div class="cinema-controls">
+          <label class="playback-rate" title="Film playback speed">
+            <select id="filmSpeed" aria-label="Film playback speed">
+              <option value="1">1×</option>
+              <option value="1.5">0.67×</option>
+              <option value="2">0.5×</option>
+            </select>
+          </label>
+          <button type="button" class="text-action" id="videoToggleBtn" onclick="toggleCinemaPlayback()">Pause film</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="cinema-notes">
+      <div>
+        <div class="cinema-caption-title" id="filmTitle">Atrium occupancy, unique dwell IDs, and bidirectional gate crossings</div>
+        <p class="cinema-caption-body" id="filmBody">
+          Footstep anchors test against the atrium polygon and concourse gate on every frame, updating live occupancy, unique visitor IDs, and bidirectional crossings in one pass.
+        </p>
+      </div>
+      <div class="code-cell-wrap">
+        <button type="button" class="copy-cell-btn" onclick="copyText(document.getElementById('filmCode').textContent, this)">Copy</button>
+        <pre class="code-slab"><code id="filmCode">from sparrow import LineCounter, PolygonZone, Sparrow
+
+model = Sparrow("sparrow")
+zone = PolygonZone([(190, 170), (1070, 170), (1165, 620), (115, 620)])
+gate = LineCounter((130, 392), (1150, 392))
+
+for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=["person"]):
+    in_zone = zone.trigger(res)
+    in_delta, out_delta = gate.trigger(res)</code></pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 / Interactive Sub-Pixel Mask & Vernier Inspection -->
+  <section id="inspection" class="editorial-sec">
+    <div class="sec-head">
+      <div>
+        <div class="index-kicker">02 / Sub-Pixel Silhouette &amp; Vernier Inspection</div>
+        <h2>Inspect every contour against raw photography.</h2>
+      </div>
+      <p class="sec-desc">
+        Drag the split curtain to compare raw photography against <code class="inline">Sparrow</code> masks and Vernier calipers, or drop any photo to segment locally in your browser.
+      </p>
+    </div>
+
+    <div class="inspect-controls">
+      <div class="tab-bar" role="tablist" aria-label="Inspection scene selector">
+        <button type="button" class="tab-link active" onclick="selectScene('nook', this)">
+          <span class="idx">A </span>Window Nook
+        </button>
+        <button type="button" class="tab-link" onclick="selectScene('skate', this)">
+          <span class="idx">B </span>Coastal Skatepark
+        </button>
+        <button type="button" class="tab-link" onclick="selectScene('avenue', this)">
+          <span class="idx">C </span>Parisian Avenue
+        </button>
+        <button type="button" class="tab-link" onclick="selectScene('sparrow', this)">
+          <span class="idx">D </span>Sparrow in Flight
+        </button>
+        <button type="button" class="tab-link" id="customSceneTab" onclick="selectOrPickCustomPhoto(this)">
+          <span class="idx">+ </span><span id="customSceneTabLabel">Upload Photo</span>
+        </button>
+        <input type="file" id="customPhotoInput" accept="image/*" hidden onchange="handleCustomPhotoInput(this)" />
+      </div>
+      <div class="mode-switch" role="group" aria-label="Layer view mode">
+        <button type="button" class="mode-btn active" onclick="selectInspectMode('split', this)">Split Curtain</button>
+        <button type="button" class="mode-btn" onclick="selectInspectMode('seg', this)">Masks &amp; Calipers</button>
+        <button type="button" class="mode-btn" onclick="selectInspectMode('rgba', this)">RGBA on White</button>
+        <button type="button" class="mode-btn" onclick="selectInspectMode('raw', this)">Original</button>
+      </div>
+    </div>
+
+    <div class="curtain-viewport split-mode" id="curtainViewport">
+      <img id="curtainBase" class="curtain-base" src="media/scene_nook_seg.jpg" alt="Segmented scene inspection" width="1280" height="714" draggable="false" />
+      <img id="curtainOverlay" class="curtain-overlay" src="media/scene_nook_raw.jpg" alt="Original photograph comparison layer" width="1280" height="714" draggable="false" />
+      <div id="curtainLine" class="curtain-line"></div>
+      <div id="curtainHandle" class="curtain-handle" aria-hidden="true">&harr;</div>
+      <div id="inspectStatus" class="inspect-status" aria-live="polite"></div>
+    </div>
+
+    <div class="curtain-meta">
+      <div class="curtain-meta-left">
+        <span id="sceneMetaText">Left: Original photograph &middot; Right: Window Nook &amp; Shiba (sparrow-l, 5 segmented instances)</span>
+        <span id="customPhotoActions" class="custom-photo-actions">
+          <span class="meta-sep">&middot;</span>
+          <button type="button" class="text-action" onclick="document.getElementById('customPhotoInput').click()">Upload another</button>
+          <span class="meta-sep" id="downloadRgbaSep">&middot;</span>
+          <a id="downloadRgbaLink" class="text-action" href="#" download="sparrow_cutout.png">Save RGBA PNG</a>
+        </span>
+      </div>
+      <label>
+        Curtain position
+        <input id="curtainRange" class="sr-slider" type="range" min="0" max="100" step="0.1" value="38" oninput="setCurtainPercent(this.value, true)" />
+      </label>
+    </div>
+  </section>
+
+  <!-- 03 / Native Transparent RGBA Cutouts -->
+  <section id="cutouts" class="editorial-sec">
+    <div class="sec-head">
+      <div>
+        <div class="index-kicker">03 / Native RGBA Extraction</div>
+        <h2>Foreground instances, lifted cleanly onto white.</h2>
+      </div>
+      <p class="sec-desc">
+        Look closely at the feathers, curls and wheels. You can get a transparent cutout of each object with <code class="inline">res.crops(mask_cutout=True)</code>.
+      </p>
+    </div>
+
+    <div class="cutout-gallery">
+      <figure class="cutout-item">
+        <div class="cutout-stage">
+          <img src="media/cutout_bird.png" alt="Transparent RGBA cutout of a backlit sparrow segmented by Sparrow" loading="lazy" />
+        </div>
+        <figcaption class="cutout-caption">
+          <div class="cutout-name">bird &middot; 0.99</div>
+          <div class="cutout-detail"><a class="text-action" href="#precision">Zoom in on the wing ↘</a></div>
+        </figcaption>
+      </figure>
+
+      <figure class="cutout-item">
+        <div class="cutout-stage">
+          <img src="media/cutout_skater.png" alt="Transparent RGBA cutout of an airborne skateboarder segmented by Sparrow" loading="lazy" />
+        </div>
+        <figcaption class="cutout-caption">
+          <div class="cutout-name">person + skateboard &middot; 0.97</div>
+          <div class="cutout-detail">sparrow (2.72M) &middot; 640x640 single-pass</div>
+        </figcaption>
+      </figure>
+
+      <figure class="cutout-item">
+        <div class="cutout-stage">
+          <img src="media/cutout_nook.png" alt="Transparent RGBA cutout of a reader with open book and Shiba Inu segmented by Sparrow" loading="lazy" />
+        </div>
+        <figcaption class="cutout-caption">
+          <div class="cutout-name">person + dog + book &middot; 0.97</div>
+          <div class="cutout-detail">Curls, paperback &amp; Shiba contour</div>
+        </figcaption>
+      </figure>
+
+      <figure class="cutout-item">
+        <div class="cutout-stage">
+          <img src="media/cutout_dog.png" alt="Transparent RGBA cutout of a golden retriever segmented by Sparrow" loading="lazy" />
+        </div>
+        <figcaption class="cutout-caption">
+          <div class="cutout-name">dog &middot; 0.98</div>
+          <div class="cutout-detail">Tail plume &amp; stride silhouette</div>
+        </figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- 04 / Interactive sub-pixel zoom -->
+  <section id="precision" class="editorial-sec" aria-labelledby="wing-title">
+    <div class="sec-head">
+      <div>
+        <div class="index-kicker">04 / Sub-pixel precision</div>
+        <h2 id="wing-title">Smoother edges in motion.</h2>
+      </div>
+      <p class="sec-desc">Both cutouts use the same Sparrow prediction. The left shows its standard binary mask. The right traces the edge between pixels. Slow pan holds the photo still to reveal any jitter in the cutout.</p>
+    </div>
+    <figure class="wing" aria-labelledby="wing-title">
+      <div class="wing-view">
+        <img src="media/scene_sparrow_raw.jpg" width="1280" height="910" alt="A backlit sparrow in flight with its right wing raised." decoding="async" />
+        <div class="wing-pan-bar" hidden>
+          <div class="wing-views" role="group" aria-label="Slow pan view">
+            <button type="button" data-view="still" aria-pressed="true">Stabilized</button>
+            <button type="button" data-view="plot" aria-pressed="false">Motion plot</button>
+          </div>
+          <div class="wing-pan-info">
+            <span class="wing-offset">Photo shift <span>0.00 px</span></span>
+            <span class="wing-change-key">Changed area</span>
+          </div>
+        </div>
+        <canvas aria-hidden="true"></canvas>
+        <div class="wing-narration" aria-live="polite" aria-atomic="true">
+          <p>The blue line follows the edge Sparrow predicts for the wing.</p>
+        </div>
+      </div>
+      <div class="wing-controls" role="group" aria-label="Sub-pixel zoom controls" hidden>
+        <button type="button" class="wing-play">
+          <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="16" fill="currentColor"/><path fill="#121720" d="M12 9.5 23 16 12 22.5Z"/></svg>
+          <span>Play zoom</span>
+        </button>
+        <div class="wing-track">
+          <input type="range" min="0" max="1000" value="0" step="1" aria-label="Zoom sequence" />
+          <div class="wing-stops">
+            <button type="button" data-at="0">Wing</button>
+            <button type="button" data-at="300">Pixels</button>
+            <button type="button" data-at="550">Scores</button>
+            <button type="button" data-at="770">Edge</button>
+            <button type="button" data-at="1000">Cutouts</button>
+          </div>
+          <div class="wing-frames" role="group" aria-label="Photo movement" hidden>
+            <button type="button" data-frame="0">Original</button>
+            <button type="button" data-frame="0.5">½ px</button>
+            <button type="button" data-frame="1">1 px</button>
+          </div>
+        </div>
+        <label class="playback-rate" title="Zoom and pan playback speed">
+          <select class="wing-speed" aria-label="Zoom and pan playback speed">
+            <option value="1">1×</option>
+            <option value="1.5">0.67×</option>
+            <option value="2">0.5×</option>
+            <option value="0">Steps</option>
+          </select>
+        </label>
+        <button type="button" class="wing-shift" aria-pressed="false">Slow pan <span aria-hidden="true">→</span></button>
+      </div>
+      <figcaption>
+        <details>
+          <summary>
+            <span class="wing-hint">On this wing, tracing the edge reduced average motion error from <b>0.34 px</b> to <b>0.09 px</b>.</span>
+            <span class="wing-toggle">Pan measurements
+              <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+          </summary>
+          <div class="wing-measurements">
+            <div>
+              <h3>One pixel in 96 steps</h3>
+              <p>We shifted the photo one pixel to the right in 96 steps. At each step, we ran Sparrow once and compared the movement of both edges with the known shift at 144 points along the wing.</p>
+              <p>Halfway through, the binary edge was still at its starting position at 77 points, including the center of this close-up.</p>
+            </div>
+            <div class="wing-readings" role="group" aria-label="Mean absolute error in horizontal movement, in source pixels">
+              <h3>Average motion error on this wing</h3>
+              <div><span>Binary mask</span><i style="--amount: 100%"></i><b>0.34 px</b></div>
+              <div><span>Sub-pixel trace</span><i style="--amount: 26.77%"></i><b>0.09 px</b></div>
+              <p>Stabilized reverses the photo’s movement and highlights the area each cutout gained or lost. Motion plot compares the photo’s movement (dashed line) with the edge’s movement (solid line) at the center row. The exact feather outline is unknown.</p>
+            </div>
+          </div>
+        </details>
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- 05 / Paired Accuracy & Hardware Latency Ledger -->
+  <section id="benchmarks" class="editorial-sec">
+    <div class="sec-head">
+      <div>
+        <div class="index-kicker">05 / Benchmarks</div>
+        <h2>Accuracy and speed.</h2>
+      </div>
+      <p class="sec-desc">
+        Compare accuracy on 5,000 COCO val2017 images and inference speed on CPU and GPU.
+      </p>
+    </div>
+
+    <div class="tab-bar" role="group" aria-label="Benchmark category selector">
+      <button type="button" class="tab-link active" aria-pressed="true" aria-controls="bench-coco" onclick="selectBenchTab('coco', this)">
+        <span class="idx">01 </span>COCO val2017
+      </button>
+      <button type="button" class="tab-link" aria-pressed="false" aria-controls="bench-cpu" onclick="selectBenchTab('cpu', this)">
+        <span class="idx">02 </span>CPU speed
+      </button>
+      <button type="button" class="tab-link" aria-pressed="false" aria-controls="bench-gpu" onclick="selectBenchTab('gpu', this)">
+        <span class="idx">03 </span>GPU speed
+      </button>
+      <button type="button" class="tab-link" aria-pressed="false" aria-controls="bench-domain" onclick="selectBenchTab('domain', this)">
+        <span class="idx">04 </span>Cross-domain
+      </button>
+    </div>
+
+    <!-- Conditionally displayed when CPU Speed (02) or GPU Speed (03) is selected -->
+    <div id="speedParetoFigure" class="vector-figure" style="display:none; margin-top:4px;">
+      <img src="media/pareto_speed_accuracy.svg?v=10" alt="GPU and 8-core CPU Speed vs COCO Mask AP Pareto frontiers comparing Sparrow against YOLO26n-seg" loading="lazy" />
+    </div>
+
+    <!-- Tab 1: COCO val2017 Reference -->
+    <div id="bench-coco" class="bench-pane">
+      <figure id="coco-overview" aria-labelledby="compact-title">
+        <figcaption>
+          <h3 id="compact-title">
+            <span class="brief">Compact models at a glance</span>
+            <span class="extended" id="coco-models">Compact &amp; Edge Single-Stage Models</span>
+          </h3>
+          <div class="table-actions">
+            <a href="#categories" hidden>Explore 80 categories ↓</a>
+            <button type="button" id="coco-expand" aria-expanded="false" aria-controls="coco-results" hidden>
+              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25">
+                <rect x="1.5" y="2" width="13" height="12" rx="1.25"/><path d="M2 6h12M2 10h12M6 6v8"/>
+              </svg>
+              <span class="brief">Full table</span><span class="extended">Compact view</span>
+            </button>
+          </div>
+          <p class="brief">Under 3M parameters · CPU FP32 · Single view at 640 × 640 · Average precision (AP) at IoU 0.50–0.95</p>
+          <p class="extended">2.7M–8.4M parameters<span id="coco-param-unit" hidden> (1M per square)</span> · All 5,000 val2017 images · <span id="coco-order" aria-live="polite">Ordered by Box AP (high → low)</span></p>
+        </figcaption>
+        <table id="coco-results" aria-labelledby="compact-title">
+          <thead>
+            <tr>
+              <th scope="col">Model<span class="extended"> &amp; runtime</span></th>
+              <th scope="col" class="params" data-sort="ascending">Params</th>
+              <th scope="col" class="extended">License</th>
+              <th scope="col" class="ap" data-sort="descending">Mask AP</th>
+              <th scope="col" class="ap" data-sort="descending" aria-sort="descending">Box AP</th>
+              <th scope="col" class="extended">Hardware speed &amp; evaluation context</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="extended">
+              <th scope="row">RF-DETR Pico <span>PE-Core-T ViT · Box only</span></th>
+              <td class="params">~8.40M</td><td class="extended">PML-1.0</td>
+              <td class="ap" aria-label="No masks">–</td><td class="ap"><strong>41.60</strong></td>
+              <td class="extended">560 × 560 · Vendor benchmark<span>1.70 ms on T4 with TensorRT</span></td>
+            </tr>
+            <tr class="extended">
+              <th scope="row">Sparrow <span>ONNX · Two-view flip</span></th>
+              <td class="params">2.72M</td><td class="extended">Apache-2.0</td>
+              <td class="ap"><strong>35.65</strong></td><td class="ap">41.04</td>
+              <td class="extended">258.6 ms on 4 CPU cores · tta=True<span>CUDA variant at 0.92 ms scores 35.66 Mask AP</span></td>
+            </tr>
+            <tr class="extended">
+              <th scope="row">RTMDet-Ins-tiny <span>OpenMMLab</span></th>
+              <td class="params">5.60M</td><td class="extended">Apache-2.0</td>
+              <td class="ap">35.40</td><td class="ap">40.50</td>
+              <td class="extended">640 × 640 · 11.8 GFLOPs<span>Published MMDetection result</span></td>
+            </tr>
+            <tr class="reference">
+              <th scope="row">Sparrow <span>PyTorch v5</span></th>
+              <td class="params">2.72M</td><td class="extended">Apache-2.0</td>
+              <td class="ap">34.86</td><td class="ap">40.37</td>
+              <td class="extended">Default scorer · sparrow.pt<span>+0.54 Mask AP over YOLO26n-seg with NMS</span></td>
+            </tr>
+            <tr>
+              <th scope="row">YOLO26n-seg <span>With NMS</span></th>
+              <td class="params">2.70M</td><td class="extended">AGPL-3.0</td>
+              <td class="ap">34.32</td><td class="ap">40.36</td>
+              <td class="extended">Native head · NMS at 0.70 IoU<span>Statistical tie with Sparrow v5 on Box AP</span></td>
+            </tr>
+            <tr class="extended">
+              <th scope="row">Sparrow <span>ONNX wide</span></th>
+              <td class="params">2.72M</td><td class="extended">Apache-2.0</td>
+              <td class="ap">34.53</td><td class="ap">40.12</td>
+              <td class="extended">62.9 ms on 8 CPU cores<span>Single pass with calibration</span></td>
+            </tr>
+            <tr class="peak">
+              <th scope="row">Sparrow <span>ONNX Peak-3×3</span></th>
+              <td class="params">2.72M</td><td class="extended">Apache-2.0</td>
+              <td class="ap">34.40</td><td class="ap">39.98</td>
+              <td class="extended">51.0 ms on 8 CPU cores<span>Default single-pass export · sparrow.onnx</span></td>
+            </tr>
+            <tr class="extended">
+              <th scope="row">Sparrow <span>C++17 · cpu-avx2</span></th>
+              <td class="params">2.72M</td><td class="extended">Apache-2.0</td>
+              <td class="ap">34.20</td><td class="ap">39.45</td>
+              <td class="extended">24.3 ms on 8 i9-13900K cores · 41.2 FPS<span>Native CPU runtime · 256-mode refinement</span></td>
+            </tr>
+            <tr>
+              <th scope="row">YOLO26n-seg <span>NMS-free</span></th>
+              <td class="params">2.70M</td><td class="extended">AGPL-3.0</td>
+              <td class="ap">33.65</td><td class="ap">39.43</td>
+              <td class="extended">Native head · 1.28 ms with PyTorch CUDA<span>Exports · 0.57 ms TRT FP16 · 32.1 ms 8-core ONNX</span></td>
+            </tr>
+            <tr class="scratch">
+              <th scope="row">Sparrow-Scratch <span>PyTorch v4</span></th>
+              <td class="params">2.79M</td><td class="extended">Apache-2.0</td>
+              <td class="ap">32.73</td><td class="ap">38.32</td>
+              <td class="extended">Trained from scratch on COCO train2017<span>No teacher or distillation</span></td>
+            </tr>
+            <tr>
+              <th scope="row">YOLO11n-seg <span class="extended">Single view</span></th>
+              <td class="params">2.85M</td><td class="extended">AGPL-3.0</td>
+              <td class="ap">31.15</td><td class="ap">38.25</td>
+              <td class="extended">640 × 640 · Square input<span>Published rectangular AP · 32.0 mask · 38.9 box</span></td>
+            </tr>
+            <tr class="extended">
+              <th scope="row">RF-DETR Femto <span>PE-Core-T ViT · Box only</span></th>
+              <td class="params">~7.90M</td><td class="extended">PML-1.0</td>
+              <td class="ap" aria-label="No masks">–</td><td class="ap">37.80</td>
+              <td class="extended">384 × 384 · Vendor benchmark<span>1.40 ms on T4 with TensorRT</span></td>
+            </tr>
+            <tr class="extended">
+              <th scope="row">EfficientDet-D0 <span>BiFPN · Box only</span></th>
+              <td class="params">3.90M</td><td class="extended">Apache-2.0</td>
+              <td class="ap" aria-label="No masks">–</td><td class="ap">33.80</td>
+              <td class="extended">512 × 512 · Published val2017 result<span>Vendor reports 3.92 ms on T4 with TensorRT</span></td>
+            </tr>
+            <tr class="extended">
+              <th scope="row">YOLOX-Tiny <span>Anchor-free · Box only</span></th>
+              <td class="params">5.06M</td><td class="extended">Apache-2.0</td>
+              <td class="ap" aria-label="No masks">–</td><td class="ap">32.80</td>
+              <td class="extended">416 × 416 · Published Megvii result</td>
+            </tr>
+          </tbody>
+          <tfoot class="brief" aria-hidden="true">
+            <tr><td></td><td></td><td class="extended"></td>
+              <td class="ap"><div><span>28</span><span>30</span><span>32</span><span>34</span><span>36</span></div></td>
+              <td class="ap"><div><span>34</span><span>36</span><span>38</span><span>40</span><span>42</span></div></td>
+              <td class="extended"></td>
+            </tr>
+          </tfoot>
+        </table>
+        <p class="extended table-note">A dash means the model only predicts boxes. Timings use different hardware and runtimes. See the CPU and GPU tabs for matched comparisons.</p>
+      </figure>
+
+      <div id="categories">
+        <figure id="coco-explorer" hidden aria-labelledby="coco-title">
+          <div class="row">
+            <h3 id="coco-title">Sparrow vs. YOLO26n-seg</h3>
+            <div class="seg" role="group" aria-label="Average precision metric">
+              <button id="coco-segm" type="button" aria-pressed="true">Mask AP</button>
+              <button id="coco-bbox" type="button" aria-pressed="false">Box AP</button>
+            </div>
+          </div>
+          <p class="lead" id="coco-lead" aria-live="polite"></p>
+          <div class="scores">
+            <div class="key p"><i></i><span>Sparrow</span><strong id="coco-scoreP"></strong></div>
+            <div class="key y">
+              <i></i><span>YOLO26n-seg</span><strong id="coco-scoreY"></strong>
+              <label class="headsel">
+                <select id="coco-head" aria-label="YOLO26n-seg inference head">
+                  <option value="1">With NMS</option>
+                  <option value="2">NMS-free</option>
+                </select>
+              </label>
+            </div>
+            <div class="overall"><b id="coco-scoreGap"></b>AP overall</div>
+            <button type="button" class="browse" id="coco-browse" aria-controls="coco-graph">
+              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                <path fill="currentColor" d="M0 0h4v4H0zM6 0h4v4H6zM12 0h4v4h-4zM0 6h4v4H0zM6 6h4v4H6zM12 6h4v4h-4zM0 12h4v4H0zM6 12h4v4H6zM12 12h4v4h-4z"/>
+              </svg>
+              <span id="coco-toggle">All silhouettes</span>
+            </button>
+          </div>
+          <div id="coco-graph">
+            <svg id="coco-chart" role="slider" aria-label="AP difference by category" aria-valuemin="1" aria-valuemax="80" tabindex="0"></svg>
+            <div id="coco-tip" hidden aria-hidden="true"></div>
+            <div id="coco-grid" hidden></div>
+            <div id="coco-caption"><span id="coco-desc"></span><span id="coco-hint"></span></div>
+          </div>
+          <div id="coco-detail">
+            <div class="choice">
+              <div class="cut" id="coco-glyph" aria-hidden="true"></div>
+              <div class="what">
+                <select id="coco-selectCat" aria-label="Choose a COCO category"></select>
+                <div id="coco-count"></div>
+                <div id="coco-example"></div>
+              </div>
+            </div>
+            <div class="mini">
+              <div class="meter p"><span>Sparrow</span><div class="track"><div id="coco-barP"></div></div><b id="coco-detailP"></b></div>
+              <div class="meter y"><span>YOLO26n-seg</span><div class="track"><div id="coco-barY"></div></div><b id="coco-detailY"></b></div>
+              <div id="coco-verdict"></div>
+            </div>
+            <div id="coco-profile">
+              <div id="coco-quality">AP by required overlap (IoU)</div>
+              <svg id="coco-detailPlot" role="img"></svg>
+            </div>
+          </div>
+          <p class="print-source">COCO val2017 · 5,000 images · Single view at 640 × 640 · CPU FP32 · Sparrow PyTorch v5 and YOLO26n-seg from Ultralytics 8.4.51, scored with COCOeval. We selected the Sparrow checkpoint on val2017. Silhouettes show individual Sparrow predictions. AP averages ten overlap thresholds from 0.50 to 0.95.</p>
+          <figcaption class="bottom">
+            <a href="#coco-models">Full model table ↑</a>
+            <details>
+              <summary>How to read this chart
+                <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </summary>
+              <div class="guide">
+                <div>
+                  <h4>Reading the bars</h4>
+                  <p>Each bar shows the difference in average precision (AP) for one category. Blue above zero favors Sparrow. Orange below zero favors YOLO26n-seg. All 80 categories count equally. Small leads can change with the sample.</p>
+                </div>
+                <div>
+                  <h4>Reading the overlap plot</h4>
+                  <p>The small plot shows AP as the required overlap gets stricter. At 0.85 IoU, the intersection of prediction and annotation must cover at least 85% of their union. COCO AP averages ten thresholds from 0.50 to 0.95.</p>
+                </div>
+                <div>
+                  <h4>Exploring a category</h4>
+                  <p>Each silhouette traces one Sparrow prediction. Scores cover all 5,000 images. Counts exclude crowd annotations. The selector switches between YOLO heads with and without non-maximum suppression (NMS).</p>
+                </div>
+                <div>
+                  <h4>Scoring the models</h4>
+                  <p>We used COCOeval for Sparrow PyTorch v5 and archived YOLO26n-seg predictions from Ultralytics 8.4.51. Both used one 640 × 640 view, CPU FP32, 0.001 confidence and up to 100 results per image. We selected Sparrow on val2017 and calculated differences before rounding.</p>
+                </div>
+              </div>
+            </details>
+            <div class="exports">
+              <button type="button" id="coco-csv">Download CSV ↓</button>
+              <button type="button" id="coco-save">Print / PDF</button>
+            </div>
+          </figcaption>
+        </figure>
+      </div>
+
+      <p class="sec-desc" style="margin-top: 40px;">At 85% overlap, Sparrow scores <strong>23.25 mask AP</strong> against <strong>21.57</strong> for YOLO26n-seg with NMS.</p>
+      <div class="vector-figure" style="margin: 16px 0 12px;">
+        <img src="media/localization_iou_curve.svg?v=8" alt="Where Sparrow leads across stricter overlap IoU thresholds and small objects versus NMS-enabled YOLO26n-seg" loading="lazy" />
+      </div>
+    </div>
+
+    <!-- Tab 2: CPU End-to-End Across 3 Distinct CPU Architectures -->
+    <div id="bench-cpu" class="bench-pane" style="display:none;">
+      <div class="table-group-block first-group">
+        <div class="table-group-head">
+          <span class="table-group-title">I. AMD Zen 5 Server (24-Core Host, 640x640 E2E 160x160 Masks)</span>
+          <span class="table-group-sort">Batch=1 &middot; Ordered fastest &rarr; slowest (p50 ascending)</span>
+        </div>
+        <div class="table-scroll">
+          <table class="swiss-table">
+            <thead>
+              <tr>
+                <th>Model &amp; CPU Runtime</th>
+                <th class="num">Threads</th>
+                <th class="num sorted-col">p50 Latency &uarr;</th>
+                <th class="num">Throughput</th>
+                <th>Comparison at equal thread counts</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), C++17 cpu-int8</td>
+                <td class="num">24</td>
+                <td class="num accent-num">3.80 ms</td>
+                <td class="num win-num">263.0 FPS</td>
+                <td>Dynamic INT8 SpinPool &middot; 4.53x faster than 24-thread YOLO ONNX</td>
+              </tr>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), C++17 cpu-int8</td>
+                <td class="num">16</td>
+                <td class="num">5.04 ms</td>
+                <td class="num">198.4 FPS</td>
+                <td>Dynamic INT8 SpinPool &middot; 3.21x faster than 16-thread YOLO ONNX</td>
+              </tr>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), C++17 cpu-avx2</td>
+                <td class="num">24</td>
+                <td class="num win-num">6.59 ms</td>
+                <td class="num">151.8 FPS</td>
+                <td>FP32/F16C SpinPool &middot; 2.62x faster than 24-thread YOLO ONNX</td>
+              </tr>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), C++17 cpu-avx2</td>
+                <td class="num">16</td>
+                <td class="num">8.68 ms</td>
+                <td class="num">115.2 FPS</td>
+                <td>FP32/F16C SpinPool &middot; 1.86x faster than 16-thread YOLO ONNX (8t INT8: 8.71 ms)</td>
+              </tr>
+              <tr>
+                <td>YOLO26n-seg (2.70M), ONNX Runtime</td>
+                <td class="num">8</td>
+                <td class="num">10.32 ms</td>
+                <td class="num">96.9 FPS</td>
+                <td>AGPL-3.0 &middot; ORT 8-thread peak before multi-core thread contention</td>
+              </tr>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), C++17 cpu-avx2</td>
+                <td class="num">8</td>
+                <td class="num">14.69 ms</td>
+                <td class="num">68.1 FPS</td>
+                <td>FP32/F16C SpinPool (8-thread Sparrow ONNX: 17.42 ms)</td>
+              </tr>
+              <tr>
+                <td>YOLO26n-seg (2.70M), ONNX Runtime</td>
+                <td class="num">16</td>
+                <td class="num">16.19 ms</td>
+                <td class="num">61.8 FPS</td>
+                <td>AGPL-3.0 &middot; ORT intra-op contention above 8 threads (Sparrow ONNX: 26.25 ms)</td>
+              </tr>
+              <tr>
+                <td>YOLO26n-seg (2.70M), ONNX Runtime</td>
+                <td class="num">24</td>
+                <td class="num">17.24 ms</td>
+                <td class="num">58.0 FPS</td>
+                <td>AGPL-3.0 &middot; ORT intra-op contention above 8 threads (Sparrow ONNX: 29.93 ms)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="table-group-block">
+        <div class="table-group-head">
+          <span class="table-group-title">II. Intel Core i9-13900K Workstation (Decoded RGB &rarr; Full Source-Resolution Masks)</span>
+          <span class="table-group-sort">96 predecoded COCO images &middot; Ordered fastest &rarr; slowest (p50 ascending)</span>
+        </div>
+        <div class="table-scroll">
+          <table class="swiss-table">
+            <thead>
+              <tr>
+                <th>Model &amp; CPU Runtime</th>
+                <th>Cores / Threads</th>
+                <th class="num sorted-col">p50 (conf=0.25) &uarr;</th>
+                <th class="num">p95 (conf=0.25)</th>
+                <th class="num">p50 (conf=0.001)</th>
+                <th class="num">Throughput</th>
+                <th class="num">Box / Mask AP</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), C++17 cpu-avx2</td>
+                <td class="nowrap">16 threads</td>
+                <td class="num win-num">13.02 ms</td>
+                <td class="num muted-tag">n/a</td>
+                <td class="num muted-tag">n/a</td>
+                <td class="num win-num">76.8 FPS</td>
+                <td class="num">38.26% / 33.16%</td>
+              </tr>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), C++17 cpu-avx2 (stock)</td>
+                <td class="nowrap">8 cores (pinned)</td>
+                <td class="num">19.38 ms</td>
+                <td class="num win-num">28.54 ms</td>
+                <td class="num win-num">23.96 ms</td>
+                <td class="num">51.6 FPS</td>
+                <td class="num">38.26% / 33.16%</td>
+              </tr>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), C++17 cpu-avx2 (256-mode)</td>
+                <td class="nowrap">8 cores (pinned)</td>
+                <td class="num accent-num">24.29 ms</td>
+                <td class="num">39.55 ms</td>
+                <td class="num">33.72 ms</td>
+                <td class="num">41.2 FPS</td>
+                <td class="num">39.45% / <span class="win-num">34.20%</span></td>
+              </tr>
+              <tr>
+                <td>YOLO26n-seg (2.70M), ONNX NMS-enabled</td>
+                <td class="nowrap">8 cores (pinned)</td>
+                <td class="num">31.95 ms</td>
+                <td class="num">37.71 ms</td>
+                <td class="num">56.19 ms</td>
+                <td class="num">31.3 FPS</td>
+                <td class="num">40.37% / 33.76%</td>
+              </tr>
+              <tr>
+                <td>YOLO26n-seg (2.70M), ONNX NMS-free</td>
+                <td class="nowrap">8 cores (pinned)</td>
+                <td class="num">32.11 ms</td>
+                <td class="num">38.62 ms</td>
+                <td class="num">53.63 ms</td>
+                <td class="num">31.2 FPS</td>
+                <td class="num">39.45% / 33.12%</td>
+              </tr>
+              <tr>
+                <td>YOLO26n-seg (2.70M), ONNX NMS-enabled</td>
+                <td class="nowrap">4 cores (pinned)</td>
+                <td class="num">33.40 ms</td>
+                <td class="num">40.50 ms</td>
+                <td class="num">72.20 ms</td>
+                <td class="num">29.9 FPS</td>
+                <td class="num">40.37% / 33.76%</td>
+              </tr>
+              <tr>
+                <td>YOLO26n-seg (2.70M), ONNX NMS-free</td>
+                <td class="nowrap">4 cores (pinned)</td>
+                <td class="num">33.90 ms</td>
+                <td class="num">40.60 ms</td>
+                <td class="num">72.60 ms</td>
+                <td class="num">29.5 FPS</td>
+                <td class="num">39.45% / 33.12%</td>
+              </tr>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), C++17 cpu-avx2 (256-mode)</td>
+                <td class="nowrap">4 cores (pinned)</td>
+                <td class="num">34.10 ms</td>
+                <td class="num">44.30 ms</td>
+                <td class="num">43.60 ms</td>
+                <td class="num">29.3 FPS</td>
+                <td class="num">39.45% / 34.20%</td>
+              </tr>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), Single-Pass ONNX</td>
+                <td class="nowrap">8 cores (pinned)</td>
+                <td class="num">51.00 ms</td>
+                <td class="num">60.50 ms</td>
+                <td class="num">59.00 ms</td>
+                <td class="num">19.6 FPS</td>
+                <td class="num">39.98% / <span class="win-num">34.40%</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="table-group-block">
+        <div class="table-group-head">
+          <span class="table-group-title">III. Intel Xeon @ 2.00 GHz (Constrained 2-vCPU Cloud VM, 640x640)</span>
+          <span class="table-group-sort">Batch=1 &middot; Ordered fastest &rarr; slowest (p50 ascending)</span>
+        </div>
+        <div class="table-scroll">
+          <table class="swiss-table">
+            <thead>
+              <tr>
+                <th>Model &amp; CPU Runtime</th>
+                <th class="num">vCPUs</th>
+                <th class="num sorted-col">p50 Latency &uarr;</th>
+                <th class="num">Throughput</th>
+                <th class="num">Box / Mask Parity</th>
+                <th>Deployment Context</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), OpenVINO 2026.4 FP16</td>
+                <td class="num">2</td>
+                <td class="num win-num">179.42 ms</td>
+                <td class="num win-num">5.6 FPS</td>
+                <td class="num">0.9992 / 0.9625 IoU</td>
+                <td>Zero-PyTorch OpenVINO CPU runtime vs FP32 reference</td>
+              </tr>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), Single-Pass ONNX FP32</td>
+                <td class="num">2</td>
+                <td class="num">206.63 ms</td>
+                <td class="num">4.8 FPS</td>
+                <td class="num">0.9994 / 0.9629 IoU</td>
+                <td>Portable ONNX Runtime CPUExecutionProvider vs FP32 reference</td>
+              </tr>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), C++17 cpu-avx2</td>
+                <td class="num">2</td>
+                <td class="num">248.89 ms</td>
+                <td class="num">4.0 FPS</td>
+                <td class="num">Exact FP32/F16C</td>
+                <td>1.78x faster than 2-vCPU PyTorch FP32 eager (443.63 ms)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 3: GPU CUDA & TensorRT vs Competing Models -->
+    <div id="bench-gpu" class="bench-pane" style="display:none;">
+      <div class="table-group-block first-group">
+        <div class="table-group-head">
+          <span class="table-group-title">I. NVIDIA RTX PRO 6000 (Blackwell FP16, Batch=1 at 640x640)</span>
+          <span class="table-group-sort">GPU graph timing &middot; COCO AP measured separately</span>
+        </div>
+        <div class="table-scroll">
+          <table class="swiss-table">
+            <thead>
+              <tr>
+                <th>Model &amp; GPU Engine</th>
+                <th>License</th>
+                <th class="num sorted-col">p50 Latency &uarr;</th>
+                <th class="num">Throughput</th>
+                <th class="num">Box / Mask AP</th>
+                <th>Scope &amp; Matched RTX 4090 Reference</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), cuda-turbo 256-mode</td>
+                <td class="nowrap">Apache-2.0</td>
+                <td class="num win-num">0.52 ms</td>
+                <td class="num win-num">1,912 FPS</td>
+                <td class="num">40.07% / 34.76%</td>
+                <td>Single-view FP16 graph &middot; timing excludes mask decoding</td>
+              </tr>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), cuda-turbo Stream</td>
+                <td class="nowrap">Apache-2.0</td>
+                <td class="num accent-num">0.56 ms</td>
+                <td class="num accent-num">1,776 FPS</td>
+                <td class="num">Streaming tier</td>
+                <td>Warmed FP16 CUDAGraph at conf=0.25 with up to 32 masks at 160x160</td>
+              </tr>
+              <tr>
+                <td>YOLO26n-seg (2.70M), TensorRT 11.5 FP16</td>
+                <td class="nowrap">AGPL-3.0</td>
+                <td class="num">0.57 ms</td>
+                <td class="num">1,758 FPS</td>
+                <td class="num">N/A</td>
+                <td>FP16 graph &middot; 39.43 / 33.65 AP measured with native NMS-free head</td>
+              </tr>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), cuda-turbo Exact512</td>
+                <td class="nowrap">Apache-2.0</td>
+                <td class="num">0.64 ms</td>
+                <td class="num">1,558 FPS</td>
+                <td class="num">40.36% / 34.87%</td>
+                <td>512-mode refinement &middot; batch one</td>
+              </tr>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), TensorRT 11.5 FP16</td>
+                <td class="nowrap">Apache-2.0</td>
+                <td class="num">0.88 ms</td>
+                <td class="num">1,136 FPS</td>
+                <td class="num">N/A</td>
+                <td>FP16 engine &middot; 39.98 / 34.40 AP measured with the ONNX export</td>
+              </tr>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), Native CUDA 2-View</td>
+                <td class="nowrap">Apache-2.0</td>
+                <td class="num">0.92 ms</td>
+                <td class="num">1,087 FPS</td>
+                <td class="num">40.93% / <span class="win-num">35.66%</span></td>
+                <td>RTX 4090: 1.14 ms (879 FPS) &middot; faster than 1-view PyTorch CUDA YOLO</td>
+              </tr>
+              <tr>
+                <td>YOLO26n-seg (2.70M), PyTorch CUDAGraph</td>
+                <td class="nowrap">AGPL-3.0</td>
+                <td class="num">1.28 ms</td>
+                <td class="num">782 FPS</td>
+                <td class="num">39.43% / 33.65%</td>
+                <td>RTX 4090: 1.18 ms (848 FPS) &middot; 1.30 ms with 160x160 masks on Blackwell</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="table-group-block">
+        <div class="table-group-head">
+          <span class="table-group-title">II. Consumer &amp; Workstation Flagship: NVIDIA GeForce RTX 4090 (Ada Lovelace FP16, 640x640)</span>
+          <span class="table-group-sort">Matched same-GPU CUDAGraph harness &middot; Ordered fastest &rarr; slowest (p50 ascending)</span>
+        </div>
+        <div class="table-scroll">
+          <table class="swiss-table">
+            <thead>
+              <tr>
+                <th>Model &amp; GPU Engine</th>
+                <th>License</th>
+                <th class="num sorted-col">B=1 Graph p50 &uarr;</th>
+                <th class="num">B=1 E2E w/ Masks</th>
+                <th class="num">Throughput</th>
+                <th class="num">Box / Mask AP</th>
+                <th>Batch=32 &amp; Comparison Context</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), cuda-turbo Stream (64-mode)</td>
+                <td class="nowrap">Apache-2.0</td>
+                <td class="num win-num">0.66 ms</td>
+                <td class="num win-num">0.85 ms</td>
+                <td class="num win-num">1,516 FPS</td>
+                <td class="num">Streaming tier</td>
+                <td>2,777 img/s at B=32 &middot; 1.79x faster than 1-view YOLO26n-seg</td>
+              </tr>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), cuda-turbo 256-mode</td>
+                <td class="nowrap">Apache-2.0</td>
+                <td class="num">0.69 ms</td>
+                <td class="num">0.88 ms</td>
+                <td class="num">1,449 FPS</td>
+                <td class="num">40.05% / 34.76%</td>
+                <td>2,494 img/s at B=32 &middot; 1.71x faster + +1.11 Mask AP vs YOLO26n-seg</td>
+              </tr>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), cuda-turbo Exact512</td>
+                <td class="nowrap">Apache-2.0</td>
+                <td class="num accent-num">0.78 ms</td>
+                <td class="num">0.97 ms</td>
+                <td class="num">1,287 FPS</td>
+                <td class="num">40.37% / 34.86%</td>
+                <td>2,036 img/s at B=32 &middot; 1.52x faster + +1.21 Mask AP vs YOLO26n-seg</td>
+              </tr>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), Native CUDA 2-View (256-mode)</td>
+                <td class="nowrap">Apache-2.0</td>
+                <td class="num">1.14 ms</td>
+                <td class="num muted-tag">n/a</td>
+                <td class="num">879 FPS</td>
+                <td class="num">40.93% / 35.66%</td>
+                <td>2-view flip CUDAGraph &middot; faster than 1-view YOLO26n-seg (1.18 ms)</td>
+              </tr>
+              <tr>
+                <td>YOLO26n-seg (2.70M), PyTorch CUDAGraph</td>
+                <td class="nowrap">AGPL-3.0</td>
+                <td class="num">1.18 ms</td>
+                <td class="num">1.20 ms</td>
+                <td class="num">848 FPS</td>
+                <td class="num">39.43% / 33.65%</td>
+                <td>2,771 img/s at B=32 (5.53 ms / 181 FPS eager FP16 without graph)</td>
+              </tr>
+              <tr>
+                <td class="model-name">Sparrow (2.72M), Native CUDA 2-View (Exact512)</td>
+                <td class="nowrap">Apache-2.0</td>
+                <td class="num">1.52 ms</td>
+                <td class="num muted-tag">n/a</td>
+                <td class="num">660 FPS</td>
+                <td class="num">41.07% / <span class="win-num">35.74%</span></td>
+                <td>Full 512-slot 2-view CUDAGraph (31.37 ms eager FP16 without graph)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 4: Cross-Domain Fine-Tuning -->
+    <div id="bench-domain" class="bench-pane" style="display:none;">
+      <div class="vector-figure" style="margin-top:0;">
+        <img src="media/cross_domain_light.svg" alt="Cross-domain fine-tuning comparison across microscopy, endoscopy, industrial inspection, and VOC" loading="lazy" />
+      </div>
+      <div class="table-group-block first-group">
+        <div class="table-group-head">
+          <span class="table-group-title">Held-Out Test Splits Across Five Specialized Domains</span>
+          <span class="table-group-sort">Matched epoch budgets &middot; Ordered by Sparrow primary score (high &rarr; low)</span>
+        </div>
+        <div class="table-scroll">
+          <table class="swiss-table">
+            <thead>
+              <tr>
+                <th>Dataset &amp; Domain</th>
+                <th class="num sorted-col">Sparrow (Apache-2.0) &darr;</th>
+                <th class="num">YOLO26n / seg (AGPL)</th>
+                <th class="num">YOLO11n / seg (AGPL)</th>
+                <th class="num">Mask R-CNN / EffDet-D0</th>
+                <th>Metric &amp; Budget</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>DeepPCB Traces <span class="muted-tag">(6 trace defect cls)</span></td>
+                <td class="num">95.44% / 74.88%</td>
+                <td class="num">96.08% / 73.11%</td>
+                <td class="num win-num">97.03% / 76.02%</td>
+                <td class="num">95.38% / 73.60%</td>
+                <td>AP50 / AP &middot; 35 epochs (97.27 / 76.70 multiscale)</td>
+              </tr>
+              <tr>
+                <td>Pascal VOC 07+12 &rarr; 07 Test <span class="muted-tag">(20 cls)</span></td>
+                <td class="num win-num">87.88% / 67.66%</td>
+                <td class="num">86.30% / 66.49%</td>
+                <td class="num">N/A</td>
+                <td class="num">N/A</td>
+                <td>AP50 / AP &middot; 25 epochs (89.96 AP50 multiscale)</td>
+              </tr>
+              <tr>
+                <td>Kvasir-SEG Polyps <span class="muted-tag">(endoscopy)</span></td>
+                <td class="num win-num">79.42% / 78.16%</td>
+                <td class="num">74.97% / 74.75%</td>
+                <td class="num">73.71% / 72.41%</td>
+                <td class="num">76.46% / 74.91%</td>
+                <td>Box / Mask AP &middot; 35 epochs (historical run)</td>
+              </tr>
+              <tr>
+                <td>NEU-DET Steel Surface <span class="muted-tag">(6 defect cls)</span></td>
+                <td class="num win-num">76.68% / 42.34%</td>
+                <td class="num">73.90% / 41.06%</td>
+                <td class="num">74.26% / 41.20%</td>
+                <td class="num">70.87% / 35.53%</td>
+                <td>AP50 / AP &middot; 35 epochs (79.24 / 42.87 multiscale)</td>
+              </tr>
+              <tr>
+                <td>DSB2018 Cell Nuclei <span class="muted-tag">(microscopy)</span></td>
+                <td class="num win-num">60.02% / 54.18%</td>
+                <td class="num">52.75% / 47.30%</td>
+                <td class="num">51.83% / 49.69%</td>
+                <td class="num">55.04% / 43.95%</td>
+                <td>Box / Mask AP &middot; 45 epochs (historical run)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="footnote">
+      <p>On COCO val2017, Sparrow PyTorch v5 leads YOLO26n-seg with NMS by <strong>0.54 Mask AP</strong>. The two are statistically tied for Box AP (difference +0.014, paired 95% interval −0.48 to +0.51).</p>
+      <p>We selected Sparrow from 24 checkpoints on val2017 and left test-dev2017 unused. The v5 scorer blends v4 box scores with an 11-feature post-NMS calibrator fitted only on 640 train2017 images. It adds 0.12 Box AP over v4 (paired 95% interval +0.07 to +0.17). See the <a href="https://github.com/Solenvo/sparrow/blob/main/MODEL_CARD.md" target="_blank" rel="noopener">model card</a> and <a href="https://github.com/Solenvo/sparrow/blob/main/CUSTOM_DATA.md" target="_blank" rel="noopener">cross-domain protocols</a>.</p>
+    </div>
+  </section>
+
+  <!-- 06 / Architecture -->
+  <section id="architecture" class="editorial-sec">
+    <div class="sec-head">
+      <div>
+        <div class="index-kicker">06 / SparrowNext Architecture</div>
+        <h2>Algebraically folded features and sub-pixel solvers.</h2>
+      </div>
+      <p class="sec-desc">
+        <code class="inline">SparrowNext</code> shifts capacity into high-resolution spatial stages and refines box edges and mask prototypes explicitly at deploy time.
+      </p>
+    </div>
+
+    <div class="arch-figure-wrap">
+      <div class="arch-zoom-trigger" id="archZoomTrigger" role="button" tabindex="0" aria-label="Zoom SparrowNext architectural schematic" title="Click any block to zoom in full-screen vector view">
+        <img id="archInlineSvg" src="media/architecture_light.svg" alt="SparrowNext architectural schematic from foveal backbone to Vernier caliper and Gram-Schmidt mask solver" width="1280" height="568" loading="lazy" draggable="false" />
+      </div>
+      <div class="arch-figure-meta">
+        <span>Click any stage on the schematic to zoom &amp; pan in full-screen vector view</span>
+        <button type="button" class="text-action" onclick="openArchZoom(0.5, 0.5, 1.0)">Inspect full-screen &nearr;</button>
+      </div>
+    </div>
+
+    <div class="arch-columns">
+      <div class="arch-col">
+        <div class="num">I.</div>
+        <h3>Foveal 2D-RoPE Backbone</h3>
+        <p>
+          Concentrates parameters in <code class="inline">80x80</code> and <code class="inline">40x40</code> maps (+56% spatial capacity); 5-branch <code class="inline">RepDWConv</code> blocks fold in <code class="inline">float64</code> into single <code class="inline">5x5</code> kernels.
+        </p>
+      </div>
+      <div class="arch-col">
+        <div class="num">II.</div>
+        <h3>Lossless C2 &rarr; P3 BiFPN</h3>
+        <p>
+          Folds <code class="inline">160x160</code> stride-4 edge cues into <code class="inline">80x80</code> <code class="inline">P3</code> via Space-to-Depth without an expensive stride-4 head.
+        </p>
+      </div>
+      <div class="arch-col">
+        <div class="num">III.</div>
+        <h3>2-Pass VernierBoxAlign</h3>
+        <p>
+          Samples sub-pixel edge gradients in two passes to snap box borders onto silhouettes across PyTorch, ONNX, and C++17.
+        </p>
+      </div>
+      <div class="arch-col">
+        <div class="num">IV.</div>
+        <h3>Gram-Schmidt BoxProtoSolver</h3>
+        <p>
+          Orthogonalizes <code class="inline">32 x 160 x 160</code> mask coefficients against exterior ROI background features in standard Opset-17 ONNX.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 07 / Full-Lifecycle Python & CLI Recipes -->
+  <section id="code" class="editorial-sec">
+    <div class="sec-head">
+      <div>
+        <div class="index-kicker">07 / Interfaces &amp; Deployment</div>
+        <h2>One consistent interface from raw imagery to edge silicon.</h2>
+      </div>
+      <p class="sec-desc">
+        ONNX embeds the class names, task and input size. Keep the matching <code class="inline">.metadata.json</code> file with each TensorRT engine and <code class="inline">sparrow_metadata.json</code> inside the OpenVINO directory.
+      </p>
+    </div>
+
+    <div class="tab-bar" role="tablist" aria-label="Workflow code examples">
+      <button type="button" class="tab-link active" onclick="selectCodeTab('predict', this)">Predict &amp; Stream</button>
+      <button type="button" class="tab-link" onclick="selectCodeTab('analytics', this)">Spatial Analytics</button>
+      <button type="button" class="tab-link" onclick="selectCodeTab('train', this)">Custom Fine-Tune</button>
+      <button type="button" class="tab-link" onclick="selectCodeTab('autolabel', this)">Auto-Label</button>
+      <button type="button" class="tab-link" onclick="selectCodeTab('export', this)">Export ONNX / TRT / NPU</button>
+      <button type="button" class="tab-link" onclick="selectCodeTab('standalone', this)">Zero-PyTorch Edge</button>
+    </div>
+
+    <div class="code-stage">
+      <button type="button" class="copy-cell-btn" id="codeCopyBtn" onclick="copyActiveCode()">Copy</button>
+      <pre style="padding-right:64px;"><code id="workflowCode"></code></pre>
+    </div>
+  </section>
+
+  <!-- 08 / Official Checkpoints, Provenance & Citation -->
+  <section id="models" class="editorial-sec" style="border-bottom:none; padding-bottom:64px;">
+    <div class="sec-head">
+      <div>
+        <div class="index-kicker">08 / Weights, Provenance &amp; Citation</div>
+        <h2>Auditable Apache-2.0 checkpoints.</h2>
+      </div>
+      <p class="sec-desc">
+        Checkpoints load via PyTorch <code class="inline">weights_only=True</code> (<code class="inline">PyTorch &gt;= 2.6</code>) with automatic <code class="inline">SHA-256</code> verification on download.
+      </p>
+    </div>
+
+    <div class="table-scroll">
+      <table class="swiss-table">
+        <thead>
+          <tr>
+            <th>Preset</th>
+            <th class="num">Deployed Params</th>
+            <th class="num">Size</th>
+            <th class="num">COCO Box / Mask AP</th>
+            <th>SHA-256 Prefix &amp; Lineage</th>
+            <th>Artifacts</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="model-name">sparrow <span class="muted-tag">(default)</span></td>
+            <td class="num">2.72M</td>
+            <td class="num">12.1 MB</td>
+            <td class="num win-num">40.37% / 34.86%</td>
+            <td><code class="inline">81e9e1a4...</code> &middot; COCO train2017 (140+20 ep) + Apache-2.0 Sparrow-Large KD</td>
+            <td class="nowrap">
+              <a href="https://github.com/Solenvo/sparrow/releases/download/v1.0.0/sparrow.pt" target="_blank" rel="noopener">GitHub</a> &middot;
+              <a href="https://huggingface.co/AndreiBulzan/sparrow/resolve/main/sparrow.pt" target="_blank" rel="noopener">Hugging Face</a>
+            </td>
+          </tr>
+          <tr>
+            <td class="model-name">sparrow-l <span class="muted-tag">(large teacher)</span></td>
+            <td class="num">13.67M</td>
+            <td class="num">56.4 MB</td>
+            <td class="num">45.92% / 39.82%</td>
+            <td><code class="inline">03d7417c...</code> &middot; 100% pure COCO train2017 scratch (0 teachers)</td>
+            <td class="nowrap">
+              <a href="https://github.com/Solenvo/sparrow/releases/download/v1.0.0/sparrow-l.pt" target="_blank" rel="noopener">GitHub</a> &middot;
+              <a href="https://huggingface.co/AndreiBulzan/sparrow/resolve/main/sparrow-l.pt" target="_blank" rel="noopener">Hugging Face</a>
+            </td>
+          </tr>
+          <tr>
+            <td>sparrow-scratch</td>
+            <td class="num">2.79M</td>
+            <td class="num">12.1 MB</td>
+            <td class="num">38.32% / 32.73%</td>
+            <td><code class="inline">91774e71...</code> &middot; 100% pure COCO train2017 scratch baseline (0 teachers)</td>
+            <td class="nowrap">
+              <a href="https://github.com/Solenvo/sparrow/releases/download/v1.0.0/sparrow-scratch.pt" target="_blank" rel="noopener">GitHub</a> &middot;
+              <a href="https://huggingface.co/AndreiBulzan/sparrow/resolve/main/sparrow-scratch.pt" target="_blank" rel="noopener">Hugging Face</a>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p class="next-model">
+      <strong>We’re planning the next Sparrow model.</strong>
+      Feedback on speed and mask accuracy will help guide the design.
+      <a href="https://github.com/Solenvo/sparrow/issues" target="_blank" rel="noopener">Share a use case on GitHub ↗</a>
+    </p>
+
+    <div class="citation-grid">
+      <div>
+        <h3>Clean-Room Apache-2.0 Lineage</h3>
+        <p>
+          <code class="inline">sparrow-l.pt</code> (<code class="inline">13.67M</code>) and <code class="inline">sparrow-scratch.pt</code> (<code class="inline">2.79M</code>) trained from random init on human <code class="inline">COCO train2017</code> labels. <code class="inline">sparrow.pt</code> distilled solely from our first-party Apache-2.0 <code class="inline">Sparrow-Next-Large</code> teacher (<code class="inline">d258d35b...</code>); full audit in <a href="https://github.com/Solenvo/sparrow/blob/main/MODEL_CARD.md" target="_blank" rel="noopener" style="text-decoration:underline; text-underline-offset:3px;">MODEL_CARD.md</a> and <a href="https://github.com/Solenvo/sparrow/blob/main/reproduce/README.md" target="_blank" rel="noopener" style="text-decoration:underline; text-underline-offset:3px;">reproduce/README.md</a>.
+        </p>
+      </div>
+      <div class="code-cell-wrap">
+        <button type="button" class="copy-cell-btn" onclick="copyText(document.getElementById('bibtexBlock').textContent, this)">Copy</button>
+        <pre class="code-slab" style="margin-top:0;"><code id="bibtexBlock">@software{sparrow_vision_2026,
+  title   = {Sparrow: Fast, Compact Apache-2.0 Object Detection and Instance Segmentation},
+  author  = {Sparrow Vision Contributors},
+  year    = {2026},
+  license = {Apache-2.0},
+  url     = {https://github.com/Solenvo/sparrow}
+}</code></pre>
+      </div>
+    </div>
+  </section>
+
+  <footer class="site-footer">
+    <div>Sparrow Vision (<code class="inline">sparrow-vision</code>) &middot; Released under the Apache-2.0 License &middot; <a href="llms.txt" target="_blank" rel="noopener" style="text-decoration:underline; text-underline-offset:3px;">llms.txt</a></div>
+    <nav class="footer-links" aria-label="Documentation links">
+      <a href="https://github.com/Solenvo/sparrow/blob/main/README.md" target="_blank" rel="noopener">README</a>
+      <a href="https://github.com/Solenvo/sparrow/blob/main/MODEL_CARD.md" target="_blank" rel="noopener">Model Card</a>
+      <a href="https://github.com/Solenvo/sparrow/blob/main/ARCHITECTURE.md" target="_blank" rel="noopener">Architecture</a>
+      <a href="https://github.com/Solenvo/sparrow/blob/main/DEPLOYMENT.md" target="_blank" rel="noopener">Deployment &amp; NPUs</a>
+      <a href="https://github.com/Solenvo/sparrow/blob/main/CUSTOM_DATA.md" target="_blank" rel="noopener">Custom Data</a>
+      <a href="https://github.com/Solenvo/sparrow/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
+    </nav>
+  </footer>
+</main>
+</div>
+
+<script>
+  function writeClipboard(text, onDone) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(onDone).catch(function () {
+        fallbackCopy(text, onDone);
+      });
+    } else {
+      fallbackCopy(text, onDone);
+    }
+  }
+
+  function fallbackCopy(text, onDone) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); } catch (_) {}
+    document.body.removeChild(ta);
+    if (onDone) onDone();
+  }
+
+  function copyText(text, labelEl, doneLabel) {
+    writeClipboard(text, function () {
+      if (!labelEl) return;
+      var prev = labelEl.dataset.origLabel || labelEl.textContent;
+      labelEl.dataset.origLabel = prev;
+      labelEl.textContent = doneLabel || "Copied";
+      setTimeout(function () { labelEl.textContent = prev; }, 1600);
+    });
+  }
+
+  var LLM_PAGE_MARKDOWN = [
+    "# Sparrow Vision (`sparrow-vision`) - LLM Technical Reference",
+    "",
+    "Compact Apache-2.0 Python, C++17, and ONNX computer vision library for object detection, sub-pixel instance segmentation, 60 FPS ByteTrack multi-object tracking, and spatial analytics (`PolygonZone`, `LineCounter`).",
+    "",
+    "- Install: `pip install sparrow-vision` or `pip install \"sparrow-vision[all]\"` (provides `import sparrow` and the `sparrow` CLI; do NOT `pip install sparrow`).",
+    "- License: Apache-2.0 across all source code and official weights (`sparrow`, `sparrow-l`, `sparrow-scratch`), zero AGPL-3.0 dependencies or teachers.",
+    "- Repository: https://github.com/Solenvo/sparrow",
+    "- Weights: https://huggingface.co/AndreiBulzan/sparrow",
+    "- Requirements: Python >= 3.10, PyTorch >= 2.6 (or zero-PyTorch deployment via ONNX Runtime, C++17 `cpu-avx2`, TensorRT, or OpenVINO).",
+    "",
+    "## 1. Official Checkpoints (COCO val2017, 640x640 single-pass, conf=0.001, max_det=100)",
+    "- `sparrow` (Default, 2.72M, 12.1 MB, SHA-256 `81e9e1a4...`): 40.37% Box AP / 34.86% Mask AP (calibrated scorer; 40.25% raw scorer on identical weights).",
+    "- `sparrow-l` (Large Teacher, 13.67M, 56.4 MB, SHA-256 `03d7417c...`): 45.92% Box AP / 39.82% Mask AP (100% pure COCO train2017 scratch, 0 teachers).",
+    "- `sparrow-scratch` (2.79M, 12.1 MB, SHA-256 `91774e71...`): 38.32% Box AP / 32.73% Mask AP (100% pure COCO train2017 scratch baseline).",
+    "",
+    "## 2. Verified Hardware Speed & Comparisons",
+    "- GPU (NVIDIA RTX PRO 6000 & NVIDIA GeForce RTX 4090 FP16): On `RTX PRO 6000`, `Sparrow cuda-turbo` reaches 1,912 FPS (0.52 ms) 256-mode graph with mask decoding off during timing (34.76% Mask AP measured separately), 1,776 FPS (0.56 ms) real-time stream (32 masks @ 160x160), 1,558 FPS (0.64 ms) Exact512 graph (34.87% Mask AP), 1,136 FPS (0.88 ms) TensorRT FP16, and 1,087 FPS (0.92 ms) 2-view flip graph (40.93% Box / 35.66% Mask AP) vs `YOLO26n-seg` TensorRT FP16 1,758 FPS (0.57 ms) and PyTorch CUDAGraph 782 FPS (1.28 ms, 33.65% Mask AP). On `RTX 4090`, `Sparrow cuda-turbo` reaches 1,516 FPS (0.66 ms graph / 0.85 ms E2E w/ masks) 64-mode, 1,449 FPS (0.69 ms / 0.88 ms E2E, 34.76% Mask AP) 256-mode, 1,287 FPS (0.78 ms / 0.97 ms E2E, 34.86% Mask AP) Exact512, and 879 FPS (1.14 ms, 35.66% Mask AP) 2-view flip, beating 1-view `YOLO26n-seg` CUDAGraph (848 FPS, 1.18 ms / 1.20 ms E2E, 33.65% Mask AP).",
+    "- CPU Across 3 Architectures: (1) `AMD Zen 5 (24-Core Server)`: `Sparrow C++17 cpu-int8` 3.80 ms (263.0 FPS) on 24t / 5.04 ms (198.4 FPS) on 16t; `Sparrow C++17 cpu-avx2` 6.59 ms (151.8 FPS, 2.62x vs 24t YOLO ONNX 17.24 ms) on 24t / 8.68 ms (115.2 FPS, 1.86x vs 16t YOLO ONNX 16.19 ms) on 16t (`YOLO26n-seg` ONNX peaks at 10.32 ms / 96.9 FPS on 8t). (2) `Intel Core i9-13900K`: `Sparrow C++17 cpu-avx2` runs in 13.02 ms (76.8 FPS) on 16t, 19.38 ms (51.6 FPS, stock) on pinned 8c, and 24.29 ms (41.2 FPS, 256-mode, 39.45% Box / 34.20% Mask AP) on pinned 8c, beating pinned 8c `YOLO26n-seg` ONNX NMS-enabled (31.95 ms, 33.76% Mask AP) and NMS-free (32.11 ms, 33.12% Mask AP) on both speed (1.32x at conf=0.25, 1.67x at conf=0.001) and Mask AP. (3) `Intel Xeon @ 2.00 GHz (2-vCPU Cloud VM)`: `Sparrow` OpenVINO FP16 179.42 ms (5.6 FPS), ONNX FP32 206.63 ms (4.8 FPS), C++17 `cpu-avx2` 248.89 ms (4.0 FPS, 1.78x faster than PyTorch FP32).",
+    "- Single-Pass & 2-View ONNX (`sparrow.onnx` / `sparrow_tta.onnx`): 39.98%-40.12% Box / 34.40%-34.53% Mask AP single-pass; 41.04% Box / 35.65% Mask AP with `export(format=\"onnx\", tta=True)`.",
+    "- Against NMS-enabled `YOLO26n-seg`, Sparrow gains 1.68 mask AP points at IoU 0.85 and 1.58 at IoU 0.90. Small objects gain 1.74 box AP, 1.72 mask AP and 3.72 points of box recall (AR@100).",
+    "- Cross-Domain Held-Out Test AP: DSB2018 Nuclei 60.02/54.18 (vs YOLO26n-seg 52.75/47.30), Kvasir-SEG Polyps 79.42/78.16 (vs Mask R-CNN 76.46/74.91), NEU-DET Steel 76.68/42.34 (vs YOLO11n 74.26/41.20), DeepPCB 95.44/74.88 single-scale & 97.27/76.70 multiscale (vs YOLO11n 97.03/76.02), Pascal VOC 07+12->07 87.88/67.66 (vs YOLO26n 86.30/66.49).",
+    "",
+    "## 3. Core Python & CLI Usage",
+    "```python",
+    "from sparrow import LineCounter, PolygonZone, Sparrow",
+    "",
+    "model = Sparrow(\"sparrow\")  # or \"sparrow-l\", \"sparrow.onnx\", \"sparrow.engine\"",
+    "res = model(\"street.jpg\", save=True)[0]          # pass bgr=True for OpenCV arrays",
+    "cutouts = res.crops(mask_cutout=True)             # list of transparent RGBA PIL cutouts",
+    "# sv_det = res.to_supervision()  # pip install supervision",
+    "",
+    "# Causal 1-pass video / RTSP tracking + spatial analytics in O(1) memory",
+    "zone = PolygonZone([(190, 170), (1070, 170), (1165, 620), (115, 620)])",
+    "gate = LineCounter((130, 392), (1150, 392))",
+    "for frame_res in model.track(\"video.mp4\", stream=True, imgsz=800, conf=0.35, classes=[\"person\"]):",
+    "    in_zone = zone.trigger(frame_res)",
+    "    entered, exited = gate.trigger(frame_res)",
+    "",
+    "# Auto-label, fine-tune, validate & export",
+    "report = Sparrow(\"sparrow-l\").autolabel(source=\"raw_imgs/\", output_dir=\"datasets/custom/\")",
+    "model.train(data=report[\"dataset_yaml\"], epochs=35, batch=16, cache=\"auto\")",
+    "model.val(data=report[\"dataset_yaml\"], split=\"test\", protocol=\"coco\")",
+    "model.export(format=\"onnx\", half=True)            # or tensorrt, openvino, coreml, onnx-npu",
+    "```",
+    "",
+    "CLI:",
+    "```bash",
+    "sparrow doctor",
+    "sparrow track model=sparrow source=video.mp4 save=True",
+    "sparrow train model=sparrow data=dataset.yaml epochs=30",
+    "sparrow export model=sparrow format=onnx half=True",
+    "python examples/onnx_standalone.py --model sparrow.onnx --source street.jpg --output out.jpg",
+    "```",
+    "",
+    "## 4. Exported ONNX / TensorRT I/O Contract",
+    "- Input `images`: `float32 [B, 3, H, W]` RGB `[0, 1]`, letterbox padded with `114/255`.",
+    "- Output `detections`: `float32 [B, max_det, 6]` `[x1, y1, x2, y2, score, class_id]` in letterbox pixels.",
+    "- Output `coefficients` (segment): `float32 [B, max_det, 32]` (`64` when `tta=True`).",
+    "- Output `prototypes` (segment): `float32 [B, 32, H/4, W/4]` (`64` when `tta=True`)."
+  ].join("\n");
+
+  function copyPageForLlms(btnEl) {
+    copyText(LLM_PAGE_MARKDOWN, btnEl, "Copied for LLMs");
+  }
+
+  /* 01. Cinema Stage Switcher */
+  var filmPlayer = document.getElementById("showcaseVideo");
+  var filmSpeed = document.getElementById("filmSpeed");
+  function applyFilmSpeed() {
+    // The menu stores duration multipliers so 1.5 plays at exactly two thirds.
+    filmPlayer.defaultPlaybackRate = filmPlayer.playbackRate = 1 / Number(filmSpeed.value);
+  }
+  function syncFilmButton() {
+    document.getElementById("videoToggleBtn").textContent = filmPlayer.paused ? "Resume film" : "Pause film";
+  }
+  filmSpeed.addEventListener("change", applyFilmSpeed);
+  filmPlayer.addEventListener("play", syncFilmButton);
+  filmPlayer.addEventListener("pause", syncFilmButton);
+  applyFilmSpeed();
+  syncFilmButton();
+
+  var FILMS = {
+    concourse: {
+      src: "media/concourse_analytics.mp4?v=8",
+      poster: "media/concourse_poster.jpg?v=8",
+      meta: '1280x720 @ 25 FPS \u00b7 1-pass Sparrow("sparrow").track(imgsz=800) \u00b7 PolygonZone + LineCounter',
+      title: "Atrium occupancy, unique dwell IDs, and bidirectional gate crossings",
+      body: 'Footstep anchors test against the atrium polygon and concourse gate on every frame, updating live occupancy, unique visitor IDs, and bidirectional crossings in one pass.',
+      code: 'from sparrow import LineCounter, PolygonZone, Sparrow\n\nmodel = Sparrow("sparrow")\nzone = PolygonZone([(190, 170), (1070, 170), (1165, 620), (115, 620)])\ngate = LineCounter((130, 392), (1150, 392))\n\nfor res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=["person"]):\n    in_zone = zone.trigger(res)\n    in_delta, out_delta = gate.trigger(res)'
+    },
+    plaza: {
+      src: "media/plaza_tracking_60fps.mp4?v=8",
+      poster: "media/plaza_poster.jpg?v=8",
+      meta: '1280x720 @ 60 FPS \u00b7 1-pass Sparrow("sparrow").track(stream=True, imgsz=800) \u00b7 ByteTrack + Kalman',
+      title: "60 FPS online multi-object tracking through close pairs and crossings",
+      body: 'Two-stage ByteTrack association with velocity-adaptive Kalman coasting keeps close companions and crossing pedestrians separated as persistent IDs in O(1) memory.',
+      code: 'from sparrow import Sparrow\n\nmodel = Sparrow("sparrow")\nfor res in model.track("plaza_60fps.mp4", stream=True, imgsz=800, conf=0.39, classes=["person"]):\n    ids = res.boxes.id          # persistent 1-pass online track IDs\n    masks = res.masks.data      # binary masks at image resolution\n    sv_det = res.to_supervision()'
+    },
+    highway: {
+      src: "media/highway_multiscale.mp4?v=8",
+      poster: "media/highway_poster.jpg?v=8",
+      meta: '1280x720 @ 25 FPS \u00b7 1-pass Sparrow("sparrow").track(imgsz=800, agnostic_nms=True) \u00b7 Dual LineCounters',
+      title: "4K freight truck and passenger car silhouettes with ground-plane trails",
+      body: 'Mask contours track cab mirrors, wheel arches, and trailer geometry across approaching freight and passenger lanes while dual LineCounters tally flow.',
+      code: 'from sparrow import LineCounter, Sparrow\n\nmodel = Sparrow("sparrow")\ninbound = LineCounter((115, 485), (605, 485), name="Inbound")\noutbound = LineCounter((655, 405), (1125, 405), name="Outbound")\n\nfor res in model.track("highway_4k.mp4", stream=True, imgsz=800, conf=0.34, classes=["car", "truck"], agnostic_nms=True):\n    inbound.trigger(res)\n    outbound.trigger(res)'
+    }
+  };
+
+  function selectFilm(key, btn) {
+    var cfg = FILMS[key];
+    if (!cfg) return;
+    var tabs = btn.parentElement.querySelectorAll(".tab-link");
+    tabs.forEach(function (t) {
+      t.classList.remove("active");
+      t.setAttribute("aria-selected", "false");
+    });
+    btn.classList.add("active");
+    btn.setAttribute("aria-selected", "true");
+
+    filmPlayer.pause();
+    filmPlayer.poster = cfg.poster;
+    filmPlayer.src = cfg.src;
+    filmPlayer.load();
+    applyFilmSpeed();
+    filmPlayer.play().catch(syncFilmButton);
+    document.getElementById("filmMeta").textContent = cfg.meta;
+    document.getElementById("filmTitle").textContent = cfg.title;
+    document.getElementById("filmBody").textContent = cfg.body;
+    document.getElementById("filmCode").textContent = cfg.code;
+  }
+
+  function toggleCinemaPlayback() {
+    if (filmPlayer.paused) filmPlayer.play().catch(syncFilmButton);
+    else filmPlayer.pause();
+  }
+
+  /* 02. Interactive Split-Curtain & Layer Mode Viewer */
+  var currentScene = "nook";
+  var currentInspectMode = "split";
+  var curtainPct = 38;
+
+  var SCENE_LABELS = {
+    nook: "Window Nook & Shiba (sparrow-l, 5 segmented instances)",
+    avenue: "Parisian Avenue (sparrow-l, 27 segmented instances)",
+    skate: "Coastal Skatepark (sparrow 2.72M, 20 segmented instances)",
+    sparrow: "Wingtip & Botanical Detail (sparrow-l, 0.99 bird contour)",
+    custom: "Your photo (sparrow 2.72M local browser ONNX)"
+  };
+
+  var customSceneState = {
+    ready: false,
+    running: false,
+    width: 1280,
+    height: 714,
+    urls: { raw: "", seg: "", rgba: "" },
+    downloadName: "sparrow_cutout.png"
+  };
+
+  function renderInspectionStage() {
+    var vp = document.getElementById("curtainViewport");
+    var base = document.getElementById("curtainBase");
+    var over = document.getElementById("curtainOverlay");
+    var line = document.getElementById("curtainLine");
+    var handle = document.getElementById("curtainHandle");
+    var rangeLabel = document.getElementById("curtainRange").parentElement;
+    var meta = document.getElementById("sceneMetaText");
+    var customActions = document.getElementById("customPhotoActions");
+    var dlLink = document.getElementById("downloadRgbaLink");
+
+    var isCustom = (currentScene === "custom" && customSceneState.ready);
+    var rawUrl = isCustom ? customSceneState.urls.raw : ("media/scene_" + currentScene + "_raw.jpg");
+    var segUrl = isCustom ? customSceneState.urls.seg : ("media/scene_" + currentScene + "_seg.jpg");
+    var rgbaUrl = isCustom ? customSceneState.urls.rgba : ("media/scene_" + currentScene + "_rgba.png");
+    var stageW = isCustom ? customSceneState.width : 1280;
+    var stageH = isCustom ? customSceneState.height : ({ nook: 714, skate: 715, avenue: 714, sparrow: 910 }[currentScene] || 714);
+
+    base.width = stageW;
+    base.height = stageH;
+    over.width = stageW;
+    over.height = stageH;
+
+    if (customActions) {
+      customActions.style.display = isCustom ? "inline-flex" : "none";
+    }
+    if (dlLink && isCustom) {
+      dlLink.hidden = !rgbaUrl;
+      document.getElementById("downloadRgbaSep").hidden = !rgbaUrl;
+      if (rgbaUrl) {
+        dlLink.href = rgbaUrl;
+        dlLink.download = customSceneState.downloadName;
+      } else {
+        dlLink.removeAttribute("href");
+        dlLink.removeAttribute("download");
+      }
+    }
+
+    vp.classList.toggle("split-mode", currentInspectMode === "split");
+    vp.classList.toggle("rgba-mode", currentInspectMode === "rgba");
+
+    var sceneLabel = SCENE_LABELS[currentScene] || SCENE_LABELS.avenue;
+    if (currentInspectMode === "split") {
+      base.src = segUrl;
+      over.src = rawUrl;
+      over.style.display = "block";
+      line.style.display = "block";
+      handle.style.display = "flex";
+      rangeLabel.style.visibility = "visible";
+      setCurtainPercent(curtainPct);
+      meta.textContent = "Left: Original photograph \u00b7 Right: " + sceneLabel;
+    } else if (currentInspectMode === "seg") {
+      base.src = segUrl;
+      over.style.display = "none";
+      line.style.display = "none";
+      handle.style.display = "none";
+      rangeLabel.style.visibility = "hidden";
+      meta.textContent = "Full segmentation & Vernier calipers \u00b7 " + sceneLabel;
+    } else if (currentInspectMode === "rgba") {
+      base.src = rgbaUrl || rawUrl;
+      over.style.display = "none";
+      line.style.display = "none";
+      handle.style.display = "none";
+      rangeLabel.style.visibility = "hidden";
+      meta.textContent = "Isolated RGBA foreground instances floating on #ffffff white \u00b7 " + sceneLabel;
+    } else {
+      base.src = rawUrl;
+      over.style.display = "none";
+      line.style.display = "none";
+      handle.style.display = "none";
+      rangeLabel.style.visibility = "hidden";
+      meta.textContent = "Unmodified source photograph \u00b7 " + sceneLabel;
+    }
+    if (isCustom && !rgbaUrl) {
+      meta.textContent = "No foreground found. Try a closer photo of a person, animal or vehicle.";
+    }
+  }
+
+  function setCurtainPercent(pct, fromRange) {
+    curtainPct = Math.max(0, Math.min(100, Number(pct)));
+    var rightClip = (100 - curtainPct).toFixed(2) + "%";
+    var posStr = curtainPct.toFixed(2) + "%";
+    document.getElementById("curtainOverlay").style.clipPath = "inset(0 " + rightClip + " 0 0)";
+    document.getElementById("curtainLine").style.left = posStr;
+    document.getElementById("curtainHandle").style.left = posStr;
+    if (!fromRange) {
+      document.getElementById("curtainRange").value = curtainPct.toFixed(1);
+    }
+  }
+
+  function activateSceneTab(btn) {
+    if (!btn || !btn.parentElement) return;
+    btn.parentElement.querySelectorAll(".tab-link").forEach(function (b) { b.classList.remove("active"); });
+    btn.classList.add("active");
+  }
+
+  function selectScene(sceneKey, btn) {
+    currentScene = sceneKey;
+    activateSceneTab(btn);
+    renderInspectionStage();
+  }
+
+  function selectOrPickCustomPhoto(btn) {
+    if (customSceneState.ready && currentScene !== "custom") {
+      currentScene = "custom";
+      activateSceneTab(btn);
+      renderInspectionStage();
+      return;
+    }
+    var inp = document.getElementById("customPhotoInput");
+    if (inp) inp.click();
+  }
+
+  function handleCustomPhotoInput(inp) {
+    if (inp && inp.files && inp.files[0]) {
+      var file = inp.files[0];
+      inp.value = "";
+      runBrowserSparrowOnFile(file);
+    }
+  }
+
+  /* Lazy In-Browser Sparrow 2.72M ONNX Runner (100% Local WebAssembly, Zero Server) */
+  var COCO_NAMES = [
+    "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat", "traffic light",
+    "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat", "dog", "horse", "sheep", "cow",
+    "elephant", "bear", "zebra", "giraffe", "backpack", "umbrella", "handbag", "tie", "suitcase", "frisbee",
+    "skis", "snowboard", "sports ball", "kite", "baseball bat", "baseball glove", "skateboard", "surfboard",
+    "tennis racket", "bottle", "wine glass", "cup", "fork", "knife", "spoon", "bowl", "banana", "apple",
+    "sandwich", "orange", "broccoli", "carrot", "hot dog", "pizza", "donut", "cake", "chair", "couch",
+    "potted plant", "bed", "dining table", "toilet", "tv", "laptop", "mouse", "remote", "keyboard",
+    "cell phone", "microwave", "oven", "toaster", "sink", "refrigerator", "book", "clock", "vase",
+    "scissors", "teddy bear", "hair drier", "toothbrush"
+  ];
+
+  var EDITORIAL_PALETTE = [
+    [29, 78, 216],   /* surgical cobalt */
+    [180, 83, 9],    /* warm ochre */
+    [15, 118, 110],  /* deep teal */
+    [109, 40, 217],  /* editorial violet */
+    [190, 18, 60],   /* crimson */
+    [67, 56, 202],   /* indigo */
+    [21, 128, 61],   /* botanical green */
+    [3, 105, 161]    /* cerulean */
+  ];
+
+  var sparrowWebSessionPromise = null;
+  var statusHideTimer = null;
+
+  function showInspectStatus(msg, autoHideMs) {
+    var el = document.getElementById("inspectStatus");
+    if (!el) return;
+    if (statusHideTimer) {
+      clearTimeout(statusHideTimer);
+      statusHideTimer = null;
+    }
+    if (!msg) {
+      el.style.display = "none";
+      el.textContent = "";
+      return;
+    }
+    el.textContent = msg;
+    el.style.display = "block";
+    if (autoHideMs && autoHideMs > 0) {
+      statusHideTimer = setTimeout(function () {
+        el.style.display = "none";
+      }, autoHideMs);
+    }
+  }
+
+  function loadOrtScriptOnce() {
+    if (window.ort) return Promise.resolve(window.ort);
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement("script");
+      s.src = "vendor/ort/ort.wasm.min.js";
+      s.async = true;
+      s.onload = function () {
+        if (window.ort) resolve(window.ort);
+        else reject(new Error("ONNX Runtime Web failed to initialize"));
+      };
+      s.onerror = function () {
+        reject(new Error("Could not load vendor/ort/ort.wasm.min.js"));
+      };
+      document.head.appendChild(s);
+    });
+  }
+
+  function ensureSparrowWebSession() {
+    if (sparrowWebSessionPromise) return sparrowWebSessionPromise;
+    sparrowWebSessionPromise = loadOrtScriptOnce().then(function (ort) {
+      ort.env.logLevel = "error";
+      ort.env.wasm.wasmPaths = new URL("vendor/ort/", window.location.href).href;
+      ort.env.wasm.simd = true;
+      var canThread = (typeof SharedArrayBuffer !== "undefined" && self.crossOriginIsolated);
+      ort.env.wasm.numThreads = canThread ? Math.min(4, navigator.hardwareConcurrency || 4) : 1;
+      return ort.InferenceSession.create("media/sparrow_web.onnx", {
+        executionProviders: ["wasm"],
+        graphOptimizationLevel: "all"
+      });
+    }).catch(function (err) {
+      sparrowWebSessionPromise = null;
+      throw err;
+    });
+    return sparrowWebSessionPromise;
+  }
+
+  function loadImageCanvasFromFile(file, maxDim) {
+    function drawSourceToCanvas(src, sw, sh) {
+      var scale = Math.min(1, maxDim / Math.max(1, Math.max(sw, sh)));
+      var w = Math.max(1, Math.round(sw * scale));
+      var h = Math.max(1, Math.round(sh * scale));
+      var c = document.createElement("canvas");
+      c.width = w;
+      c.height = h;
+      var ctx = c.getContext("2d");
+      ctx.imageSmoothingEnabled = true;
+      if ("imageSmoothingQuality" in ctx) ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(src, 0, 0, w, h);
+      return c;
+    }
+
+    if (window.createImageBitmap) {
+      return createImageBitmap(file, { imageOrientation: "from-image" }).then(function (bmp) {
+        var c = drawSourceToCanvas(bmp, bmp.width, bmp.height);
+        if (bmp.close) bmp.close();
+        return c;
+      }).catch(function () {
+        return fallbackHtmlImage(file, drawSourceToCanvas);
+      });
+    }
+    return fallbackHtmlImage(file, drawSourceToCanvas);
+  }
+
+  function fallbackHtmlImage(file, drawFn) {
+    return new Promise(function (resolve, reject) {
+      var u = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        URL.revokeObjectURL(u);
+        resolve(drawFn(img, img.naturalWidth || img.width, img.naturalHeight || img.height));
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(u);
+        reject(new Error("Unsupported image file"));
+      };
+      img.src = u;
+    });
+  }
+
+  function decodeSparrowOnnx(dets, coefs, protos, geom, confThresh) {
+    var numRows = Math.floor(dets.length / 6);
+    var floorScore = Math.min(confThresh, 0.05);
+    var cands = [];
+    for (var i = 0; i < numRows; i++) {
+      var sc = dets[i * 6 + 4];
+      if (sc >= floorScore) {
+        var x1 = dets[i * 6];
+        var y1 = dets[i * 6 + 1];
+        var x2 = dets[i * 6 + 2];
+        var y2 = dets[i * 6 + 3];
+        cands.push({
+          row: i,
+          x1: x1,
+          y1: y1,
+          x2: x2,
+          y2: y2,
+          area: Math.max(0, x2 - x1) * Math.max(0, y2 - y1),
+          score: sc,
+          cls: Math.max(0, Math.min(79, Math.round(dets[i * 6 + 5])))
+        });
+      }
+    }
+    cands.sort(function (a, b) { return b.score - a.score; });
+
+    var n = cands.length;
+    var sup = new Uint8Array(n);
+    var keptIdx = [];
+    var nmsIou = 0.50;
+    var maxDet = 60;
+
+    function boxIou(a, b) {
+      var ix1 = Math.max(a.x1, b.x1);
+      var iy1 = Math.max(a.y1, b.y1);
+      var ix2 = Math.min(a.x2, b.x2);
+      var iy2 = Math.min(a.y2, b.y2);
+      var inter = Math.max(0, ix2 - ix1) * Math.max(0, iy2 - iy1);
+      if (inter <= 0) return 0;
+      return inter / Math.max(1e-6, a.area + b.area - inter);
+    }
+
+    for (var p = 0; p < n; p++) {
+      if (sup[p]) continue;
+      if (cands[p].score >= confThresh) {
+        keptIdx.push(p);
+        if (keptIdx.length >= maxDet) break;
+      }
+      for (var q = p + 1; q < n; q++) {
+        if (!sup[q] && cands[q].cls === cands[p].cls) {
+          if (boxIou(cands[p], cands[q]) > nmsIou) sup[q] = 1;
+        }
+      }
+    }
+
+    var sx = geom.nw / Math.max(1, geom.workW);
+    var sy = geom.nh / Math.max(1, geom.workH);
+    var pw = 160;
+    var ph = 160;
+    var planeProto = pw * ph;
+    var instances = [];
+
+    for (var k = 0; k < keptIdx.length; k++) {
+      var anchor = cands[keptIdx[k]];
+      var vx1 = 0, vy1 = 0, vx2 = 0, vy2 = 0, bwSum = 0;
+      var kk = new Float32Array(32);
+      var cwSum = 0;
+
+      for (var m = 0; m < n; m++) {
+        var cm = cands[m];
+        if (cm.cls !== anchor.cls) continue;
+        var ov = boxIou(anchor, cm);
+        if (ov >= 0.65) {
+          var rel = cm.score / Math.max(1e-12, anchor.score);
+          var rel2 = rel * rel;
+          var ov2 = ov * ov;
+          var wBox = (rel2 * rel2) * (ov2 * ov2);
+          vx1 += wBox * cm.x1;
+          vy1 += wBox * cm.y1;
+          vx2 += wBox * cm.x2;
+          vy2 += wBox * cm.y2;
+          bwSum += wBox;
+          if (ov >= 0.75) {
+            var wCoef = (rel2 * rel2 * rel2);
+            var cOff = cm.row * 32;
+            for (var d = 0; d < 32; d++) kk[d] += wCoef * coefs[cOff + d];
+            cwSum += wCoef;
+          }
+        }
+      }
+
+      var bx1 = bwSum > 0 ? (vx1 / bwSum) : anchor.x1;
+      var by1 = bwSum > 0 ? (vy1 / bwSum) : anchor.y1;
+      var bx2 = bwSum > 0 ? (vx2 / bwSum) : anchor.x2;
+      var by2 = bwSum > 0 ? (vy2 / bwSum) : anchor.y2;
+      if (cwSum > 0) {
+        for (var d2 = 0; d2 < 32; d2++) kk[d2] /= cwSum;
+      } else {
+        var aOff = anchor.row * 32;
+        for (var d3 = 0; d3 < 32; d3++) kk[d3] = coefs[aOff + d3];
+      }
+
+      var nx1 = Math.max(0, Math.min(geom.workW, (bx1 - geom.left) / sx));
+      var ny1 = Math.max(0, Math.min(geom.workH, (by1 - geom.top) / sy));
+      var nx2 = Math.max(0, Math.min(geom.workW, (bx2 - geom.left) / sx));
+      var ny2 = Math.max(0, Math.min(geom.workH, (by2 - geom.top) / sy));
+
+      // Include a source pixel when its center lies in the voted box.
+      var ix1 = Math.max(0, Math.ceil(nx1 - 0.5));
+      var iy1 = Math.max(0, Math.ceil(ny1 - 0.5));
+      var ix2 = Math.min(geom.workW, Math.ceil(nx2 - 0.5));
+      var iy2 = Math.min(geom.workH, Math.ceil(ny2 - 0.5));
+      if (ix2 <= ix1 || iy2 <= iy1) continue;
+
+      var px1 = Math.max(0, Math.floor(bx1 * 0.25) - 1);
+      var py1 = Math.max(0, Math.floor(by1 * 0.25) - 1);
+      var px2 = Math.min(pw, Math.ceil(bx2 * 0.25) + 1);
+      var py2 = Math.min(ph, Math.ceil(by2 * 0.25) + 1);
+      var patchW = Math.max(1, px2 - px1);
+      var patchH = Math.max(1, py2 - py1);
+      var protoLogits = new Float32Array(patchW * patchH);
+
+      for (var py = py1; py < py2; py++) {
+        for (var px = px1; px < px2; px++) {
+          var pIdx = py * pw + px;
+          var dot = 0;
+          for (var ch = 0; ch < 32; ch++) {
+            dot += protos[ch * planeProto + pIdx] * kk[ch];
+          }
+          protoLogits[(py - py1) * patchW + (px - px1)] = dot;
+        }
+      }
+
+      var roiW = ix2 - ix1;
+      var roiH = iy2 - iy1;
+      var roiProb = new Float32Array(roiW * roiH);
+      for (var ry = 0; ry < roiH; ry++) {
+        var gy = (((iy1 + ry + 0.5) * sy + geom.top) * 0.25 - 0.5) - py1;
+        var gyClamped = gy < 0 ? 0 : (gy > patchH - 1 ? patchH - 1 : gy);
+        var y0 = Math.floor(gyClamped);
+        var y1p = Math.min(patchH - 1, y0 + 1);
+        var wy = gyClamped - y0;
+        var row0 = y0 * patchW;
+        var row1 = y1p * patchW;
+        var dstRow = ry * roiW;
+
+        for (var rx = 0; rx < roiW; rx++) {
+          var gx = (((ix1 + rx + 0.5) * sx + geom.left) * 0.25 - 0.5) - px1;
+          var gxClamped = gx < 0 ? 0 : (gx > patchW - 1 ? patchW - 1 : gx);
+          var x0 = Math.floor(gxClamped);
+          var x1p = Math.min(patchW - 1, x0 + 1);
+          var wx = gxClamped - x0;
+          // Match the SDK and the wing experiment. Interpolate before sigmoid.
+          var v0 = protoLogits[row0 + x0] * (1 - wx) + protoLogits[row0 + x1p] * wx;
+          var v1 = protoLogits[row1 + x0] * (1 - wx) + protoLogits[row1 + x1p] * wx;
+          var z = v0 * (1 - wy) + v1 * wy;
+          roiProb[dstRow + rx] = 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
+        }
+      }
+
+      instances.push({
+        x1: nx1, y1: ny1, x2: nx2, y2: ny2,
+        ix1: ix1, iy1: iy1, ix2: ix2, iy2: iy2,
+        roiW: roiW, roiH: roiH,
+        roiProb: roiProb,
+        score: anchor.score,
+        cls: anchor.cls,
+        name: COCO_NAMES[anchor.cls] || ("class_" + anchor.cls),
+        color: EDITORIAL_PALETTE[anchor.cls % EDITORIAL_PALETTE.length]
+      });
+    }
+    return instances;
+  }
+
+  function canvasToObjectUrl(canvas, mime, quality) {
+    return new Promise(function (resolve) {
+      canvas.toBlob(function (blob) {
+        if (blob) resolve(URL.createObjectURL(blob));
+        else resolve(canvas.toDataURL(mime));
+      }, mime, quality);
+    });
+  }
+
+  function renderBrowserSparrowStages(photoCanvas, instances) {
+    var workW = photoCanvas.width;
+    var workH = photoCanvas.height;
+    var stageW = workW;
+    var stageH = workH;
+    var offX = 0;
+    var offY = 0;
+    if (workH > workW * 0.82) {
+      stageW = Math.round(workH * 1.44);
+      stageH = workH;
+      offX = Math.floor((stageW - workW) / 2);
+    }
+
+    var rawCanvas = document.createElement("canvas");
+    rawCanvas.width = stageW;
+    rawCanvas.height = stageH;
+    var rawCtx = rawCanvas.getContext("2d");
+    rawCtx.fillStyle = "#ffffff";
+    rawCtx.fillRect(0, 0, stageW, stageH);
+    rawCtx.drawImage(photoCanvas, offX, offY);
+
+    var segCanvas = document.createElement("canvas");
+    segCanvas.width = stageW;
+    segCanvas.height = stageH;
+    var segCtx = segCanvas.getContext("2d");
+    segCtx.drawImage(rawCanvas, 0, 0);
+
+    var rgbaCanvas = document.createElement("canvas");
+    rgbaCanvas.width = stageW;
+    rgbaCanvas.height = stageH;
+    var rgbaCtx = rgbaCanvas.getContext("2d");
+
+    var srcData = photoCanvas.getContext("2d").getImageData(0, 0, workW, workH).data;
+    var segImage = segCtx.getImageData(offX, offY, workW, workH);
+    var segData = segImage.data;
+    var maxAlpha = new Float32Array(workW * workH);
+    var cutoff = 0.47;
+    var feather = 0.14;
+
+    for (var idx = instances.length - 1; idx >= 0; idx--) {
+      var inst = instances[idx];
+      var col = inst.color;
+      var rw = inst.roiW;
+      var rh = inst.roiH;
+      var probs = inst.roiProb;
+
+      for (var ry = 0; ry < rh; ry++) {
+        var imgY = inst.iy1 + ry;
+        var pRow = ry * rw;
+        var imgRow = imgY * workW;
+        for (var rx = 0; rx < rw; rx++) {
+          var prob = probs[pRow + rx];
+          if (prob <= cutoff - feather) continue;
+          var imgIdx = imgRow + (inst.ix1 + rx);
+          var softA = Math.min(1, (prob - cutoff + feather) / (2 * feather));
+          if (softA > maxAlpha[imgIdx]) maxAlpha[imgIdx] = softA;
+
+          var dOff = imgIdx * 4;
+          if (prob > cutoff) {
+            var isEdge = (rx < 2 || ry < 2 || rx >= rw - 2 || ry >= rh - 2 ||
+              probs[pRow + rx - 1] <= cutoff || probs[pRow + rx + 1] <= cutoff ||
+              probs[(ry - 1) * rw + rx] <= cutoff || probs[(ry + 1) * rw + rx] <= cutoff ||
+              probs[pRow + rx - 2] <= cutoff || probs[pRow + rx + 2] <= cutoff ||
+              probs[(ry - 2) * rw + rx] <= cutoff || probs[(ry + 2) * rw + rx] <= cutoff);
+
+            if (isEdge) {
+              segData[dOff] = col[0];
+              segData[dOff + 1] = col[1];
+              segData[dOff + 2] = col[2];
+            } else {
+              segData[dOff] = Math.round(segData[dOff] * 0.85 + col[0] * 0.15);
+              segData[dOff + 1] = Math.round(segData[dOff + 1] * 0.85 + col[1] * 0.15);
+              segData[dOff + 2] = Math.round(segData[dOff + 2] * 0.85 + col[2] * 0.15);
+            }
+          }
+        }
+      }
+    }
+
+    segCtx.putImageData(segImage, offX, offY);
+
+    var rgbaImage = rgbaCtx.createImageData(workW, workH);
+    var rgbaData = rgbaImage.data;
+    if (instances.length > 0) {
+      for (var p = 0, total = workW * workH; p < total; p++) {
+        var a = maxAlpha[p];
+        if (a > 0) {
+          var s4 = p * 4;
+          rgbaData[s4] = srcData[s4];
+          rgbaData[s4 + 1] = srcData[s4 + 1];
+          rgbaData[s4 + 2] = srcData[s4 + 2];
+          rgbaData[s4 + 3] = Math.round(a * 255);
+        }
+      }
+      rgbaCtx.putImageData(rgbaImage, offX, offY);
+    }
+
+    /* Vernier corner calipers and Swiss white-backed monospace tags */
+    var fontPx = Math.max(11, Math.min(14, Math.round(Math.max(workW, workH) * 0.0115)));
+    segCtx.font = "600 " + fontPx + "px \"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    segCtx.textBaseline = "middle";
+    var placedLabels = [];
+
+    for (var j = 0; j < instances.length; j++) {
+      var d = instances[j];
+      var c = d.color;
+      var rgbStr = "rgb(" + c[0] + "," + c[1] + "," + c[2] + ")";
+      var rgbaBoxStr = "rgba(" + c[0] + "," + c[1] + "," + c[2] + ",0.36)";
+      var bx = offX + d.x1;
+      var by = offY + d.y1;
+      var bw = Math.max(1, d.x2 - d.x1);
+      var bh = Math.max(1, d.y2 - d.y1);
+
+      segCtx.strokeStyle = rgbaBoxStr;
+      segCtx.lineWidth = 0.9;
+      segCtx.strokeRect(bx, by, bw, bh);
+
+      var arm = Math.max(6, Math.min(15, Math.round(Math.min(bw, bh) * 0.16)));
+      segCtx.strokeStyle = rgbStr;
+      segCtx.lineWidth = 2.0;
+      segCtx.beginPath();
+      segCtx.moveTo(bx, by + arm); segCtx.lineTo(bx, by); segCtx.lineTo(bx + arm, by);
+      segCtx.moveTo(bx + bw - arm, by); segCtx.lineTo(bx + bw, by); segCtx.lineTo(bx + bw, by + arm);
+      segCtx.moveTo(bx, by + bh - arm); segCtx.lineTo(bx, by + bh); segCtx.lineTo(bx + arm, by + bh);
+      segCtx.moveTo(bx + bw - arm, by + bh); segCtx.lineTo(bx + bw, by + bh); segCtx.lineTo(bx + bw, by + bh - arm);
+      segCtx.stroke();
+
+      if (bw >= 30 && bh >= 26) {
+        var labelText = d.name + " " + d.score.toFixed(2);
+        var tw = Math.ceil(segCtx.measureText(labelText).width);
+        var padX = 7;
+        var barW = 3;
+        var pillW = barW + padX * 2 + tw;
+        var pillH = fontPx + 8;
+        var lx = Math.max(offX, Math.min(offX + workW - pillW, Math.round(bx)));
+        var ly = Math.round(by - pillH - 3);
+        if (ly < 2) ly = Math.round(by + 4);
+
+        var collides = false;
+        for (var pl = 0; pl < placedLabels.length; pl++) {
+          var r = placedLabels[pl];
+          if (!(lx + pillW + 3 < r.x || lx > r.x + r.w + 3 || ly + pillH + 2 < r.y || ly > r.y + r.h + 2)) {
+            collides = true;
+            break;
+          }
+        }
+        if (!collides) {
+          placedLabels.push({ x: lx, y: ly, w: pillW, h: pillH });
+          segCtx.fillStyle = "rgba(255, 255, 255, 0.94)";
+          segCtx.fillRect(lx, ly, pillW, pillH);
+          segCtx.fillStyle = rgbStr;
+          segCtx.fillRect(lx, ly, barW, pillH);
+          segCtx.fillStyle = "#09090b";
+          segCtx.fillText(labelText, lx + barW + padX, ly + pillH * 0.52);
+        }
+      }
+    }
+
+    return Promise.all([
+      canvasToObjectUrl(rawCanvas, "image/jpeg", 0.94),
+      canvasToObjectUrl(segCanvas, "image/jpeg", 0.94),
+      instances.length ? canvasToObjectUrl(rgbaCanvas, "image/png") : ""
+    ]).then(function (urls) {
+      return {
+        stageW: stageW,
+        stageH: stageH,
+        rawUrl: urls[0],
+        segUrl: urls[1],
+        rgbaUrl: urls[2]
+      };
+    });
+  }
+
+  function runBrowserSparrowOnFile(file) {
+    if (!file || customSceneState.running) return;
+    if (file.type && file.type.indexOf("image/") !== 0) {
+      showInspectStatus("Please drop or select an image file (JPG, PNG, WebP).", 3200);
+      return;
+    }
+
+    customSceneState.running = true;
+    var firstLoad = !sparrowWebSessionPromise;
+    showInspectStatus(
+      firstLoad
+        ? "Loading Sparrow 2.72M ONNX runtime locally in browser..."
+        : "Segmenting photo locally with Sparrow 2.72M...",
+      0
+    );
+
+    Promise.all([
+      ensureSparrowWebSession(),
+      loadImageCanvasFromFile(file, 1280)
+    ]).then(function (pair) {
+      var session = pair[0];
+      var photoCanvas = pair[1];
+      showInspectStatus("Running Sparrow 2.72M (640x640 + sub-pixel ROI masks)...", 0);
+
+      var workW = photoCanvas.width;
+      var workH = photoCanvas.height;
+      var inSize = 640;
+      var r = Math.min(inSize / Math.max(1, workW), inSize / Math.max(1, workH));
+      var nw = Math.max(1, Math.round(workW * r));
+      var nh = Math.max(1, Math.round(workH * r));
+      var left = Math.floor((inSize - nw) / 2);
+      var top = Math.floor((inSize - nh) / 2);
+
+      var lbCanvas = document.createElement("canvas");
+      lbCanvas.width = inSize;
+      lbCanvas.height = inSize;
+      var lbCtx = lbCanvas.getContext("2d");
+      lbCtx.fillStyle = "rgb(114, 114, 114)";
+      lbCtx.fillRect(0, 0, inSize, inSize);
+      lbCtx.imageSmoothingEnabled = true;
+      if ("imageSmoothingQuality" in lbCtx) lbCtx.imageSmoothingQuality = "high";
+      lbCtx.drawImage(photoCanvas, 0, 0, workW, workH, left, top, nw, nh);
+
+      var rgba = lbCtx.getImageData(0, 0, inSize, inSize).data;
+      var plane = inSize * inSize;
+      var inputArr = new Float32Array(3 * plane);
+      var inv255 = 1 / 255;
+      for (var i = 0; i < plane; i++) {
+        var i4 = i * 4;
+        inputArr[i] = rgba[i4] * inv255;
+        inputArr[plane + i] = rgba[i4 + 1] * inv255;
+        inputArr[2 * plane + i] = rgba[i4 + 2] * inv255;
+      }
+
+      var inputName = (session.inputNames && session.inputNames[0]) || "images";
+      var feeds = {};
+      feeds[inputName] = new window.ort.Tensor("float32", inputArr, [1, 3, inSize, inSize]);
+
+      var t0 = performance.now();
+      return session.run(feeds).then(function (outs) {
+        var inferMs = Math.round(performance.now() - t0);
+        var detTensor = outs.detections || outs[session.outputNames[0]];
+        var coefTensor = outs.coefficients || outs[session.outputNames[1]];
+        var protoTensor = outs.prototypes || outs[session.outputNames[2]];
+
+        var geom = { workW: workW, workH: workH, nw: nw, nh: nh, left: left, top: top };
+        var instances = decodeSparrowOnnx(detTensor.data, coefTensor.data, protoTensor.data, geom, 0.34);
+        if (instances.length === 0) {
+          instances = decodeSparrowOnnx(detTensor.data, coefTensor.data, protoTensor.data, geom, 0.22);
+        }
+
+        instances = instances.filter(function (obj) {
+          return obj.roiProb.some(function (p) { return p > 0.47; });
+        });
+        return renderBrowserSparrowStages(photoCanvas, instances).then(function (rendered) {
+          ["raw", "seg", "rgba"].forEach(function (k) {
+            if (customSceneState.urls[k] && customSceneState.urls[k].indexOf("blob:") === 0) {
+              try { URL.revokeObjectURL(customSceneState.urls[k]); } catch (_) {}
+            }
+          });
+
+          var stem = (file.name || "photo").replace(/\.[^.]+$/, "").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 36) || "photo";
+          customSceneState.ready = true;
+          customSceneState.width = rendered.stageW;
+          customSceneState.height = rendered.stageH;
+          customSceneState.urls.raw = rendered.rawUrl;
+          customSceneState.urls.seg = rendered.segUrl;
+          customSceneState.urls.rgba = rendered.rgbaUrl;
+          customSceneState.downloadName = stem + "_sparrow_rgba.png";
+
+          var countWord = instances.length === 1 ? "1 instance" : (instances.length + " instances");
+          SCENE_LABELS.custom = "Your photo (sparrow 2.72M browser WASM, " + countWord + ", " + inferMs + " ms)";
+          var tabLabel = document.getElementById("customSceneTabLabel");
+          if (tabLabel) {
+            tabLabel.textContent = "Your Photo (" + instances.length + ")";
+          }
+          currentScene = "custom";
+          activateSceneTab(document.getElementById("customSceneTab"));
+          renderInspectionStage();
+          showInspectStatus(
+            instances.length > 0
+              ? ("Segmented " + countWord + " locally in " + inferMs + " ms")
+              : ("0 COCO classes detected (" + inferMs + " ms local browser run)"),
+            2600
+          );
+        });
+      });
+    }).catch(function (err) {
+      showInspectStatus("Browser inference error: " + (err && err.message ? err.message : String(err)), 4200);
+    }).finally(function () {
+      customSceneState.running = false;
+    });
+  }
+
+  (function attachInspectionFileDrop() {
+    var vp = document.getElementById("curtainViewport");
+    if (!vp) return;
+    var dragDepth = 0;
+
+    function hasFiles(e) {
+      if (!e.dataTransfer || !e.dataTransfer.types) return false;
+      for (var i = 0; i < e.dataTransfer.types.length; i++) {
+        if (e.dataTransfer.types[i] === "Files") return true;
+      }
+      return false;
+    }
+
+    vp.addEventListener("dragenter", function (e) {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepth++;
+      vp.classList.add("file-drag-over");
+      if (!customSceneState.running) {
+        showInspectStatus("Drop photo to run Sparrow 2.72M locally in your browser", 0);
+      }
+    });
+
+    vp.addEventListener("dragover", function (e) {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+      vp.classList.add("file-drag-over");
+    });
+
+    vp.addEventListener("dragleave", function (e) {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) {
+        vp.classList.remove("file-drag-over");
+        if (!customSceneState.running) showInspectStatus("", 0);
+      }
+    });
+
+    vp.addEventListener("drop", function (e) {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepth = 0;
+      vp.classList.remove("file-drag-over");
+      var files = e.dataTransfer && e.dataTransfer.files;
+      if (files && files[0]) {
+        runBrowserSparrowOnFile(files[0]);
+      } else if (!customSceneState.running) {
+        showInspectStatus("", 0);
+      }
+    });
+  })();
+
+  function selectInspectMode(modeKey, btn) {
+    currentInspectMode = modeKey;
+    btn.parentElement.querySelectorAll(".mode-btn").forEach(function (b) { b.classList.remove("active"); });
+    btn.classList.add("active");
+    renderInspectionStage();
+  }
+
+  (function attachCurtainPointer() {
+    var vp = document.getElementById("curtainViewport");
+    var activePointerId = null;
+
+    function moveAt(clientX) {
+      if (currentInspectMode !== "split") return;
+      var rect = vp.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      var pct = ((clientX - rect.left) / rect.width) * 100;
+      setCurtainPercent(pct, false);
+    }
+
+    function endDrag(e) {
+      if (activePointerId === null) return;
+      if (e && e.pointerId !== undefined && e.pointerId !== activePointerId) return;
+      if (vp.releasePointerCapture && activePointerId !== null) {
+        try { vp.releasePointerCapture(activePointerId); } catch (_) {}
+      }
+      activePointerId = null;
+    }
+
+    vp.addEventListener("dragstart", function (e) {
+      e.preventDefault();
+    });
+
+    vp.addEventListener("pointerdown", function (e) {
+      if (currentInspectMode !== "split") return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      e.preventDefault();
+      activePointerId = e.pointerId;
+      if (vp.setPointerCapture) {
+        try { vp.setPointerCapture(e.pointerId); } catch (_) {}
+      }
+      moveAt(e.clientX);
+    });
+
+    window.addEventListener("pointermove", function (e) {
+      if (activePointerId === null || e.pointerId !== activePointerId) return;
+      e.preventDefault();
+      moveAt(e.clientX);
+    }, { passive: false });
+
+    window.addEventListener("pointerup", endDrag);
+    window.addEventListener("pointercancel", endDrag);
+    vp.addEventListener("lostpointercapture", function () {
+      activePointerId = null;
+    });
+  })();
+
+  /* 04. Benchmark Tabs */
+  function selectBenchTab(key, btn) {
+    btn.parentElement.querySelectorAll(".tab-link").forEach(function (b) {
+      b.classList.toggle("active", b === btn);
+      b.setAttribute("aria-pressed", String(b === btn));
+    });
+    ["coco", "cpu", "gpu", "domain"].forEach(function (k) {
+      document.getElementById("bench-" + k).style.display = (k === key) ? "block" : "none";
+    });
+    var paretoFig = document.getElementById("speedParetoFigure");
+    if (paretoFig) {
+      paretoFig.style.display = (key === "cpu" || key === "gpu") ? "block" : "none";
+    }
+  }
+
+  /* 06. Workflow Code Tabs */
+  var CODE_RECIPES = {
+    predict: [
+      'from sparrow import Sparrow',
+      '',
+      '# Load flagship 2.72M model (or "sparrow-l", "sparrow.onnx", "sparrow.engine")',
+      'model = Sparrow("sparrow")',
+      '',
+      '# Single image, directory, URL, or OpenCV BGR ndarray (`bgr=True`)',
+      'res = model("avenue.jpg", save=True)[0]',
+      'cutouts = res.crops(mask_cutout=True)       # list of RGBA PIL cutouts',
+      '# Optional with pip install supervision',
+      '# sv_det = res.to_supervision()',
+      '',
+      '# For video, install sparrow-vision[video] and supply a local clip',
+      'for frame_res in model.track("concourse.mp4", stream=True, save=True):',
+      '    bgr_annotated = frame_res.plot_bgr()'
+    ].join('\n'),
+    analytics: [
+      'from sparrow import LineCounter, PolygonZone, Sparrow',
+      '',
+      'model = Sparrow("sparrow")',
+      'zone  = PolygonZone([(290, 210), (990, 210), (1110, 595), (170, 595)], name="Atrium")',
+      'gate  = LineCounter((185, 395), (1095, 395), name="Main Gate")',
+      '',
+      'for res in model.track("atrium.mp4", stream=True, classes=["person"]):',
+      '    inside_mask = zone.trigger(res)',
+      '    entered, exited = gate.trigger(res)',
+      '    print(f"Occupancy: {zone.current_count} | Unique: {len(zone.unique_ids)} | IN: {gate.in_count} | OUT: {gate.out_count}")'
+    ].join('\n'),
+    train: [
+      'from sparrow import Sparrow',
+      '',
+      '# Directly trains on YOLO, COCO JSON, Pascal VOC XML, LabelMe, or Roboflow datasets',
+      'model = Sparrow("sparrow")',
+      'model.train(',
+      '    data="dataset.yaml",        # or "roboflow://workspace/project/2"',
+      '    epochs=35,',
+      '    batch=16,',
+      '    imgsz=640,',
+      '    cache="auto",               # pre-scales & caches datasets <= 6,000 images in RAM',
+      ')',
+      'metrics = model.val(data="dataset.yaml", split="test", protocol="coco")'
+    ].join('\n'),
+    autolabel: [
+      'from sparrow import Sparrow',
+      '',
+      '# Bootstrap an unlabeled image folder with the 13.67M pure-scratch Apache-2.0 teacher',
+      'teacher = Sparrow("sparrow-l")',
+      'report = teacher.autolabel(',
+      '    source="raw_warehouse_photos/",',
+      '    output_dir="datasets/warehouse_yolo/",',
+      '    classes=["person", "backpack", "truck"],',
+      '    conf=0.40,',
+      '    ratios=(0.80, 0.10, 0.10),',
+      ')',
+      '',
+      '# Fine-tune the compact model on the generated labels',
+      'Sparrow("sparrow").train(data=report["dataset_yaml"], epochs=30)'
+    ].join('\n'),
+    export: [
+      'from sparrow import Sparrow',
+      '',
+      'model = Sparrow("sparrow")',
+      '',
+      '# Self-describing ONNX (embeds class_names, task & imgsz in model metadata)',
+      'model.export(format="onnx", half=True)          # -> sparrow_fp16.onnx',
+      'model.export(format="onnx", tta=True)           # -> sparrow_tta.onnx (41.04 / 35.65 AP)',
+      'model.export(format="tensorrt", half=True)      # -> sparrow.engine (0.88 ms FP16 TensorRT)',
+      'model.export(format="openvino", half=True)      # -> sparrow_openvino_model/',
+      'model.export(format="onnx-npu", imgsz=640)      # -> pure-Conv graph for Hailo, RK3588 RKNN & QNN'
+    ].join('\n'),
+    standalone: [
+      '# Zero-PyTorch deployment: requires only `numpy`, `pillow`, and `onnxruntime`',
+      '# Or run native C++17 `cpu-avx2` SpinPool (`24.3 ms` 8-core p50, `39.45% / 34.20%` COCO AP):',
+      '',
+      '# CLI:',
+      '#   sparrow doctor',
+      '#   sparrow predict model=sparrow.onnx source=street.jpg save=True',
+      '#   python examples/onnx_standalone.py --model sparrow.onnx --source street.jpg --output out.jpg',
+      '',
+      'import onnxruntime as ort',
+      'sess = ort.InferenceSession("sparrow.onnx", providers=["CPUExecutionProvider"])',
+      'meta = sess.get_modelmeta().custom_metadata_map   # embedded class_names & task!'
+    ].join('\n')
+  };
+
+  function selectCodeTab(key, btn) {
+    btn.parentElement.querySelectorAll(".tab-link").forEach(function (b) { b.classList.remove("active"); });
+    btn.classList.add("active");
+    document.getElementById("workflowCode").textContent = CODE_RECIPES[key] || "";
+  }
+
+  function copyActiveCode() {
+    copyText(document.getElementById("workflowCode").textContent, document.getElementById("codeCopyBtn"));
+  }
+
+  /* 06. Full-Screen Native-Vector Architecture Zoom & Pan Viewer */
+  (function initArchVectorZoom() {
+    var lb = document.createElement("div");
+    lb.id = "archLightbox";
+    lb.className = "arch-lightbox";
+    lb.setAttribute("role", "dialog");
+    lb.setAttribute("aria-modal", "true");
+    lb.setAttribute("aria-label", "SparrowNext Architecture Zoom Viewer");
+    lb.innerHTML = [
+      '<div class="arch-lb-bar">',
+      '  <div class="arch-lb-title">',
+      '    <span>SparrowNext Architecture (2.72M)</span>',
+      '    <span class="arch-lb-hint">Scroll or double-click to zoom &middot; Drag to pan</span>',
+      '  </div>',
+      '  <div class="arch-lb-controls">',
+      '    <button type="button" class="arch-zoom-step" id="archZoomOutBtn" aria-label="Zoom out">&minus;</button>',
+      '    <span class="arch-zoom-readout" id="archZoomReadout">100%</span>',
+      '    <button type="button" class="arch-zoom-step" id="archZoomInBtn" aria-label="Zoom in">+</button>',
+      '    <button type="button" class="arch-zoom-step" id="archZoomFitBtn">Fit</button>',
+      '    <button type="button" class="arch-zoom-step" id="archZoom2xBtn">200%</button>',
+      '    <button type="button" class="llm-copy-btn" id="archZoomCloseBtn">Close [Esc]</button>',
+      '  </div>',
+      '</div>',
+      '<div class="arch-lb-stage" id="archLbStage">',
+      '  <div class="arch-lb-inner" id="archLbInner">',
+      '    <img id="archLbImg" class="arch-lb-img" src="media/architecture_light.svg" alt="SparrowNext architectural schematic" width="1280" height="568" draggable="false" />',
+      '  </div>',
+      '</div>'
+    ].join("");
+    document.body.appendChild(lb);
+
+    var trigger = document.getElementById("archZoomTrigger");
+    var stage = document.getElementById("archLbStage");
+    var img = document.getElementById("archLbImg");
+    var readout = document.getElementById("archZoomReadout");
+    var SVG_ASPECT = 1280 / 568;
+    var MIN_SCALE = 1.0;
+    var MAX_SCALE = 4.0;
+    var curScale = 1.0;
+    var fitW = 1280;
+    var fitH = 568;
+    var isOpen = false;
+
+    function computeFitSize() {
+      var availW = Math.max(320, stage.clientWidth - 72);
+      var availH = Math.max(220, stage.clientHeight - 56);
+      var w = availW;
+      var h = w / SVG_ASPECT;
+      if (h > availH) {
+        h = availH;
+        w = h * SVG_ASPECT;
+      }
+      fitW = Math.max(280, Math.round(w));
+      fitH = Math.max(124, Math.round(h));
+    }
+
+    function applyScale(nextScale, anchorClientX, anchorClientY, focusRelX, focusRelY) {
+      computeFitSize();
+      var clamped = Math.max(MIN_SCALE, Math.min(MAX_SCALE, nextScale));
+      var relX = 0.5;
+      var relY = 0.5;
+      var stageRect = stage.getBoundingClientRect();
+
+      if (typeof focusRelX === "number" && typeof focusRelY === "number") {
+        relX = Math.max(0, Math.min(1, focusRelX));
+        relY = Math.max(0, Math.min(1, focusRelY));
+      } else if (typeof anchorClientX === "number" && typeof anchorClientY === "number") {
+        var imgRect = img.getBoundingClientRect();
+        if (imgRect.width > 0 && imgRect.height > 0) {
+          relX = Math.max(0, Math.min(1, (anchorClientX - imgRect.left) / imgRect.width));
+          relY = Math.max(0, Math.min(1, (anchorClientY - imgRect.top) / imgRect.height));
+        }
+      } else {
+        var curImgRect = img.getBoundingClientRect();
+        if (curImgRect.width > 0 && curImgRect.height > 0) {
+          relX = Math.max(0, Math.min(1, (stageRect.left + stageRect.width * 0.5 - curImgRect.left) / curImgRect.width));
+          relY = Math.max(0, Math.min(1, (stageRect.top + stageRect.height * 0.5 - curImgRect.top) / curImgRect.height));
+        }
+      }
+
+      curScale = clamped;
+      var targetW = Math.round(fitW * curScale);
+      var targetH = Math.round(fitH * curScale);
+      img.style.width = targetW + "px";
+      img.style.height = targetH + "px";
+      readout.textContent = Math.round(curScale * 100) + "%";
+
+      var newImgRect = img.getBoundingClientRect();
+      var desiredViewportX = (typeof anchorClientX === "number" && typeof focusRelX !== "number")
+        ? anchorClientX
+        : (stageRect.left + stageRect.width * 0.5);
+      var desiredViewportY = (typeof anchorClientY === "number" && typeof focusRelY !== "number")
+        ? anchorClientY
+        : (stageRect.top + stageRect.height * 0.5);
+
+      var pointViewportX = newImgRect.left + relX * targetW;
+      var pointViewportY = newImgRect.top + relY * targetH;
+      stage.scrollLeft += (pointViewportX - desiredViewportX);
+      stage.scrollTop += (pointViewportY - desiredViewportY);
+    }
+
+    window.openArchZoom = function (relX, relY, initialScale) {
+      isOpen = true;
+      lb.classList.add("open");
+      document.documentElement.style.overflow = "hidden";
+      var startScale = typeof initialScale === "number" ? initialScale : 1.85;
+      applyScale(startScale, null, null, typeof relX === "number" ? relX : 0.5, typeof relY === "number" ? relY : 0.5);
+    };
+
+    window.closeArchZoom = function () {
+      if (!isOpen) return;
+      isOpen = false;
+      lb.classList.remove("open");
+      document.documentElement.style.overflow = "";
+    };
+
+    if (trigger) {
+      trigger.addEventListener("click", function (e) {
+        var r = trigger.getBoundingClientRect();
+        var rx = r.width > 0 ? (e.clientX - r.left) / r.width : 0.5;
+        var ry = r.height > 0 ? (e.clientY - r.top) / r.height : 0.5;
+        window.openArchZoom(rx, ry, 1.85);
+      });
+      trigger.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          window.openArchZoom(0.5, 0.5, 1.5);
+        }
+      });
+    }
+
+    document.getElementById("archZoomInBtn").addEventListener("click", function () { applyScale(curScale * 1.28); });
+    document.getElementById("archZoomOutBtn").addEventListener("click", function () { applyScale(curScale / 1.28); });
+    document.getElementById("archZoomFitBtn").addEventListener("click", function () { applyScale(1.0, null, null, 0.5, 0.5); });
+    document.getElementById("archZoom2xBtn").addEventListener("click", function () { applyScale(2.0); });
+    document.getElementById("archZoomCloseBtn").addEventListener("click", window.closeArchZoom);
+
+    stage.addEventListener("wheel", function (e) {
+      if (!isOpen) return;
+      e.preventDefault();
+      var factor = e.deltaY < 0 ? 1.16 : (1 / 1.16);
+      applyScale(curScale * factor, e.clientX, e.clientY);
+    }, { passive: false });
+
+    stage.addEventListener("dblclick", function (e) {
+      e.preventDefault();
+      var next = curScale < 1.6 ? 2.2 : 1.0;
+      applyScale(next, e.clientX, e.clientY);
+    });
+
+    var dragPid = null;
+    var startX = 0, startY = 0, startSL = 0, startST = 0;
+    var movedPx = 0;
+    var downTarget = null;
+
+    stage.addEventListener("pointerdown", function (e) {
+      if (e.pointerType === "touch") return;
+      if (e.button !== 0) return;
+      dragPid = e.pointerId;
+      downTarget = e.target;
+      startX = e.clientX;
+      startY = e.clientY;
+      startSL = stage.scrollLeft;
+      startST = stage.scrollTop;
+      movedPx = 0;
+      stage.classList.add("dragging");
+      if (stage.setPointerCapture) {
+        try { stage.setPointerCapture(e.pointerId); } catch (_) {}
+      }
+      e.preventDefault();
+    });
+
+    stage.addEventListener("pointermove", function (e) {
+      if (dragPid === null || e.pointerId !== dragPid) return;
+      var dx = e.clientX - startX;
+      var dy = e.clientY - startY;
+      movedPx = Math.max(movedPx, Math.hypot(dx, dy));
+      stage.scrollLeft = startSL - dx;
+      stage.scrollTop = startST - dy;
+    });
+
+    function finishPan(e) {
+      if (dragPid === null) return;
+      if (e && e.pointerId !== undefined && e.pointerId !== dragPid) return;
+      if (stage.releasePointerCapture && dragPid !== null) {
+        try { stage.releasePointerCapture(dragPid); } catch (_) {}
+      }
+      stage.classList.remove("dragging");
+      if (movedPx < 4 && downTarget !== img) {
+        window.closeArchZoom();
+      }
+      dragPid = null;
+    }
+
+    stage.addEventListener("pointerup", finishPan);
+    stage.addEventListener("pointercancel", finishPan);
+
+    window.addEventListener("keydown", function (e) {
+      if (!isOpen) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        window.closeArchZoom();
+      } else if (e.key === "+" || e.key === "=") {
+        e.preventDefault();
+        applyScale(curScale * 1.25);
+      } else if (e.key === "-") {
+        e.preventDefault();
+        applyScale(curScale / 1.25);
+      } else if (e.key === "0") {
+        e.preventDefault();
+        applyScale(1.0, null, null, 0.5, 0.5);
+      }
+    });
+
+    window.addEventListener("resize", function () {
+      if (isOpen) applyScale(curScale);
+    }, { passive: true });
+  })();
+
+  /* Initialize interactive defaults & Left TOC Scroll Spy */
+  setCurtainPercent(38);
+  renderInspectionStage();
+  document.getElementById("workflowCode").textContent = CODE_RECIPES.predict;
+
+  (function attachTocScrollSpy() {
+    var links = Array.prototype.slice.call(document.querySelectorAll("#sideToc .toc-link"));
+    if (!links.length) return;
+    var secIds = links.map(function (link) { return link.dataset.section; });
+
+    function syncActiveToc() {
+      var scrollY = window.scrollY || window.pageYOffset || 0;
+      var activeId = "top";
+      for (var i = 0; i < secIds.length; i++) {
+        var el = document.getElementById(secIds[i]);
+        if (el && el.getBoundingClientRect().top <= 260) {
+          activeId = secIds[i];
+        }
+      }
+      if ((window.innerHeight + scrollY) >= (document.documentElement.scrollHeight - 24)) {
+        activeId = "models";
+      }
+      links.forEach(function (a) {
+        a.classList.toggle("active", a.getAttribute("data-section") === activeId);
+      });
+    }
+
+    window.addEventListener("scroll", syncActiveToc, { passive: true });
+    window.addEventListener("resize", syncActiveToc, { passive: true });
+    syncActiveToc();
+  })();
+</script>
+</body>
+</html>

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob:; img-src blob: data:; style-src 'unsafe-inline'; connect-src blob:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sparrow Offline</title>
+<link rel="icon" href="data:image/png;base64,@@MARK@@">
+<style>@@CSS@@</style>
+</head>
+<body>
+<main>
+<header>
+ <div class="brand"><img id="logo" width="47" height="50" alt="">Sparrow <span>Offline</span></div>
+ <div class="tools"><button id="info" type="button" aria-label="About Sparrow Offline">About</button>
+ <input id="upload" type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/bmp" hidden>
+ <button class="primary" id="open" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10 12 3 19 10 M12 3V16M4 15v6h16v-6"/></svg>Open photo</button></div>
+</header>
+<section class="intro">
+ <div><h1>Pick a subject.</h1><p id="subtitle">Click an object in the photo, or drop in one of your own.</p></div>
+ <div id="examples" role="group" aria-label="Example photos"><span>Try</span><button data-source="bird" aria-pressed="true">Bird</button><button data-source="skate" aria-pressed="false">Skatepark</button><button data-source="film" aria-pressed="false">Film frame</button></div>
+</section>
+<div class="work">
+ <section class="scene">
+   <div id="viewport">
+     <canvas aria-label="Source photo. Choose an object directly or use the list below." id="photo"></canvas>
+     <div id="tip" hidden></div>
+     <div id="progress" role="status"><span>Opening the local model…</span></div>
+   </div>
+   <div class="controls">
+    <div class="browse">
+     <button id="previous" type="button" aria-label="Previous object"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7"/></svg></button>
+     <div class="picker"><select id="objects" aria-label="Selected object"></select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div>
+     <button id="next" type="button" aria-label="Next object"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+    </div>
+    <div id="position" aria-live="polite"></div>
+   </div>
+ </section>
+ <section class="workbench" aria-label="Export the selected object">
+  <div class="tabs" role="group" aria-label="Output type">
+    <button id="clean" aria-pressed="true">Cutout</button><button id="art" aria-pressed="false">Poster</button>
+  </div>
+  <div id="preview">
+    <canvas id="cutout" aria-label="Transparent cutout"></canvas>
+    <canvas id="poster" width="1080" height="1350" aria-label="Poster preview" hidden></canvas>
+    <span id="empty">The cutout will appear here.</span>
+  </div>
+  <div id="custom" hidden><label class="sr" for="caption">Poster title</label><input id="caption" autocomplete="off" maxlength="24" type="text" placeholder="Poster title" value="Sparrow">
+   <div id="palette" role="group" aria-label="Poster color"></div></div>
+  <div class="save"><button type="button" id="save" class="primary" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10 12 17 19 10 M12 17V3M4 16v5h16v-5"/></svg><span>Save PNG</span></button>
+  <small id="size"></small></div>
+ </section>
+</div>
+<footer>
+  <div><div class="devices" role="group" aria-label="Run locally on">
+    <button id="cpu" aria-pressed="true" disabled>CPU</button><button id="gpu" aria-pressed="false" disabled>GPU</button>
+  </div><strong id="metrics">Sparrow · 2.72M</strong><span id="hint">Photos stay on this device.</span></div>
+  <button type="button" id="bundle" disabled>Export options <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5H19V18"/></svg></button>
+</footer>
+<div role="status" id="note"></div>
+</main>
+<div id="drop" hidden>Drop a photo</div>
+<dialog id="about">
+ <form method="dialog"><button class="close" aria-label="Close">×</button></form>
+ <h2>Sparrow Offline</h2>
+ <p>The model, runtime and two photographs are inside this file. To try it offline, disconnect and reopen it in a desktop browser. Open, paste or drop a JPEG, PNG or WebP. Images stay on your device.</p>
+ <p>Click a detected object to select it. For overlapping masks, click again to cycle through them. Use the list below the image for tiny objects. The predictions cover 80 COCO categories, so some subjects may be missed.</p>
+ <p>Film frame runs the model on the same crop used in the Sparrow launch film. The file contains the original photos. Sparrow computes the masks as you select each example.</p>
+ <p>Cutout keeps a soft edge. Poster places the object against a print background with an editable title. The working photo is limited to 1,280 pixels on the longest side.</p>
+ <p>The 2.72M model starts on CPU. Select GPU to run the same photo with WebGPU. The first run compiles shaders and can be slower. Some operations still run on CPU. If WebGPU is unavailable, Sparrow retries on CPU.</p>
+ <p>The timer covers the 640 × 640 model call. It excludes loading, image conversion and mask decoding.</p>
+ <details><summary>Model and credits</summary>
+ <p>Sparrow Vision 1.0 · Apache-2.0<br>ONNX Runtime Web 1.22 · MIT<br>CPU model SHA-256</p><code>@@MODEL_ID@@</code><p>WebGPU model SHA-256</p><code id="gpuDigest">@@GPU_ID@@</code>
+ <pre>@@NOTICE@@</pre></details>
+</dialog>
+<dialog id="exportDialog">
+ <form method="dialog"><button class="close" aria-label="Close">×</button></form>
+ <h2>Export options</h2>
+ <p id="countMsg"></p>
+ <button class="primary" type="button" id="downloadAll">Save all cutouts</button>
+ <details id="advanced">
+  <summary>For developers · COCO annotations</summary>
+  <p>Save predictions for this photo to test a data loader or review a difficult example. The ZIP includes the <strong>entire working photo</strong>, masks, boxes, confidence scores and a Sparrow dataset.yaml file.</p>
+  <p>Binary masks use a 0.47 threshold. Review these predictions before training. Avoid using them as evaluation ground truth.</p>
+  <button type="button" class="primary" id="downloadZip">Save annotations</button>
+ </details>
+</dialog>
+<noscript>Enable JavaScript to run the bundled Sparrow model in your browser.</noscript>
+
+<script id="bird" type="application/octet-stream">@@BIRD@@</script>
+<script id="skate" type="application/octet-stream">@@SKATE@@</script>
+<script id="ort-loader" type="text/plain">@@ORTMJS@@</script>
+<script id="inference" type="text/plain">@@WORKER@@</script>
+<script id="wasm" type="application/octet-stream">@@WASM@@</script>
+<script id="gpuMeta" data-layout="@@LAYOUT@@" type="application/octet-stream">@@GPU@@</script>
+<script id="graph" type="application/octet-stream">@@GRAPH@@</script>
+<script>@@PREP@@
+@@APP@@</script></body></html>
