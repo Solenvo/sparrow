@@ -52,7 +52,7 @@ assert sparrow.keys() == yolo.keys()
 print("Higher mask AP", sum(sparrow[k] > yolo[k] for k in sparrow), "of 80")
 ```
 
-[Explore the 80 categories](https://sparrow-vision.vercel.app/#categories) · [Checkpoint and prediction hashes](../docs/media/coco-categories.js) · [Reproduce the evaluation](../reproduce/README.md)
+[Explore the 80 categories](https://sparrow.solenvo.com/#categories) · [Checkpoint and prediction hashes](../docs/media/coco-categories.js) · [Reproduce the evaluation](../reproduce/README.md)
 
 ## Runtime measurements
 
@@ -69,7 +69,7 @@ Native C++ AVX2, from decoded RGB pixels to full-resolution masks. Timings use c
 | 8 cores · 256 modes | 24.29 | 34.20 | 39.45 |
 | 4 cores · 256 modes | 34.10 | 34.20 | 39.45 |
 
-[Platform report](platform_sturdiness_report.json) · [CPU timing table](https://sparrow-vision.vercel.app/#benchmarks) · [Native inference settings](../DEPLOYMENT.md)
+[Platform report](platform_sturdiness_report.json) · [CPU timing table](https://sparrow.solenvo.com/#benchmarks) · [Native inference settings](../DEPLOYMENT.md)
 
 ### NVIDIA RTX PRO 6000
 

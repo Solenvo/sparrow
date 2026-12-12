@@ -1,12 +1,12 @@
 <p align="center">
-  <a href="https://sparrow-vision.vercel.app/">
+  <a href="https://sparrow.solenvo.com/">
     <img src="assets/banner.png" alt="Sparrow · Object detection and instance segmentation · Visit the website" width="100%" />
   </a>
 </p>
 
 <p align="center">
-  <strong><a href="https://sparrow-vision.vercel.app/">Website</a></strong> ·
-  <strong><a href="https://sparrow-vision.vercel.app/#inspection">Try&nbsp;a&nbsp;photo&nbsp;→</a></strong> ·
+  <strong><a href="https://sparrow.solenvo.com/">Website</a></strong> ·
+  <strong><a href="https://sparrow.solenvo.com/#inspection">Try&nbsp;a&nbsp;photo&nbsp;→</a></strong> ·
   <a href="#guides">Notebooks</a> ·
   <a href="MODEL_CARD.md">Model card</a>
 </p>
@@ -40,7 +40,7 @@ cutouts = result.crops(
 )
 ```
 
-The [browser demo](https://sparrow-vision.vercel.app/#inspection) and [Sparrow Offline](offline/README.md) process photos on your device without Python.
+The [browser demo](https://sparrow.solenvo.com/#inspection) and [Sparrow Offline](offline/README.md) process photos on your device without Python.
 
 <h2 id="showcase">Tracking and counting</h2>
 
@@ -57,7 +57,7 @@ Five seconds in, the pedestrians labeled **11** and **17** cross the orange line
 
 The blue graph shows how many people are inside the zone. The counters record **two crossings in** and **four out**, with a colored ID for each person.
 
-[Watch all three demos](https://sparrow-vision.vercel.app/#film) · [Plaza at 60 fps](docs/media/plaza_tracking_60fps.mp4) · [Highway traffic](docs/media/highway_multiscale.mp4)
+[Watch all three demos](https://sparrow.solenvo.com/#film) · [Plaza at 60 fps](docs/media/plaza_tracking_60fps.mp4) · [Highway traffic](docs/media/highway_multiscale.mp4)
 
 Install video support with `pip install "sparrow-vision[video]"`. The command below saves a copy of `hall.mp4` with masks and track IDs in `runs/predict/`.
 
@@ -179,7 +179,7 @@ For a 640 × 640 image, Sparrow builds **32 shared mask prototypes** at 160 × 1
   </picture>
 </p>
 
-[Full-size diagram](assets/architecture_light.svg) · [Architecture guide](ARCHITECTURE.md) · [Model code](sparrow/next_model.py) · [Zoom in on a mask edge](https://sparrow-vision.vercel.app/#precision)
+[Full-size diagram](assets/architecture_light.svg) · [Architecture guide](ARCHITECTURE.md) · [Model code](sparrow/next_model.py) · [Zoom in on a mask edge](https://sparrow.solenvo.com/#precision)
 
 <h2 id="cross-domain">Benchmarks</h2>
 
@@ -196,7 +196,7 @@ We evaluated all 5,000 images with one 640 × 640 view on CPU in FP32. Each scor
 Sparrow scored higher on masks in **52 of 80 categories** against YOLO26n-seg with NMS. At [0.85 mask IoU](runs/README.md#coco-val2017), where the predicted mask needs a closer fit, the lead grows to **1.68 AP**.
 
 <p align="center">
-  <a href="https://sparrow-vision.vercel.app/#categories">
+  <a href="https://sparrow.solenvo.com/#categories">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/coco_compact_dark.svg">
       <img alt="Mask and box AP for six configurations under 3M parameters, including Sparrow ONNX and YOLO11n-seg" src="assets/coco_compact_light.svg" width="100%">
@@ -204,7 +204,7 @@ Sparrow scored higher on masks in **52 of 80 categories** against YOLO26n-seg wi
   </a>
 </p>
 
-[Explore all 80 categories →](https://sparrow-vision.vercel.app/#categories) · [Download CSV](runs/coco-category-scores.csv) · [Verify the scores](runs/README.md#check-the-averages)
+[Explore all 80 categories →](https://sparrow.solenvo.com/#categories) · [Download CSV](runs/coco-category-scores.csv) · [Verify the scores](runs/README.md#check-the-averages)
 
 We used val2017 to [select the checkpoint from 24 candidates](runs/sparrow-next-s2-max-ceiling-apache/official_sparrow_s2_apache_champion.selection.json).
 
