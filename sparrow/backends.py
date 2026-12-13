@@ -32,6 +32,11 @@ from .masks import direct_original_masks, fast_roi_masks, original_masks
 from .next_fast_infer import HAS_TRITON, CUDAGraphRunner, upgrade_deployed_next
 from .utils import detect_cpu_isa, environment, is_rocm_available, physical_cpu_count, resolve_device
 
+# Native candidates compete again after refinement and NMS. Keep the same
+# budget as validation even when the caller requests a short final list.
+_CPU_REFINE_MODES = 256
+_CPU_PRE_CANDIDATES = 1024
+
 _EXPLICIT_ORT_BACKENDS = frozenset(
     {
         "onnx",
@@ -582,7 +587,10 @@ class AdaptiveInferenceEngine:
             if allow_graph and b == 1 and 64 <= h <= 2048 and 64 <= w <= 2048 and (h % 32 == 0) and (w % 32 == 0):
                 cpu_eng = self._get_cpu_float_engine((h, w))
                 if cpu_eng is not None:
-                    dets_np, _ = cpu_eng(x, confidence=0.001, max_modes=100, pre_cand_cap=1024, decode_masks=False)
+                    dets_np, _ = cpu_eng(
+                        x, confidence=0.001, max_modes=_CPU_REFINE_MODES,
+                        pre_cand_cap=_CPU_PRE_CANDIDATES, decode_masks=False,
+                    )
                     pad_d = np.zeros((1, max(1, len(dets_np)), 6), dtype=np.float32)
                     if len(dets_np) > 0:
                         pad_d[0] = dets_np
@@ -635,8 +643,8 @@ class AdaptiveInferenceEngine:
                 is_bgr=is_bgr,
                 confidence=conf,
                 iou=iou,
-                max_modes=256 if iou > 0.65 else min(128, max(32, int(max_det))),
-                pre_cand_cap=1024 if conf <= 0.01 else 512,
+                max_modes=_CPU_REFINE_MODES,
+                pre_cand_cap=_CPU_PRE_CANDIDATES,
                 decode_masks=want_masks,
                 transform=transform,
                 original_size=orig_wh,
@@ -699,8 +707,8 @@ class AdaptiveInferenceEngine:
                             x_1chw,
                             confidence=min(0.05, float(conf)),
                             iou=iou,
-                            max_modes=256,
-                            pre_cand_cap=1024,
+                            max_modes=_CPU_REFINE_MODES,
+                            pre_cand_cap=_CPU_PRE_CANDIDATES,
                         )
                         if len(hyps_np) == 0:
                             eb = np.zeros((0, 4), dtype=np.float32)
@@ -736,8 +744,8 @@ class AdaptiveInferenceEngine:
                         x_1chw,
                         confidence=conf,
                         iou=iou,
-                        max_modes=256 if iou > 0.65 else min(128, max(32, int(max_det))),
-                        pre_cand_cap=1024 if conf <= 0.01 else 512,
+                        max_modes=_CPU_REFINE_MODES,
+                        pre_cand_cap=_CPU_PRE_CANDIDATES,
                         decode_masks=want_masks,
                         transform=transform,
                         original_size=orig_wh,

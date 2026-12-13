@@ -583,26 +583,34 @@ def test_cpu_native_engine_sparrow_l_sparrow_nano_and_high_res():
     sp_l_auto = Sparrow("sparrow-l", pretrained=has_l_weights, device="cpu", backend="auto", quiet=True)
     if has_native:
         assert "cpu-" in sp_l_auto.engine.active_tier and "pytorch" not in sp_l_auto.engine.active_tier
-    demo_jpg = next((repo_root / "demo" / "examples").glob("*.jpg"), None)
-    sample_im = Image.open(demo_jpg).convert("RGB") if demo_jpg else Image.new("RGB", (640, 480), (120, 130, 140))
-    r_l_auto = sp_l_auto.predict(sample_im, imgsz=640, conf=0.38, iou=0.60, quiet=True)[0]
-    if has_native:
+    examples = repo_root / "demo" / "examples"
+    if not (has_l_weights and has_native):
         # Exercise the wide 128-channel border path even on a checkout without weights.
-        assert sp_l_auto.engine._cpu_float_engines
-    if has_l_weights and demo_jpg is not None and has_native:
-        from sparrow.evaluator import _box_iou_matrix_np
+        sample_im = Image.new("RGB", (640, 480), (120, 130, 140))
+        sp_l_auto.predict(sample_im, imgsz=640, conf=0.38, iou=0.60, quiet=True)
+        if has_native:
+            assert sp_l_auto.engine._cpu_float_engines
+        return
 
-        sp_l_pt = Sparrow("sparrow-l", device="cpu", backend="pytorch", quiet=True)
-        r_l_pt = sp_l_pt.predict(sample_im, imgsz=640, conf=0.38, iou=0.60, quiet=True)[0]
-        assert len(r_l_pt) > 0 and abs(len(r_l_auto) - len(r_l_pt)) <= 2
-        top_k = min(10, len(r_l_pt))
-        ious_auto = _box_iou_matrix_np(r_l_pt.boxes.xyxy[:top_k], r_l_auto.boxes.xyxy).max(axis=1)
-        assert float(ious_auto.mean()) > 0.98
+    from sparrow.evaluator import _box_iou_matrix_np
 
-        sp_l_i8 = Sparrow("sparrow-l", device="cpu", backend="cpu-int8", quiet=True)
-        r_l_i8 = sp_l_i8.predict(sample_im, imgsz=640, conf=0.38, iou=0.60, quiet=True)[0]
-        assert "int8" in sp_l_i8.engine.active_tier and abs(len(r_l_i8) - len(r_l_pt)) <= 3
-        ious_i8 = _box_iou_matrix_np(r_l_pt.boxes.xyxy[:top_k], r_l_i8.boxes.xyxy).max(axis=1)
-        assert float(ious_i8.mean()) > 0.96
-
-
+    sp_l_pt = Sparrow("sparrow-l", device="cpu", backend="pytorch", quiet=True)
+    sp_l_i8 = Sparrow("sparrow-l", device="cpu", backend="cpu-int8", quiet=True)
+    # Always include the crowded street. A short pre-refinement list can lose
+    # many objects there even when the top ten boxes line up perfectly.
+    for name in ("street_scene.jpg", "skatepark_action.jpg", "sparrow_table.jpg"):
+        with Image.open(examples / name) as image:
+            sample_im = image.convert("RGB")
+        kwargs = dict(imgsz=640, conf=0.38, iou=0.60, quiet=True)
+        ref = sp_l_pt.predict(sample_im, **kwargs)[0]
+        assert len(ref) > 0, name
+        if name == "street_scene.jpg":
+            assert len(ref) > 50
+        for model, tolerance, min_iou in ((sp_l_auto, 2, 0.98), (sp_l_i8, 3, 0.96)):
+            result = model.predict(sample_im, **kwargs)[0]
+            tier = model.engine.active_tier
+            assert abs(len(result) - len(ref)) <= tolerance, (name, tier, len(result), len(ref))
+            ious = _box_iou_matrix_np(ref.boxes.xyxy[:10], result.boxes.xyxy).max(axis=1)
+            assert float(ious.mean()) > min_iou, (name, tier, ious)
+    assert sp_l_auto.engine._cpu_float_engines
+    assert "int8" in sp_l_i8.engine.active_tier
