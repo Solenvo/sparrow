@@ -133,6 +133,38 @@ Integrating an exported `.onnx`, TensorRT `.engine`, OpenVINO `.xml`, or CoreML 
 
 ## 4. Streaming Video, Webcams, RTSP & Inference Modes
 
+### Video links
+
+**Direct MP4 links** work in Sparrow 1.0.0 with `pip install "sparrow-vision[video]"`. For example, track pedestrians in [Intel's sample footage](https://github.com/intel-iot-devkit/sample-videos) and save the annotated video.
+
+```bash
+sparrow track --source "https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/people-detection.mp4" --classes person
+```
+
+On Linux, if OpenCV reports a certificate error with 1.0.0, point `SSL_CERT_FILE` at your system CA bundle, for example `/etc/ssl/certs/ca-certificates.crt` on Ubuntu. The GitHub version detects the bundle automatically.
+
+**YouTube links** are available in the GitHub version. Install it with the optional extractor in a virtual environment. For full YouTube support, [yt-dlp recommends a JavaScript runtime](https://github.com/yt-dlp/yt-dlp#dependencies). Sparrow can use Deno or Node.js on your path.
+
+```bash
+python -m pip install "sparrow-vision[youtube] @ https://github.com/Solenvo/sparrow/archive/refs/heads/main.zip"
+sparrow track --source "https://youtu.be/jNQXAC9IVRw"
+```
+
+Use one public video you have permission to process. Watch links, short links, Shorts, embeds and individual live video links work when a compatible stream is available. Sparrow selects a video stream up to 720p. It ignores playlist and start-time parameters. Video frames go straight to the decoder. Only `save=True` or the CLI writes an annotated copy.
+
+```python
+from sparrow import Sparrow
+
+model = Sparrow("sparrow")
+url = "https://youtu.be/jNQXAC9IVRw"
+for frame in model.track(url, stream=True, max_frames=120):
+    print(frame.speed["frame"], frame.boxes.id)
+```
+
+Use `model(url, stream=True)` for detection and segmentation without IDs. To return a list for a YouTube source, set `max_frames`. Recorded videos process frames in order. Live streams favor the latest frame unless you set `drop_stale=False`.
+
+Sparrow's ByteTrack-style tracker uses Kalman motion prediction and a second pass over low-confidence detections to reconnect tracks. IDs belong to one stream. Long occlusions and camera cuts can change them. Keep `vid_stride=1` for counting and smooth motion.
+
 ### High-Throughput Video, Live Streams & Multi-Object Tracking (`O(1)` RAM)
 Pass `stream=True` to iterate over arbitrarily long `.mp4`/`.avi`/`.mov` videos, webcams (`source=0`), RTSP streams (`rtsp://...`), or huge image folders with constant memory usage. Sparrow pipelines asynchronous decoding, SIMD/pinned H2D letterboxing, `rect="auto"` stride-32 shapes, GPU micro-batching (`batch=4`), fast ROI mask decoding, and OpenCV BGR rendering (`res.plot_bgr()`) alongside ByteTrack + Kalman tracking (`model.track(...)`, `boxes.id`):
 
@@ -159,8 +191,8 @@ for live_res in model.track(0, stream=True, drop_stale=True):
 Equivalent CLI syntax:
 
 ```bash
-sparrow track model=sparrow source=traffic.mp4 save=True
-sparrow predict model=sparrow source=0 stream=True drop_stale=True
+sparrow track --source traffic.mp4
+sparrow predict --source 0 --max-frames 120
 ```
 
 ### Challenging-Scene Modes (`mode=`)

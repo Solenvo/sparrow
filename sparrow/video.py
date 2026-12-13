@@ -9,11 +9,13 @@ import queue
 import threading
 import time
 from typing import Any, Iterator
+from urllib.parse import urlsplit
 
 import numpy as np
 from PIL import Image
 import torch
 
+from ._video_urls import open_https_capture, open_youtube, youtube_video_id
 from .backends import _EXPLICIT_ORT_BACKENDS, align_imgsz
 from .results import Boxes, Masks, PredictionResult, filter_raw_detections
 from .ui import AdaptiveProgressBar
@@ -23,7 +25,7 @@ VIDEO_EXTS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v", ".mpeg", ".mpg"}
 
 
 def is_video_or_stream_source(source: Any) -> bool:
-    """Return True if `source` is a video file, webcam index (`0` / `'0'`), or RTSP/RTMP/RTSPS stream."""
+    """Recognize files, video URLs, YouTube links, webcam indices and live streams."""
     if isinstance(source, int):
         return True
     if isinstance(source, (str, Path)):
@@ -32,7 +34,11 @@ def is_video_or_stream_source(source: Any) -> bool:
             return True
         if s.lower().startswith(("rtsp://", "rtmp://", "rtsps://")):
             return True
+        if youtube_video_id(source) is not None:
+            return True
         p_clean = s.split("?", 1)[0]
+        if s.lower().startswith(("http://", "https://")):
+            p_clean = p_clean.split("#", 1)[0]
         if Path(p_clean).suffix.lower() in VIDEO_EXTS:
             return True
     return False
@@ -594,7 +600,10 @@ class _AsyncVideoWriter:
 def _open_cv2_capture(cap_arg: int | str, is_live: bool) -> Any:
     import cv2  # type: ignore
 
-    cap = cv2.VideoCapture(cap_arg)
+    if isinstance(cap_arg, str) and cap_arg.lower().startswith("https://"):
+        cap = open_https_capture(cv2, cap_arg)
+    else:
+        cap = cv2.VideoCapture(cap_arg)
     if not cap.isOpened() and os.name == "nt" and isinstance(cap_arg, int):
         cap.release()
         cap = cv2.VideoCapture(cap_arg, cv2.CAP_DSHOW)
@@ -643,7 +652,7 @@ def iter_hyper_video(
         eff_imgsz = align_imgsz(int(imgsz))
     mode_key = mode.strip().lower()
     is_live = is_live_stream_source(source)
-    use_drop_stale = is_live if drop_stale is None else bool(drop_stale)
+    youtube_id = youtube_video_id(source)
     use_rect = False if static_hw is not None else (resolve_rect_flag(eng, eff_imgsz, rect) if mode_key in ("standard", "single", "fast") else False)
     eff_batch = max(1, int(batch)) if (mode_key in ("standard", "single", "fast") and prep_dev.type == "cuda" and not getattr(eng, "is_exported_runtime", False)) else 1
     cpu_tight = (
@@ -653,13 +662,26 @@ def iter_hyper_video(
     )
     infer_conf = tracker.low_thresh if tracker is not None else float(conf)
 
-    if isinstance(source, int) or (isinstance(source, str) and source.strip().isdigit()):
-        cap_arg: int | str = int(str(source).strip())
+    if youtube_id is not None:
+        # Keep the canonical link in results. Signed media URLs stay in the decoder.
+        cap_arg: int | str = f"https://www.youtube.com/watch?v={youtube_id}"
+        src_label = f"youtube_{youtube_id}"
+    elif isinstance(source, int) or (isinstance(source, str) and source.strip().isdigit()):
+        cap_arg = int(str(source).strip())
         src_label = f"webcam_{cap_arg}"
+    elif isinstance(source, str) and source.strip().lower().startswith(("http://", "https://")):
+        cap_arg = source.strip().split("#", 1)[0]
+        src_label = Path(cap_arg.split("?", 1)[0]).stem or "stream"
     else:
         p_src = Path(str(source)).expanduser()
         cap_arg = str(p_src) if p_src.exists() else str(source)
         src_label = Path(str(source).split("?", 1)[0]).stem or "stream"
+
+    display_source = str(cap_arg)
+    if youtube_id is None and display_source.lower().startswith(("http://", "https://")):
+        # A signed link may include temporary credentials in the query.
+        address = urlsplit(display_source)
+        display_source = address._replace(netloc=address.netloc.rsplit("@", 1)[-1], query="", fragment="").geturl()
 
     out_video_path: Path | None = None
     if save:
@@ -674,16 +696,23 @@ def iter_hyper_video(
         import cv2  # type: ignore
 
         use_cv2 = True
-    except ImportError:
+    except ImportError as exc:
+        if youtube_id is not None:
+            raise ImportError("YouTube links require OpenCV. Install with pip install opencv-python-headless.") from exc
         cv2 = None  # type: ignore
         use_cv2 = False
 
     step_stride = max(1, int(stride))
 
     if use_cv2:
-        cap = _open_cv2_capture(cap_arg, is_live=is_live)
-        if not cap.isOpened():
-            raise FileNotFoundError(f"Could not open video/stream source: {source}")
+        if youtube_id is not None:
+            cap, is_live = open_youtube(youtube_id, cv2)
+        else:
+            cap = _open_cv2_capture(cap_arg, is_live=is_live)
+            if not cap.isOpened():
+                cap.release()
+                raise FileNotFoundError(f"Could not open video/stream source: {display_source}")
+        use_drop_stale = is_live if drop_stale is None else bool(drop_stale)
         fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
         total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         if is_live:
@@ -789,7 +818,7 @@ def iter_hyper_video(
                         masks=Masks(masks_any, (oh, ow)) if (want_masks and masks_any is not None) else None,
                         names=sparrow_obj.names,
                         orig_shape=(oh, ow),
-                        path=f"{cap_arg}#frame={frame_idx}",
+                        path=f"{display_source}#frame={frame_idx}",
                         speed={"total_ms": round(dt_ms, 2), "backend": eng.active_tier, "mode": mode, "frame": frame_idx},
                         orig_bgr=frame_bgr,
                         trails=trails_map,
@@ -893,7 +922,7 @@ def iter_hyper_video(
                             masks=Masks(masks_any, (oh, ow)) if (want_masks and masks_any is not None) else None,
                             names=sparrow_obj.names,
                             orig_shape=(oh, ow),
-                            path=f"{cap_arg}#frame={frame_idx}",
+                            path=f"{display_source}#frame={frame_idx}",
                             speed={"total_ms": round(dt_per_f_ms, 2), "backend": eng.active_tier, "mode": mode, "frame": frame_idx},
                             orig_bgr=frame_bgr,
                             trails=trails_map,
@@ -987,7 +1016,7 @@ def iter_hyper_video(
                 masks=Masks(masks_any, (orig_h, orig_w)) if (want_masks and masks_any is not None) else None,
                 names=sparrow_obj.names,
                 orig_shape=(orig_h, orig_w),
-                path=f"{cap_arg}#frame={frame_idx}",
+                path=f"{display_source}#frame={frame_idx}",
                 orig_img=pil_im,
                 speed={"total_ms": round(dt_ms, 2), "backend": eng.active_tier, "mode": mode, "frame": frame_idx},
                 trails=trails_map,

@@ -70,7 +70,8 @@ def _normalize_argv(argv: list[str]) -> list[str]:
     }
 
     for tok in argv:
-        if "=" in tok and not tok.startswith("-"):
+        # A URL supplied after --source may have a query such as watch?v=...
+        if "=" in tok and not tok.startswith("-") and tok.partition("=")[0].strip().replace("-", "_").isidentifier():
             k_raw, v_raw = tok.split("=", 1)
             k_clean = key_aliases.get(k_raw.strip().lower(), k_raw.strip().lower()).replace("_", "-")
             v_low = v_raw.strip().lower()
@@ -166,7 +167,7 @@ def main(argv: list[str] | None = None) -> int:
     # 3. predict & 3b. track
     def _add_infer_args(p: argparse.ArgumentParser, *, is_track: bool = False) -> None:
         p.add_argument("--model", default="sparrow")
-        p.add_argument("--source", required=True, help="Path to image, directory, glob, URL, video, or webcam index")
+        p.add_argument("--source", required=True, help="Image, directory, glob, video, URL, YouTube link (youtube extra), or webcam index")
         p.add_argument("--imgsz", type=int, default=640)
         p.add_argument("--conf", type=float, default=None, help="Confidence threshold (0.38 for pretrained COCO-80, 0.25 custom)")
         p.add_argument("--iou", type=float, default=0.50)

@@ -33,6 +33,7 @@ The default model has 2.72 million parameters and recognizes 80 COCO classes. Us
 | Install | Adds |
 | --- | --- |
 | `python -m pip install "sparrow-vision[video]"` | Video capture, tracking inputs and saving annotated clips |
+| `python -m pip install "sparrow-vision[youtube]"` | Stream a public YouTube video for detection or tracking |
 | `python -m pip install "sparrow-vision[coco]"` | Official COCO evaluation on supported platforms |
 | `python -m pip install "sparrow-vision[export]"` | ONNX export and ONNX Runtime |
 | `python -m pip install "sparrow-vision[openvino]"` | OpenVINO runtime on supported platforms |

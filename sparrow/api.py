@@ -16,6 +16,7 @@ import numpy as np
 from PIL import Image, ImageOps
 import torch
 
+from ._video_urls import youtube_video_id
 from .backends import AdaptiveInferenceEngine, align_imgsz, doctor_report
 from .datasets import IMAGE_EXTS, ResolvedDataset, audit_dataset, resolve_dataset, split_dataset
 from .evaluator import evaluate_split, infer_pil_advanced
@@ -368,10 +369,10 @@ class Sparrow:
 
         if is_video_or_stream_source(source):
             if not stream:
-                if is_live_stream_source(source) and max_frames is None:
+                if max_frames is None and (is_live_stream_source(source) or youtube_video_id(source) is not None):
                     raise ValueError(
-                        "Live webcam/RTSP streams are unbounded and cannot accumulate into a list; "
-                        "pass `stream=True` (recommended) or set `max_frames=...`."
+                        "For live streams and YouTube links, pass `stream=True` to process frames as they arrive "
+                        "or set `max_frames=...` to return a bounded list."
                     )
                 if max_frames is None and not q and isinstance(source, (str, Path)):
                     try:

@@ -19,9 +19,9 @@ Sparrow scores **34.86 mask AP** and **40.37 box AP** on [COCO val2017](#cross-d
 
 ## Quickstart
 
-**Preview** · The browser demo is live. The Python package and pretrained checkpoints will be available at release.
+**Sparrow 1.0** · [PyPI](https://pypi.org/project/sparrow-vision/) · [Weights on Hugging Face](https://huggingface.co/Solenvo/sparrow) · [Release files](https://github.com/Solenvo/sparrow/releases/tag/v1.0.0)
 
-The commands below use Python 3.10 or later on Linux, Windows or macOS.
+Use Python 3.10 or later on Linux, Windows or macOS.
 
 ```bash
 pip install sparrow-vision
@@ -59,13 +59,35 @@ The blue graph shows how many people are inside the zone. The counters record **
 
 [Watch all three demos](https://sparrow.solenvo.com/#film) · [Plaza at 60 fps](docs/media/plaza_tracking_60fps.mp4) · [Highway traffic](docs/media/highway_multiscale.mp4)
 
-Install video support with `pip install "sparrow-vision[video]"`. The command below saves a copy of `hall.mp4` with masks and track IDs in `runs/predict/`.
+Install video support with `pip install "sparrow-vision[video]"`. Give Sparrow a file, a direct MP4 link or a webcam index. It saves the annotated video in `runs/predict/`.
 
 ```bash
 sparrow track --source hall.mp4
 ```
 
-For a webcam, use `--source 0`. The [video guide](DEPLOYMENT.md#4-streaming-video-webcams-rtsp--inference-modes) covers streaming and RTSP.
+For a webcam, use `--source 0`. The [video guide](DEPLOYMENT.md#video-links) covers direct links, RTSP and the optional YouTube support in the GitHub version.
+
+<details>
+<summary>Track the first YouTube video, <em>Me at the zoo</em></summary>
+
+YouTube links need the [GitHub version with the youtube extra](DEPLOYMENT.md#video-links). After installing it, try the 19-second clip.
+
+```bash
+sparrow track --source "https://youtu.be/jNQXAC9IVRw"
+```
+
+In Python, use `model(url, stream=True)` for detections and masks. Use `model.track` to follow the same objects between frames.
+
+```python
+from sparrow import Sparrow
+
+model = Sparrow("sparrow")
+url = "https://youtu.be/jNQXAC9IVRw"
+for frame in model.track(url, stream=True):
+    print(frame.speed["frame"], frame.boxes.id)
+```
+
+</details>
 
 <details>
 <summary>Count people and crossings in Python</summary>
