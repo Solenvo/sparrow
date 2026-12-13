@@ -440,7 +440,9 @@ class SparrowHyperOnnxModel(nn.Module):
 
         # BoxProtoSolver parameters
         s = src_head.proto_solver
-        self.has_solver = (s is not None) and self.include_masks
+        # The solver also adjusts class logits. Only omit mask *outputs* for
+        # detection exports, otherwise fine-tuned boxes can lose most of their score.
+        self.has_solver = s is not None
         if self.has_solver:
             self.s_passes = int(s.passes)
             self.s_sign_split = bool(s.sign_split_dcls)

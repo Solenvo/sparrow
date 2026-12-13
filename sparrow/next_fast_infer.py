@@ -6966,7 +6966,7 @@ class FovealWavefrontRunner:
         self,
         deployed_model: nn.Module,
         ort_session=None,
-        certified_margin: float = 2.09,
+        certified_margin: float | None = None,
         solver_margin: float = 1.20,
     ):
         self.ort_session = ort_session
@@ -6975,7 +6975,7 @@ class FovealWavefrontRunner:
         self.v = head.vernier
         self.s = head.proto_solver
         self.nms_iou = float(getattr(deployed_model.config, "nms_iou", 0.6))
-        self.certified_margin = float(certified_margin)
+        self.certified_margin = certified_margin
         self.solver_margin = float(solver_margin)
         self._floor_cache: dict[tuple[float, float, float], tuple[float, float]] = {}
 
@@ -7040,10 +7040,13 @@ class FovealWavefrontRunner:
             x_t = images_np_or_t if isinstance(images_np_or_t, torch.Tensor) else torch.from_numpy(images_np_or_t)
             protos, vis_protos, cls_max, cls_all, dfl_all, ref_all, coef_all, gr0, gr1, gr2 = self.trunk(x_t)
 
-        # 1. Two-Stage Exact Monotone `fg_gate` Reachability Gate on 8,400-float L1 salience map (B=1)
-        f_key = (round(float(confidence), 6), self.certified_margin, self.solver_margin)
-        floors = self._floor_cache.get(f_key)
-        if floors is None:
+        # Intermediate logits can be much lower than the final score on
+        # custom checkpoints. Only apply caller-supplied pruning bounds.
+        if self.certified_margin is None:
+            l_floor, solver_floor = -math.inf, -math.inf
+        elif (f_key := (round(float(confidence), 6), self.certified_margin, self.solver_margin)) in self._floor_cache:
+            l_floor, solver_floor = self._floor_cache[f_key]
+        else:
             t_logit = math.log(max(confidence, 1e-4) / (1.0 - min(confidence, 1.0 - 1e-4)))
             half_m = max(0.5 * self.certified_margin, 1.10) if self.certified_margin > 0.0 else 0.0
             l_floor = _invert_dcls_floor(
@@ -7051,12 +7054,10 @@ class FovealWavefrontRunner:
                 (half_m, half_m),
                 (bool(self.v.sign_split_dcls), bool(self.s.sign_split_dcls)),
             )
-            s_floor = _invert_dcls_floor(t_logit, (self.solver_margin,), (bool(self.s.sign_split_dcls),))
-            floors = (l_floor, s_floor)
+            solver_floor = _invert_dcls_floor(t_logit, (self.solver_margin,), (bool(self.s.sign_split_dcls),))
             if len(self._floor_cache) >= 8:
                 self._floor_cache.clear()
-            self._floor_cache[f_key] = floors
-        l_floor, solver_floor = floors
+            self._floor_cache[f_key] = (l_floor, solver_floor)
         cm0 = cls_max[0]
         active = torch.nonzero(cm0 >= l_floor, as_tuple=False).squeeze(-1)
         if active.numel() == 0:
@@ -7076,7 +7077,7 @@ class FovealWavefrontRunner:
         coefs_act = coef_all[0, :, active].T.contiguous()
         cls_act = cls_all[0, :, active].T  # [n_act, 80]
 
-        k_cls = 2 if confidence < 0.1 else 1
+        k_cls = 2 if confidence < 0.1 and cls_act.shape[-1] > 1 else 1
         if k_cls == 1:
             s_l, lbl = cls_act.max(dim=-1)
             scores_act = s_l.sigmoid()

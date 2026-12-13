@@ -410,6 +410,12 @@ def nms_and_decode_onnx_numpy(
     c_coefs = coefs[cand_mask].astype(np.float32) if coefs is not None else None
 
     order = np.argsort(-c_scores, kind="stable")
+    if conf_thres > 0.01 and len(order) > 1:
+        # The export packs up to two labels per anchor with identical raw
+        # coordinates. Match PyTorch's best-label prediction before voting.
+        # Keep both candidates for low-threshold multi-label evaluation.
+        _, first = np.unique(c_boxes[order], axis=0, return_index=True)
+        order = order[np.sort(first)]
     c_boxes = c_boxes[order]
     c_scores = c_scores[order]
     c_cls = c_cls[order]

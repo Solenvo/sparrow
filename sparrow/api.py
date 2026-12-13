@@ -9,6 +9,7 @@ from pathlib import Path
 import threading
 import time
 import urllib.request
+from urllib.parse import urlsplit
 from typing import Any, Iterator
 import warnings
 
@@ -31,7 +32,7 @@ from .onnx_runtime import (
     read_onnx_metadata,
     read_sidecar_metadata,
 )
-from .results import Boxes, Masks, PredictionResult, filter_raw_detections
+from .results import Boxes, Masks, PredictionResult, candidate_limit, filter_raw_detections, prediction_filename
 from .tracker import SparrowTracker
 from .trainer import run_training
 from .ui import AdaptiveProgressBar
@@ -54,6 +55,35 @@ def _exif_rgb(im: Image.Image) -> Image.Image:
     except Exception:
         pass
     return im.convert("RGB")
+
+
+def _save_image_outputs(
+    result: PredictionResult, path: Path, save: bool, save_json: bool, save_crop: bool
+) -> None:
+    if save:
+        if result.path and "://" not in result.path and path.is_file() and path.samefile(result.path):
+            raise ValueError(f"Output would overwrite the source image {path}. Choose a different output path.")
+        result.save(path, save_json=save_json)
+    elif save_json:
+        write_json(result.to_dict(), path.with_suffix(".json"))
+    if save_crop and len(result):
+        result.crops(save_dir=path.parent / "crops", file_stem=path.stem)
+
+
+def _image_array_u8(arr: np.ndarray) -> np.ndarray:
+    """Normalize grayscale, RGB/BGR and four-channel arrays before either input path."""
+    if arr.ndim not in (2, 3) or arr.size == 0 or (arr.ndim == 3 and arr.shape[2] not in (1, 3, 4)):
+        raise ValueError(f"Expected a non-empty HW, HWC1, HWC3 or HWC4 image, got {arr.shape}")
+    if arr.dtype != np.uint8:
+        scale = 255.0 if float(arr.max()) <= 1.05 else 1.0
+        arr = np.clip(arr * scale, 0, 255).astype(np.uint8)
+    if arr.ndim == 2:
+        arr = arr[:, :, None]
+    if arr.shape[2] == 1:
+        return np.repeat(arr, 3, axis=2)
+    if arr.shape[2] == 4:
+        return np.ascontiguousarray(arr[:, :, :3])
+    return arr
 
 
 class Sparrow:
@@ -216,31 +246,21 @@ class Sparrow:
         if isinstance(source, Image.Image):
             return [(_exif_rgb(source), None)]
         if isinstance(source, np.ndarray):
-            arr = source
-            if arr.ndim == 2:
-                pil = Image.fromarray(arr.astype(np.uint8)).convert("RGB")
-            else:
-                if arr.dtype != np.uint8:
-                    arr_u8 = np.clip(arr * (255.0 if (arr.size > 0 and arr.max() <= 1.0) else 1.0), 0, 255).astype(np.uint8)
-                else:
-                    arr_u8 = arr
-                if bgr and arr_u8.ndim == 3 and arr_u8.shape[2] >= 3:
-                    arr_u8 = np.ascontiguousarray(arr_u8[:, :, :3][:, :, ::-1])
-                pil = Image.fromarray(arr_u8).convert("RGB")
-            return [(pil, None)]
+            arr = _image_array_u8(source)
+            return [(Image.fromarray(arr[:, :, ::-1] if bgr else arr), None)]
         if isinstance(source, torch.Tensor):
             t = source.detach().cpu()
-            if t.ndim == 3:
+            if t.dtype == torch.bfloat16:
+                t = t.float()
+            if t.ndim in (2, 3):
                 t = t[None]
+            elif t.ndim != 4:
+                raise ValueError(f"Expected an HW, CHW or BCHW image tensor, got {tuple(t.shape)}")
             out = []
-            for i in range(t.shape[0]):
-                ti = t[i]
-                if ti.shape[0] in (1, 3):
+            for ti in t:
+                if ti.ndim == 3 and ti.shape[0] in (1, 3, 4):
                     ti = ti.permute(1, 2, 0)
-                arr = ti.numpy()
-                scale = 255.0 if arr.max() <= 1.05 else 1.0
-                pil = Image.fromarray(np.clip(arr * scale, 0, 255).astype(np.uint8)).convert("RGB")
-                out.append((pil, None))
+                out.extend(Sparrow._iter_sources(ti.numpy(), bgr=bgr))
             return out
         if isinstance(source, (list, tuple)):
             merged: list[tuple[Image.Image, str | None]] = []
@@ -253,8 +273,10 @@ class Sparrow:
                 req = urllib.request.Request(s, headers={"User-Agent": "sparrow-vision/1.0"})
                 with urllib.request.urlopen(req, timeout=20) as resp:
                     raw = resp.read()
+                address = urlsplit(s)
+                display_url = address._replace(netloc=address.netloc.rsplit("@", 1)[-1], query="", fragment="").geturl()
                 with Image.open(io.BytesIO(raw)) as im_url:
-                    return [(_exif_rgb(im_url), s)]
+                    return [(_exif_rgb(im_url), display_url)]
             p = Path(s).expanduser()
             if p.is_file():
                 with Image.open(p) as im:
@@ -414,6 +436,7 @@ class Sparrow:
                 allowed_classes=allowed_cls,
                 agnostic_nms=bool(agnostic_nms),
                 save_crop=bool(save_crop),
+                save_json=bool(save_json),
                 slice_size=slice_size,
                 overlap=overlap,
                 quiet=q,
@@ -422,18 +445,12 @@ class Sparrow:
 
         mode_key = mode.strip().lower()
         infer_conf = tracker_obj.low_thresh if tracker_obj is not None else eff_conf
+        decode_limit = candidate_limit(max_det, allowed_cls, agnostic_nms)
 
         # Zero-PIL fast path for single NumPy image / video-frame arrays
         if isinstance(source, np.ndarray) and source.ndim in (2, 3) and mode_key in ("standard", "single", "fast"):
             t0 = time.perf_counter()
-            arr = source
-            if arr.dtype != np.uint8:
-                scale = 255.0 if (arr.size > 0 and float(arr.max()) <= 1.05) else 1.0
-                arr_u8 = np.clip(arr * scale, 0, 255).astype(np.uint8)
-            else:
-                arr_u8 = arr
-            if arr_u8.ndim == 3 and arr_u8.shape[2] == 4:
-                arr_u8 = np.ascontiguousarray(arr_u8[:, :, :3])
+            arr_u8 = _image_array_u8(source)
             oh, ow = int(arr_u8.shape[0]), int(arr_u8.shape[1])
 
             with self._predict_lock:
@@ -456,7 +473,7 @@ class Sparrow:
                         is_bgr=use_bgr,
                         conf=infer_conf,
                         iou=iou,
-                        max_det=max_det,
+                        max_det=decode_limit,
                         want_masks=want_masks,
                     )
                 else:
@@ -467,7 +484,7 @@ class Sparrow:
                         (ow, oh),
                         conf=infer_conf,
                         iou=iou,
-                        max_det=max_det,
+                        max_det=decode_limit,
                         want_masks=want_masks,
                     )
                 boxes_np, scores_np, labels_np, masks_any = filter_raw_detections(
@@ -477,6 +494,7 @@ class Sparrow:
                     masks_any,
                     allowed_classes=allowed_cls,
                     agnostic_nms=bool(agnostic_nms),
+                    max_det=max_det,
                     iou=iou,
                 )
                 track_ids = None
@@ -507,12 +525,8 @@ class Sparrow:
                 trails=trails_map,
                 label_context=lbl_ctx,
             )
-            if save:
-                out_dir = Path(save_dir)
-                out_dir.mkdir(parents=True, exist_ok=True)
-                res.save(out_dir / "pred_0001.jpg", save_json=save_json)
-            if save_crop and len(res) > 0:
-                res.crops(save_dir=Path(save_dir) / "crops")
+            if save or save_crop or save_json:
+                _save_image_outputs(res, Path(save_dir) / "pred_0001.jpg", save, save_json, save_crop)
             return iter([res]) if stream else [res]
 
         items = self._iter_sources(source, bgr=use_bgr)
@@ -521,8 +535,13 @@ class Sparrow:
             show_bar = len(items) > 1 and not q
             pbar = AdaptiveProgressBar(len(items), prefix="Predicting", quiet=not show_bar)
             out_dir = Path(save_dir)
-            seen_save_names: set[str] = set()
+            used_stems: set[str] = set()
             if save:
+                # The batch may contain multiple sources with the same basename.
+                # Check all of them before writing the first annotated image.
+                out_root = out_dir.resolve()
+                if any(src and "://" not in src and Path(src).parent == out_root for _, src in items):
+                    raise ValueError("Output would overwrite a source image. Choose a different output directory.")
                 out_dir.mkdir(parents=True, exist_ok=True)
 
             for idx, (im_or_path, src_path) in enumerate(items, start=1):
@@ -539,7 +558,7 @@ class Sparrow:
                     imgsz=eff_imgsz,
                     conf=infer_conf,
                     iou=iou,
-                    max_det=max_det,
+                    max_det=decode_limit,
                     mode=mode,
                     want_masks=want_masks,
                     slice_size=slice_size,
@@ -552,6 +571,7 @@ class Sparrow:
                     masks_any,
                     allowed_classes=allowed_cls,
                     agnostic_nms=bool(agnostic_nms),
+                    max_det=max_det,
                     iou=iou,
                 )
                 track_ids = None
@@ -576,15 +596,9 @@ class Sparrow:
                     trails=trails_map,
                     label_context=lbl_ctx,
                 )
-                if save:
-                    fname = Path(src_path).name if src_path and not src_path.startswith("http") else f"pred_{idx:04d}.jpg"
-                    if fname in seen_save_names:
-                        p_fn = Path(fname)
-                        fname = f"{p_fn.stem}_{idx:04d}{p_fn.suffix or '.jpg'}"
-                    seen_save_names.add(fname)
-                    res.save(out_dir / fname, save_json=save_json)
-                if save_crop and len(res) > 0:
-                    res.crops(save_dir=out_dir / "crops")
+                if save or save_crop or save_json:
+                    name = prediction_filename(src_path, idx, used_stems)
+                    _save_image_outputs(res, out_dir / name, save, save_json, save_crop)
                 if show_bar:
                     pbar.update(idx, {"dets": len(res), "ms": round(dt_ms, 1)})
                 yield res

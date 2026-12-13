@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import json
 import os
 from pathlib import Path
 import queue
@@ -17,7 +18,7 @@ import torch
 
 from ._video_urls import open_https_capture, open_youtube, youtube_video_id
 from .backends import _EXPLICIT_ORT_BACKENDS, align_imgsz
-from .results import Boxes, Masks, PredictionResult, filter_raw_detections
+from .results import Boxes, Masks, PredictionResult, candidate_limit, filter_raw_detections
 from .ui import AdaptiveProgressBar
 from .utils import physical_cpu_count
 
@@ -160,6 +161,14 @@ class FastFramePreprocessor:
     ) -> None:
         """Resize `frame_u8` directly into `canvas_u8[top:top+nh, left:left+nw]`."""
         cv2 = self._cv2
+        # Recycled canvases can contain a previous image with a different
+        # aspect ratio. Restore just the padding, including odd trailing pixels.
+        if nh < dst_h:
+            canvas_u8[:top].fill(114)
+            canvas_u8[top + nh:].fill(114)
+        if nw < dst_w:
+            canvas_u8[top:top + nh, :left].fill(114)
+            canvas_u8[top:top + nh, left + nw:].fill(114)
         roi = canvas_u8[top : top + nh, left : left + nw]
         if cv2 is not None:
             src = frame_u8
@@ -636,6 +645,7 @@ def iter_hyper_video(
     allowed_classes: set[int] | None = None,
     agnostic_nms: bool = False,
     save_crop: bool = False,
+    save_json: bool = False,
     slice_size: int | tuple[int, int] = 640,
     overlap: float = 0.20,
     quiet: bool = False,
@@ -661,6 +671,7 @@ def iter_hyper_video(
         and (os.cpu_count() or 4) < physical_cpu_count(16) + 2
     )
     infer_conf = tracker.low_thresh if tracker is not None else float(conf)
+    decode_limit = candidate_limit(max_det, allowed_classes, agnostic_nms)
 
     if youtube_id is not None:
         # Keep the canonical link in results. Signed media URLs stay in the decoder.
@@ -669,28 +680,38 @@ def iter_hyper_video(
     elif isinstance(source, int) or (isinstance(source, str) and source.strip().isdigit()):
         cap_arg = int(str(source).strip())
         src_label = f"webcam_{cap_arg}"
-    elif isinstance(source, str) and source.strip().lower().startswith(("http://", "https://")):
+    elif isinstance(source, str) and "://" in source:
         cap_arg = source.strip().split("#", 1)[0]
-        src_label = Path(cap_arg.split("?", 1)[0]).stem or "stream"
+        src_label = Path(urlsplit(cap_arg).path).stem or "stream"
     else:
         p_src = Path(str(source)).expanduser()
         cap_arg = str(p_src) if p_src.exists() else str(source)
         src_label = Path(str(source).split("?", 1)[0]).stem or "stream"
 
     display_source = str(cap_arg)
-    if youtube_id is None and display_source.lower().startswith(("http://", "https://")):
+    if youtube_id is None and "://" in display_source:
         # A signed link may include temporary credentials in the query.
         address = urlsplit(display_source)
         display_source = address._replace(netloc=address.netloc.rsplit("@", 1)[-1], query="", fragment="").geturl()
 
-    out_video_path: Path | None = None
-    if save:
-        sp_out = Path(save_path_or_dir)
-        if sp_out.suffix.lower() in VIDEO_EXTS:
-            out_video_path = sp_out
-        else:
-            sp_out.mkdir(parents=True, exist_ok=True)
-            out_video_path = sp_out / f"{src_label}_pred.mp4"
+    target = Path(save_path_or_dir)
+    if target.suffix.lower() not in VIDEO_EXTS:
+        target = target / f"{src_label}_pred.mp4"
+    if save and isinstance(cap_arg, str) and "://" not in cap_arg and target.is_file() and target.samefile(cap_arg):
+        raise ValueError(f"Output would overwrite the source video {target}. Choose a different output path.")
+    if save or save_json or save_crop:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    out_video_path = target if save else None
+    json_stream = None
+
+    def save_frame_data(result: PredictionResult) -> None:
+        nonlocal json_stream
+        if save_crop and len(result):
+            result.crops(save_dir=target.parent / "crops", file_stem=src_label)
+        if save_json:
+            if json_stream is None:
+                json_stream = target.with_suffix(".jsonl").open("w", encoding="utf-8", buffering=1)
+            json_stream.write(json.dumps(result.to_dict()) + "\n")
 
     try:
         import cv2  # type: ignore
@@ -770,13 +791,13 @@ def iter_hyper_video(
                         if hasattr(eng, "can_infer_cpu_u8") and eng.can_infer_cpu_u8((dh, dw)):
                             boxes_np, scores_np, labels_np, masks_any = eng.infer_single_u8_canvas(
                                 canvas_cache, (sx, sy, float(left), float(top)), (ow, oh),
-                                is_bgr=True, conf=infer_conf, iou=iou, max_det=max_det, want_masks=want_masks,
+                                is_bgr=True, conf=infer_conf, iou=iou, max_det=decode_limit, want_masks=want_masks,
                             )
                         else:
                             x_t = preproc.canvases_to_tensor([canvas_cache], input_is_bgr=True)
                             boxes_np, scores_np, labels_np, masks_any = eng.infer_single_letterboxed(
                                 x_t, (sx, sy, float(left), float(top)), (ow, oh),
-                                conf=infer_conf, iou=iou, max_det=max_det, want_masks=want_masks,
+                                conf=infer_conf, iou=iou, max_det=decode_limit, want_masks=want_masks,
                             )
                     else:
                         pil_tmp = Image.fromarray(frame_bgr[:, :, ::-1])
@@ -786,7 +807,7 @@ def iter_hyper_video(
                             imgsz=eff_imgsz,
                             conf=infer_conf,
                             iou=iou,
-                            max_det=max_det,
+                            max_det=decode_limit,
                             mode=mode,
                             want_masks=want_masks,
                             slice_size=slice_size,
@@ -800,6 +821,7 @@ def iter_hyper_video(
                         masks_any,
                         allowed_classes=allowed_classes,
                         agnostic_nms=agnostic_nms,
+                        max_det=max_det,
                         iou=iou,
                     )
                     track_ids = None
@@ -824,9 +846,7 @@ def iter_hyper_video(
                         trails=trails_map,
                         label_context=lbl_ctx,
                     )
-                    if save_crop and len(res) > 0:
-                        crop_base = out_video_path.parent if out_video_path is not None else Path(save_path_or_dir)
-                        res.crops(save_dir=crop_base / "crops")
+                    save_frame_data(res)
                     if out_video_path is not None:
                         if async_writer is None:
                             async_writer = _AsyncVideoWriter(out_video_path, fps / step_stride, ow, oh, stop_event, plot_workers=min(4, max(2, (os.cpu_count() or 4) // 2)) if prep_dev.type != "cpu" else 1)
@@ -874,7 +894,7 @@ def iter_hyper_video(
                                 is_bgr=True,
                                 conf=infer_conf,
                                 iou=iou,
-                                max_det=max_det,
+                                max_det=decode_limit,
                                 want_masks=want_masks,
                             )
                         ]
@@ -886,12 +906,12 @@ def iter_hyper_video(
 
                         if hasattr(eng, "infer_batch_letterboxed"):
                             preds = eng.infer_batch_letterboxed(
-                                x_b, tfms, whs, conf=infer_conf, iou=iou, max_det=max_det, want_masks=want_masks
+                                x_b, tfms, whs, conf=infer_conf, iou=iou, max_det=decode_limit, want_masks=want_masks
                             )
                         else:
                             preds = [
                                 eng.infer_single_letterboxed(
-                                    x_b[k : k + 1], tfms[k], whs[k], conf=infer_conf, iou=iou, max_det=max_det, want_masks=want_masks
+                                    x_b[k : k + 1], tfms[k], whs[k], conf=infer_conf, iou=iou, max_det=decode_limit, want_masks=want_masks
                                 )
                                 for k in range(len(tfms))
                             ]
@@ -906,6 +926,7 @@ def iter_hyper_video(
                             masks_any,
                             allowed_classes=allowed_classes,
                             agnostic_nms=agnostic_nms,
+                            max_det=max_det,
                             iou=iou,
                         )
                         track_ids = None
@@ -928,9 +949,7 @@ def iter_hyper_video(
                             trails=trails_map,
                             label_context=lbl_ctx,
                         )
-                        if save_crop and len(res) > 0:
-                            crop_base = out_video_path.parent if out_video_path is not None else Path(save_path_or_dir)
-                            res.crops(save_dir=crop_base / "crops")
+                        save_frame_data(res)
                         if out_video_path is not None:
                             if async_writer is None:
                                 async_writer = _AsyncVideoWriter(out_video_path, fps / step_stride, ow, oh, stop_event, plot_workers=min(4, max(2, (os.cpu_count() or 4) // 2)) if prep_dev.type != "cpu" else 1)
@@ -947,6 +966,8 @@ def iter_hyper_video(
             completed_cleanly = True
         finally:
             stop_event.set()
+            if json_stream is not None:
+                json_stream.close()
             if grabber is not None:
                 grabber.stop()
             if prefetcher is not None:
@@ -986,7 +1007,7 @@ def iter_hyper_video(
                 imgsz=eff_imgsz,
                 conf=infer_conf,
                 iou=iou,
-                max_det=max_det,
+                max_det=decode_limit,
                 mode=mode,
                 want_masks=want_masks,
                 slice_size=slice_size,
@@ -999,6 +1020,7 @@ def iter_hyper_video(
                 masks_any,
                 allowed_classes=allowed_classes,
                 agnostic_nms=agnostic_nms,
+                max_det=max_det,
                 iou=iou,
             )
             track_ids = None
@@ -1022,6 +1044,7 @@ def iter_hyper_video(
                 trails=trails_map,
                 label_context=lbl_ctx,
             )
+            save_frame_data(res)
             if out_video_path is not None:
                 if writer is None:
                     writer = VideoWriterHandle(out_video_path, fps / step_stride, orig_w, orig_h)
@@ -1031,6 +1054,8 @@ def iter_hyper_video(
             if max_frames is not None and yielded >= max_frames:
                 break
     finally:
+        if json_stream is not None:
+            json_stream.close()
         reader.close()
         if writer is not None:
             writer.close()

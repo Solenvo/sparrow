@@ -106,7 +106,7 @@ python examples/onnx_standalone.py --model sparrow.onnx --source street.jpg --ou
 ```
 
 ### Option C: Raw Tensor I/O Contract (`C++`, `Rust`, `Swift`, `Kotlin` & `DeepStream`)
-Integrating an exported `.onnx`, TensorRT `.engine`, OpenVINO `.xml`, or CoreML `.mlpackage` artifact directly into a non-Python application? Every exported Sparrow graph obeys a deterministic, post-Vernier / post-Solver I/O contract:
+Standard and flip exports use the following tensors. The pure-convolution `onnx-npu` variant returns separate boxes and class scores, as shown in [the standalone decoder](examples/onnx_standalone.py).
 
 | Tensor Name | Direction | Shape &amp; Dtype | Semantics |
 | :--- | :---: | :--- | :--- |
@@ -122,6 +122,8 @@ Integrating an exported `.onnx`, TensorRT `.engine`, OpenVINO `.xml`, or CoreML 
 - Bilinearly resize RGB image to `(nw, nh)`, paste into `[top : top + nh, left : left + nw]` on a `114`-filled `(in_h, in_w, 3)` buffer, transpose `HWC -> CHW`, and scale by `1.0 / 255.0`.
 
 **2. Box Restoration &amp; ROI Mask Decode:**
+- A candidate can have two labels. In the development SDK, predictions at `conf > 0.01` keep the best score for each exact set of raw box coordinates before class-wise NMS. Lower thresholds keep both labels for evaluation. Group boxes before rounding or clipping so nearby objects stay separate.
+- The refinement step contributes to class scores even when `masks=False`. If you exported a boxes-only ONNX model with 1.0.0, export it again with the updated code to include that step. The checkpoint needs no further training.
 - Restore surviving post-NMS boxes to native image coordinates (`sx = nw / orig_w`, `sy = nh / orig_h`):
   `nat_x1 = clamp((x1 - left) / sx, 0, orig_w)`, `nat_y1 = clamp((y1 - top) / sy, 0, orig_h)` (same for `x2, y2`).
 - For each surviving instance `i` when `task == "segment"`: crop `prototypes[b, :, py1:py2, px1:px2]` around `[x1 * 0.25 - 1 .. x2 * 0.25 + 1]`, compute dot product `logit(y, x) = dot(prototypes[b, :, y, x], coefficients[b, i, :])`, apply `prob = 1 / (1 + exp(-logit))`, bilinearly upsample the cropped ROI to `(nat_x2 - nat_x1, nat_y2 - nat_y1)`, and threshold `prob > 0.50` (`0.47` for soft-edge parity).
@@ -164,6 +166,18 @@ for frame in model.track(url, stream=True, max_frames=120):
 Use `model(url, stream=True)` for detection and segmentation without IDs. To return a list for a YouTube source, set `max_frames`. Recorded videos process frames in order. Live streams favor the latest frame unless you set `drop_stale=False`.
 
 Sparrow's ByteTrack-style tracker uses Kalman motion prediction and a second pass over low-confidence detections to reconnect tracks. IDs belong to one stream. Long occlusions and camera cuts can change them. Keep `vid_stride=1` for counting and smooth motion.
+
+### Save detections and crops
+
+In the development version, use `--no-save` to skip the annotated copy. For example, to keep just the track history and individual person crops, run
+
+```bash
+sparrow track --source hall.mp4 --classes person --no-save --save-json --save-crop --output review
+```
+
+`review/hall_pred.jsonl` contains one record per processed frame, including frames with no detections. Read `speed.frame` for the source frame number and `detections` for the boxes, scores and track IDs. The JPEGs in `review/crops/person/` include the frame number in each filename. For still images, `--save-json` writes one JSON file per image.
+
+The Python equivalents are `save=False, save_json=True, save_crop=True`. When streaming, consume the iterator to write the records.
 
 ### High-Throughput Video, Live Streams & Multi-Object Tracking (`O(1)` RAM)
 Pass `stream=True` to iterate over arbitrarily long `.mp4`/`.avi`/`.mov` videos, webcams (`source=0`), RTSP streams (`rtsp://...`), or huge image folders with constant memory usage. Sparrow pipelines asynchronous decoding, SIMD/pinned H2D letterboxing, `rect="auto"` stride-32 shapes, GPU micro-batching (`batch=4`), fast ROI mask decoding, and OpenCV BGR rendering (`res.plot_bgr()`) alongside ByteTrack + Kalman tracking (`model.track(...)`, `boxes.id`):

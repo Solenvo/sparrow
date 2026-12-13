@@ -2,7 +2,7 @@
 
 Executes the entire Sparrow-Next pipeline (backbone, 2D-RoPE pooled global context,
 unshuffle-free BiFPN, FP32-epilogue NHWC prototype generator, dual-tower readouts,
-certified 3x3 sparse stencil head, mode coalescing, per-mode fused 2-pass Vernier +
+3x3 sparse stencil head, mode coalescing, per-mode fused 2-pass Vernier +
 2-pass BoxProtoSolver, and parallel tight-ROI mask decoding) inside a single
 persistent OpenMP parallel region in C++17 (`_cpu_int8_kernels.cpp`).
 
@@ -665,7 +665,7 @@ class SparrowCpuInt8Engine:
         model: nn.Module,
         calib_images: torch.Tensor | np.ndarray,
         n_threads: int = 4,
-        certified_margin: float = 2.09,
+        certified_margin: float | None = None,
         solver_margin: float = 1.20,
         cls0_margin: float = 2.65,
     ) -> None:
@@ -677,7 +677,7 @@ class SparrowCpuInt8Engine:
             )
         self._lib = _load_cpu_int8_lib()
         self.n_threads = int(n_threads)
-        self.certified_margin = float(certified_margin)
+        self.certified_margin = certified_margin
         self.solver_margin = float(solver_margin)
         self.cls0_margin = float(cls0_margin)
         self._floor_cache: dict[tuple[float, float, float, float], tuple[float, float, float]] = {}
@@ -1792,6 +1792,11 @@ class SparrowCpuInt8Engine:
         return int(self._blob.nbytes)
 
     def _get_floors(self, confidence: float) -> tuple[float, float, float]:
+        # A fine-tuned head can raise a candidate's score by more than the
+        # margins measured on COCO. Keep the top-K budgets, but only prune
+        # by intermediate score when a caller supplies a checkpoint bound.
+        if self.certified_margin is None:
+            return -math.inf, -math.inf, -math.inf
         f_key = (round(float(confidence), 6), self.certified_margin, self.solver_margin, self.cls0_margin)
         cached = self._floor_cache.get(f_key)
         if cached is not None:
@@ -2103,7 +2108,7 @@ class SparrowCpuFloatEngine(SparrowCpuInt8Engine):
         model: nn.Module,
         n_threads: int = 8,
         in_hw: tuple[int, int] = (640, 640),
-        certified_margin: float = 2.09,
+        certified_margin: float | None = None,
         solver_margin: float = 1.20,
         cls0_margin: float = 2.65,
         use_dyn_int8: bool = False,
@@ -2112,7 +2117,7 @@ class SparrowCpuFloatEngine(SparrowCpuInt8Engine):
         self.n_threads = int(n_threads)
         self.in_h = int(in_hw[0])
         self.in_w = int(in_hw[1])
-        self.certified_margin = float(certified_margin)
+        self.certified_margin = certified_margin
         self.solver_margin = float(solver_margin)
         self.cls0_margin = float(cls0_margin)
         self.use_dyn_int8 = bool(use_dyn_int8)
@@ -2993,7 +2998,7 @@ class SparrowCpuDynamicInt8Engine(SparrowCpuFloatEngine):
         model: nn.Module,
         n_threads: int = 8,
         in_hw: tuple[int, int] = (640, 640),
-        certified_margin: float = 2.09,
+        certified_margin: float | None = None,
         solver_margin: float = 1.20,
         cls0_margin: float = 2.65,
     ) -> None:

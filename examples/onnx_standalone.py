@@ -164,6 +164,10 @@ class StandaloneSparrowOnnx:
         cb, cs, cc = dets[keep_c, :4], dets[keep_c, 4], np.rint(dets[keep_c, 5]).astype(np.int64)
         ck = coefs[keep_c] if coefs is not None else None
         order = np.argsort(-cs, kind="stable")
+        if conf > 0.01 and len(order) > 1:
+            # Match the SDK's best-label choice for the same raw coordinates.
+            _, first = np.unique(cb[order], axis=0, return_index=True)
+            order = order[np.sort(first)]
         cb, cs, cc = cb[order], cs[order], cc[order]
         if ck is not None:
             ck = ck[order]

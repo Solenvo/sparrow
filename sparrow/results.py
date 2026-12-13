@@ -381,6 +381,25 @@ def _get_pill_sprite_bgr(
     return sprite_bgr, sprite_mask
 
 
+def prediction_filename(source: str | None, index: int, used_stems: set[str]) -> str:
+    """Reserve a distinct basename for each image, its JSON and its crops in a batch."""
+    path = Path(source) if source and "://" not in source else Path(f"pred_{index:04d}.jpg")
+    stem = path.stem
+    suffix = index
+    while stem.casefold() in used_stems:
+        stem = f"{path.stem}_{suffix:04d}"
+        suffix += 1
+    used_stems.add(stem.casefold())
+    return stem + path.suffix
+
+
+def candidate_limit(max_det: int, allowed_classes: set[int] | None, agnostic_nms: bool) -> int:
+    """Keep the normal decoder budget until class filtering and cross-class NMS finish."""
+    if max_det < 1:
+        raise ValueError("max_det must be positive")
+    return max(100, max_det) if allowed_classes is not None or agnostic_nms else max_det
+
+
 def filter_raw_detections(
     boxes_np: np.ndarray,
     scores_np: np.ndarray,
@@ -389,11 +408,12 @@ def filter_raw_detections(
     *,
     allowed_classes: set[int] | None = None,
     agnostic_nms: bool = False,
+    max_det: int | None = None,
     iou: float = 0.50,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, Any]:
     """Filter raw detections by class whitelist and/or class-agnostic NMS prior to tracking/wrapping."""
     n = len(boxes_np)
-    if n == 0 or (allowed_classes is None and not agnostic_nms):
+    if n == 0 or (allowed_classes is None and not agnostic_nms and (max_det is None or n <= max_det)):
         return boxes_np, scores_np, labels_np, masks_any
     idx = np.arange(n, dtype=np.int64)
     if allowed_classes is not None:
@@ -408,6 +428,8 @@ def filter_raw_detections(
             float(iou),
         )
         idx = idx[keep_t.detach().cpu().numpy()]
+    if max_det is not None:
+        idx = idx[:max_det]
     if len(idx) == n:
         return boxes_np, scores_np, labels_np, masks_any
     b_out = boxes_np[idx]
@@ -708,6 +730,7 @@ class PredictionResult:
         pad: int | float = 0,
         mask_cutout: bool = False,
         save_dir: str | Path | None = None,
+        file_stem: str | None = None,
     ) -> list[dict[str, Any]]:
         """Extract tight per-instance image crops (optionally RGBA mask-isolated cutouts for VLM/OCR/CLIP)."""
         h, w = self.orig_shape
@@ -722,6 +745,12 @@ class PredictionResult:
         roi_crops = self.masks.iter_crops() if (mask_cutout and self.masks is not None and len(self.masks) == n) else None
         has_ids = self.boxes.id is not None and len(self.boxes.id) == n
         out_root = Path(save_dir) if save_dir is not None else None
+        stem = Path(file_stem).name if file_stem else (
+            Path(self.path).stem if self.path and "://" not in self.path else "frame"
+        )
+        frame = (self.speed or {}).get("frame")
+        if frame is not None:
+            stem = f"{stem}_frame_{int(frame):06d}"
         items: list[dict[str, Any]] = []
 
         for i in range(n):
@@ -763,7 +792,6 @@ class PredictionResult:
                 cls_dir = out_root / safe_cls
                 cls_dir.mkdir(parents=True, exist_ok=True)
                 ext = ".png" if roi_crops is not None else ".jpg"
-                stem = Path(self.path).stem if (self.path and not self.path.startswith("http")) else "frame"
                 saved_path = cls_dir / f"{stem}_crop_{i + 1:04d}{ext}"
                 pil_crop.save(saved_path)
 

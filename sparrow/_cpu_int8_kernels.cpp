@@ -4807,8 +4807,7 @@ static void refine_single_mode_f32(
     const float* gr_ptrs[3],
     float solver_floor,
     int in_h,
-    int in_w,
-    bool run_solver
+    int in_w
 ) {
     const int l = mode.lvl;
     const int ph = in_h >> 2, pw = in_w >> 2;
@@ -4954,8 +4953,9 @@ static void refine_single_mode_f32(
     mode.logit = apply_dcls_scalar(mode.logit, aux[0], td.v_sign_split != 0);
     for (int c = 0; c < 32; ++c) mode.coef[c] += aux[1 + c];
 
-    // Stage-2 Post-Vernier Certified Reachability Gate!
-    if (!run_solver || td.s_passes <= 0 || mode.logit < solver_floor) {
+    // The solver also updates the class score. Only skip mask rasterization
+    // when the caller requests boxes alone.
+    if (td.s_passes <= 0 || mode.logit < solver_floor) {
         mode.score = sigmoid_scalar(mode.logit);
         return;
     }
@@ -5518,7 +5518,7 @@ SPARROW_API int32_t sparrow_cpu_int8_infer(
             }
         }
 
-        // 2. Single-thread <15 us certified cls0_max scan + 3x3 stencil construction
+        // 2. Select candidate cells and construct the 3x3 stencil.
         if (tid == 0) {
             const float* cmax = reinterpret_cast<const float*>(arena + td.cls0_max_off);
             const int eff_cap = std::min((int)pre_cand_cap, 1024);
@@ -5723,7 +5723,7 @@ SPARROW_API int32_t sparrow_cpu_int8_infer(
                     coef_hid, cr_out, cr_rows, C_coef, false
                 );
 
-                // Check exact Stage-1 fg_gate on cls_aligned = cls0 + cr_out[32..32+N_cls-1]
+                // Optional pruning on cls_aligned = cls0 + cr_out[32..32+N_cls-1].
                 const float* cls0_row = reinterpret_cast<const float*>(arena + td.cls0_off[l]) + loc * cls0_stride;
                 float best1 = -1.0e30f, best2 = -1.0e30f;
                 int cls1 = 0, cls2 = 0;
@@ -5811,7 +5811,7 @@ SPARROW_API int32_t sparrow_cpu_int8_infer(
                 for (;;) {
                     int m = mode_cursor.fetch_add(1, std::memory_order_relaxed);
                     if (m >= n_modes) break;
-                    refine_single_mode_f32(modes[m], td, blob, protos_nhwc, gr_ptrs, solver_floor, in_h, in_w, (decode_masks != 0));
+                    refine_single_mode_f32(modes[m], td, blob, protos_nhwc, gr_ptrs, solver_floor, in_h, in_w);
                 }
                 bar.wait();
             }

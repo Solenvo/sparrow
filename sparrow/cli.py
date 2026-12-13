@@ -19,11 +19,12 @@ import json
 import sys
 from pathlib import Path
 
-from .api import Sparrow
+from .api import Sparrow, _save_image_outputs
 from .backends import doctor_report
 from .datasets import audit_dataset, split_dataset
 from .evaluator import score_coco_predictions
 from .hub import verify_release_readiness
+from .results import prediction_filename
 from .ui import Style, supports_ansi, supports_unicode
 from .workflows import is_video_or_stream_source
 
@@ -89,6 +90,9 @@ def _normalize_argv(argv: list[str]) -> list[str]:
                 out.append("--no-simplify")
                 continue
             if k_clean == "simplify" and v_low in ("true", "1", "yes"):
+                continue
+            if k_clean == "save" and v_low in ("false", "0", "no"):
+                out.append("--no-save")
                 continue
             if k_clean in bool_flags:
                 if v_low in ("true", "1", "yes"):
@@ -189,8 +193,8 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--device", default="auto")
         p.add_argument("--backend", default="auto")
         p.add_argument("--output", default="runs/predict")
-        p.add_argument("--save", action="store_true", default=True)
-        p.add_argument("--save-json", action="store_true")
+        p.add_argument("--save", action=argparse.BooleanOptionalAction, default=True, help="Write annotated images or video")
+        p.add_argument("--save-json", action="store_true", help="Save JSON per image or one JSONL record per video frame")
         p.add_argument("--save-crop", action="store_true", help="Save rectangular JPEG crops. For transparent PNGs use result.crops(mask_cutout=True, save_dir=...) in Python.")
         p.add_argument("--no-pretrained", action="store_true")
         p.add_argument("--quiet", action="store_true")
@@ -437,6 +441,7 @@ def main(argv: list[str] | None = None) -> int:
                 slice_size=int(getattr(args, "slice_size", 640)),
                 overlap=float(getattr(args, "overlap", 0.20)),
                 save=args.save,
+                save_json=args.save_json,
                 save_crop=bool(getattr(args, "save_crop", False)),
                 save_dir=out_p,
                 stream=True,
@@ -452,10 +457,12 @@ def main(argv: list[str] | None = None) -> int:
                 n_frames += 1
                 tot_d += len(r)
             if not args.quiet:
-                print(f"Processed {n_frames} video frame(s), {tot_d} total detections -> {out_p}")
+                dest = f" -> {out_p}" if args.save or args.save_json or args.save_crop else ""
+                print(f"Processed {n_frames} video frame(s), {tot_d} total detections{dest}")
             return 0
 
-        save_dir = out_p.parent if out_p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp") else out_p
+        file_output = out_p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
+        save_dir = out_p.parent if file_output else out_p
         results = sp.predict(
             args.source,
             conf=args.conf,
@@ -470,30 +477,24 @@ def main(argv: list[str] | None = None) -> int:
             track=use_track,
             persist=bool(getattr(args, "persist", False)),
             tracker_buffer=int(getattr(args, "tracker_buffer", 30)),
-            save=False,
-            save_crop=bool(getattr(args, "save_crop", False)),
+            stream=not file_output,
+            save=args.save and not file_output,
+            save_crop=args.save_crop and not file_output,
+            save_json=args.save_json and not file_output,
             save_dir=save_dir,
             quiet=args.quiet,
         )
-        assert isinstance(results, list)
-        if args.save:
-            if len(results) == 1 and out_p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
-                saved = results[0].save(out_p, save_json=args.save_json)
-                if not args.quiet:
-                    print(f"Saved {len(results[0])} detections -> {saved} [{results[0].speed['backend']}]")
-            else:
-                save_dir.mkdir(parents=True, exist_ok=True)
-                seen_names: set[str] = set()
-                for idx, r in enumerate(results, start=1):
-                    fname = Path(r.path).name if r.path and not r.path.startswith("http") else f"pred_{idx:04d}.jpg"
-                    if fname in seen_names:
-                        p_fn = Path(fname)
-                        fname = f"{p_fn.stem}_{idx:04d}{p_fn.suffix or '.jpg'}"
-                    seen_names.add(fname)
-                    r.save(save_dir / fname, save_json=args.save_json)
-                if not args.quiet:
-                    tot_d = sum(len(r) for r in results)
-                    print(f"Processed {len(results)} image(s), {tot_d} total detections -> {save_dir}")
+        used_stems: set[str] = set()
+        count = tot_d = 0
+        for count, result in enumerate(results, start=1):
+            tot_d += len(result)
+            if file_output:
+                assert isinstance(results, list)
+                path = out_p if len(results) == 1 else save_dir / prediction_filename(result.path, count, used_stems)
+                _save_image_outputs(result, path, args.save, args.save_json, args.save_crop)
+        if not args.quiet:
+            dest = f" -> {save_dir}" if args.save or args.save_json or args.save_crop else ""
+            print(f"Processed {count} image(s), {tot_d} total detections{dest}")
         return 0
 
     if args.command == "train":
