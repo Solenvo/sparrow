@@ -23,7 +23,7 @@ Sparrow detects objects in 80 COCO categories and produces a separate mask for e
 
 ## Quickstart
 
-Install `python -m pip install sparrow-vision`. Run the following beside a file named `photo.jpg`. The SDK downloads the requested preset on first use and verifies its SHA-256 checksum.
+Install or upgrade with `python -m pip install -U sparrow-vision`. Run the following beside a file named `photo.jpg`. The SDK downloads the requested preset on first use and verifies its SHA-256 checksum.
 
 ```python
 from sparrow import Sparrow
@@ -37,6 +37,14 @@ for item in result.crops(mask_cutout=True, save_dir="cutouts"):
 Choose `sparrow-l` for higher accuracy or `sparrow-scratch` to evaluate a compact model trained without distillation. The fourth file, `sparrow-l1-historical.pt`, is the 16.39M-parameter teacher used to train `sparrow.pt`. Its role is documented in [the training records](https://github.com/Solenvo/sparrow/tree/main/reproduce).
 
 ---
+
+## Sparrow 1.0.1
+
+The four checkpoints are unchanged. Upgrade the [Python package](https://pypi.org/project/sparrow-vision/1.0.1/) to get live training curves, checkpoint recovery, YouTube tracking and fixes for fine-tuned models on CPU and ONNX.
+
+- **Training.** Open `results.html` in the run folder to inspect the curves. Continue with `resume=True` and the same `output_dir`. [Try fine-tuning in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/02_custom_dataset_finetuning.ipynb).
+- **Export.** If you created a boxes-only ONNX graph with 1.0.0, export it again from the same checkpoint to include score refinement. [Export guide](https://github.com/Solenvo/sparrow/blob/main/DEPLOYMENT.md).
+- **Video.** Install `python -m pip install -U "sparrow-vision[youtube]"` to [track a public video](https://github.com/Solenvo/sparrow/blob/main/DEPLOYMENT.md#video-links).
 
 ## 1. Official Model Lineup (`COCO val2017`)
 
@@ -70,7 +78,7 @@ Accuracy is **not** identical across all execution backends because real-time de
   | **`YOLO26n-seg`, native NMS-enabled** | **`40.36%`** *(`40.6%` pub.)* | `34.32%` *(`34.4%` pub.)* | `Ultralytics 8.4.51` (`yolo26n-seg.pt` `361fbfab...`), `imgsz=640, rect=False, conf=0.001, iou=0.7, max_det=100, end2end=False, save_json=True` |
   | **`YOLO26n-seg`, native NMS-free** | `39.43%` *(`39.6%` pub.)* | `33.65%` *(`33.9%` pub.)* | `Ultralytics 8.4.51` (`yolo26n-seg.pt` `361fbfab...`), `imgsz=640, rect=False, conf=0.001, iou=0.7, max_det=100, end2end=True, save_json=True` |
 
-  Single-pass Sparrow (`v5`, `v4`, `sparrow.onnx`, and native `cpu-avx2`) leads `YOLO26n-seg` NMS-free on both Box and Mask AP (`+0.94 / +1.21` for `v5`) and leads `YOLO26n-seg` NMS-enabled on **Mask AP** (`+0.54` for `v5`/`v4`; `+0.08` to `+0.21` for single-pass ONNX). On Box AP against `YOLO26n-seg` NMS-enabled (`40.36%`), `Scorer-v5` reaches `40.37%` (`+0.014` AP, paired `95%` interval `-0.48` to `+0.51`, i.e., statistical parity) while frozen `Scorer-v4` scores `40.25%` (`-0.11` AP). Exporting with `tta=True` (`sparrow_tta.onnx`) produces a single 2-view `.onnx` graph that leads both single-pass `YOLO26n-seg` heads on both Box and Mask AP at ~2x inference work.
+  Sparrow v5 leads the NMS-free head by 0.94 box AP and 1.21 mask AP. Against the NMS-enabled head, it gains 0.54 mask AP and effectively ties on boxes (paired 95% interval for the difference, −0.48 to +0.51). Single-pass ONNX gains 0.08 to 0.21 mask AP over that head. The native CPU path scores 34.20 mask AP, 0.12 points below it. The optional two-view ONNX export uses about twice the inference work.
 - **Validation Selection**: All `COCO` numbers are `val2017` results (`test-dev2017` was not used). For `sparrow.pt`, `24` candidate checkpoints (`s1_final` plus Stage-2 EMA, Slow-EMA, and tail-SWA snapshots) were evaluated on `val2017` ([`official_sparrow_s2_apache_champion.selection.json`](runs/sparrow-next-s2-max-ceiling-apache/official_sparrow_s2_apache_champion.selection.json)), spanning `40.06% - 40.27%` Box AP and `34.74% - 34.86%` Mask AP (`40.19% - 40.27%` Box / `34.79% - 34.86%` Mask across the 23 Stage-2 candidates).
 
 ---
