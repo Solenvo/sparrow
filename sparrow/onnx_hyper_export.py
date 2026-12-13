@@ -1033,7 +1033,10 @@ class SparrowNpuOnnxModel(nn.Module):
             bm = self.cr_bm_conv[lvl](coef_hid)  # [B, 32 + 64 + 4, H, W]
             dfl_tot = (dfl_0 + bm[:, self.mask_dim : self.mask_dim + c_dfl]).float()
             dfl_prob = dfl_tot.reshape(-1, 4, self.reg_max, h_l * w_l).softmax(dim=2).reshape(-1, c_dfl, h_l, w_l)
-            dist = self.dfl_conv.float()(dfl_prob) * self.box_scale_clamped[lvl].float().view(1, 4, 1, 1)
+            # Keep the second expectation in FP32 without changing the shared
+            # convolution used for the next level's FP16 input.
+            dist = F.conv2d(dfl_prob, self.dfl_conv.weight.float(), groups=4)
+            dist = dist * self.box_scale_clamped[lvl].float().view(1, 4, 1, 1)
             fine = torch.tanh(bm[:, self.mask_dim + c_dfl :].float())
             d_px = (dist + fine) * float(stride)
             ctr_f = getattr(self, f"center_map_{lvl}").float()

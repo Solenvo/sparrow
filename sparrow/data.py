@@ -1706,7 +1706,10 @@ def _photometric_nhwc_to_nchw_eager(images_u8: torch.Tensor, params: torch.Tenso
 _COMPILED_PHOTO_FN = None
 
 
-def gpu_prepare_batch(images: torch.Tensor, targets: list[dict], device: torch.device, side: int | None = None):
+def gpu_prepare_batch(
+    images: torch.Tensor, targets: list[dict], device: torch.device, side: int | None = None,
+    *, compile_photo: bool = True,
+):
     """Transfer batch to GPU, fuse NHWC uint8 -> channels_last float32 + PIL-equivalent photometric jitter + resize."""
     global _COMPILED_PHOTO_FN
     pre_packed = targets[0].get("_packed_batch") if targets else None
@@ -1719,7 +1722,9 @@ def gpu_prepare_batch(images: torch.Tensor, targets: list[dict], device: torch.d
             params_gpu = torch.tensor(
                 [t.get("_photo_params", (1.0, 1.0, 1.0)) for t in targets], device=device, dtype=torch.float32
             )
-        if img_gpu.is_cuda:
+        # Compilers can fail at first invocation even if torch.compile() returns
+        # a callable. Eager training must work with a driver-only CUDA install.
+        if compile_photo and img_gpu.is_cuda:
             if _COMPILED_PHOTO_FN is None:
                 try:
                     _COMPILED_PHOTO_FN = torch.compile(_photometric_nhwc_to_nchw_eager, dynamic=True)

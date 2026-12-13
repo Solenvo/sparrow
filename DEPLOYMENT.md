@@ -56,7 +56,7 @@ model.export(format="onnx", imgsz=640)                       # -> sparrow.onnx (
 model.export(format="onnx", imgsz=640, half=True)            # -> sparrow_fp16.onnx (FP16 Peak-3x3, max_det=640)
 model.export(format="onnx", imgsz=640, tta=True)             # -> sparrow_tta.onnx (2-view flip ensemble, max_det=1000)
 
-# 2. INT8 Quantized ONNX (dynamic or static-calibrated on a folder / dataset.yaml)
+# 2. INT8 ONNX with representative calibration images
 model.export(format="onnx", imgsz=640, int8=True, data="dataset.yaml")
 
 # 3. Intel OpenVINO IR (.xml + .bin) & NVIDIA TensorRT (.engine)
@@ -71,6 +71,10 @@ model.export(format="coreml", imgsz=640, half=True)
 model.export(format="safetensors", output="sparrow.safetensors")
 model.export(format="deployed", output="sparrow_deployed.pt")
 ```
+
+**Choosing a graph.** Start with standard ONNX. The smaller set of operations in `onnx-npu` skips box and score refinement. The same object can receive a much lower score, especially after fine-tuning. Check precision and recall at a range of confidence thresholds on the validation split before using that graph on a device.
+
+**Calibrating INT8.** Supply a folder of representative training images or a dataset YAML. The development build follows the training manifest even when all splits share a directory. It uses the validation split only if training is absent. Omitting `data` uses synthetic inputs suitable for checking the export process.
 
 Equivalent CLI syntax:
 

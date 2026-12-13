@@ -546,7 +546,7 @@ def _inspect_coco_json(images_dir: Path, ann_json: Path) -> tuple[SplitSpec, lis
     names = [str(c["name"]) for c in cats]
     cat_ids = [int(c["id"]) for c in cats]
     anns = data.get("annotations", [])
-    has_masks = any(bool(a.get("segmentation")) for a in anns[:500])
+    has_masks = any(bool(a.get("segmentation")) for a in anns)
     return SplitSpec(images_dir, ann_json, len(data.get("images", [])), len(anns), has_masks), names, cat_ids
 
 

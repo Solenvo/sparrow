@@ -418,7 +418,7 @@ def _safe_load_checkpoint(
             ) from last_exc
         warnings.warn(
             f"Loading checkpoint '{ckpt_path.name}' with `weights_only=False` because `allow_unsafe_pickle=True` was set; "
-            "re-export with `format='safetensors'` or `format='deployed'` for pickle-free loading.",
+            "re-export with `format='safetensors'` for pickle-free loading.",
             UserWarning,
             stacklevel=2,
         )
@@ -555,9 +555,11 @@ def load_sparrow_model(
     saved_names = ckpt.get("class_names") or (ckpt.get("metadata") or {}).get("class_names")
     saved_cat_ids = ckpt.get("category_ids") or (ckpt.get("metadata") or {}).get("category_ids")
 
-    if is_deployed and num_classes is None and task is None:
+    if is_deployed:
         variant_hint = str(ckpt.get("variant", "s2")).lower()
         base_cfg = NextConfig(**cfg_dict) if cfg_dict else _infer_config_from_deployed_state(state, variant_hint)
+        if num_classes is not None and num_classes != int(base_cfg.num_classes):
+            raise ValueError("A deployed checkpoint has a fixed class count. For training use best.pt, last.pt or a preset.")
         dep_shell = SparrowNext(base_cfg).eval().deploy(default_size=640)
         dep_shell.load_state_dict(state, strict=False)
         nc = int(base_cfg.num_classes)
@@ -566,7 +568,7 @@ def load_sparrow_model(
             "source": str(ckpt_path),
             "preset": canonical or variant_hint,
             "status": spec_info.status if spec_info else "custom",
-            "task": "detect" if base_cfg.post_geom_coef and base_cfg.box_proto_coef == 0 else "segment",
+            "task": task or ckpt.get("task") or ("detect" if base_cfg.post_geom_coef and base_cfg.box_proto_coef == 0 else "segment"),
             "num_classes": nc,
             "class_names": names,
             "category_ids": list(saved_cat_ids) if saved_cat_ids else (COCO80_CATEGORY_IDS if nc == 80 and names == COCO80_NAMES else list(range(nc))),

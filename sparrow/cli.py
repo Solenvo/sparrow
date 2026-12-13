@@ -25,8 +25,17 @@ from .datasets import audit_dataset, split_dataset
 from .evaluator import score_coco_predictions
 from .hub import verify_release_readiness
 from .results import prediction_filename
+from .trainer import run_training
 from .ui import Style, supports_ansi, supports_unicode
 from .workflows import is_video_or_stream_source
+
+
+def _resume_arg(value: str) -> bool | str:
+    if value.lower() in ("true", "yes", "1"):
+        return True
+    if value.lower() in ("false", "no", "0"):
+        return False
+    return value
 
 
 def _normalize_argv(argv: list[str]) -> list[str]:
@@ -211,26 +220,27 @@ def main(argv: list[str] | None = None) -> int:
     p_train.add_argument("--data", required=True)
     p_train.add_argument("--task", default="auto", choices=["auto", "detect", "segment"])
     p_train.add_argument("--output", default="runs/train/exp")
-    p_train.add_argument("--epochs", type=int, default=30)
-    p_train.add_argument("--imgsz", type=int, default=640)
-    p_train.add_argument("--batch", type=int, default=16)
-    p_train.add_argument("--accumulate", type=int, default=1)
+    p_train.add_argument("--epochs", type=int, help="Total target epochs (default 30, or the saved target on resume)")
+    p_train.add_argument("--imgsz", type=int, help="Training resolution (default 640)")
+    p_train.add_argument("--batch", type=int, help="Images per batch (default 16)")
+    p_train.add_argument("--accumulate", type=int)
     p_train.add_argument("--lr", type=float, default=None)
     p_train.add_argument("--weight-decay", type=float, default=0.02)
-    p_train.add_argument("--warmup-epochs", type=float, default=2.0)
+    p_train.add_argument("--warmup-epochs", type=float)
     p_train.add_argument("--close-mosaic", type=int, default=None)
-    p_train.add_argument("--mosaic", type=float, default=0.85)
-    p_train.add_argument("--multiscale", action="store_true")
+    p_train.add_argument("--mosaic", type=float)
+    p_train.add_argument("--multiscale", action="store_true", default=None)
     p_train.add_argument("--no-pretrained", action="store_true")
     p_train.add_argument("--teacher", default=None, help="Optional KD teacher preset (e.g. `sparrow-l`) or `.pt`")
     p_train.add_argument("--device", default="auto")
     p_train.add_argument("--workers", type=int, default=None)
-    p_train.add_argument("--val-every", type=int, default=2)
-    p_train.add_argument("--seed", type=int, default=42)
-    p_train.add_argument("--no-amp", action="store_true")
+    p_train.add_argument("--val-every", type=int)
+    p_train.add_argument("--seed", type=int)
+    p_train.add_argument("--no-amp", action="store_false", dest="amp", default=None)
     p_train.add_argument("--compile", action="store_true")
     p_train.add_argument("--cache", default="auto", help="Dataset RAM cache mode: `auto`, `ram`, or `false`")
-    p_train.add_argument("--resume", default=False)
+    p_train.add_argument("--resume", nargs="?", const=True, default=False, type=_resume_arg, metavar="STATE",
+                         help="Continue from --output/weights/last_state.pt or a full checkpoint path")
     p_train.add_argument("--limit-train", type=int, default=None)
     p_train.add_argument("--limit-val", type=int, default=None)
     p_train.add_argument("--quiet", action="store_true")
@@ -498,38 +508,38 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "train":
-        sp = Sparrow(
-            args.model,
-            task=None if args.task == "auto" else args.task,
-            pretrained=not args.no_pretrained,
-            device=args.device,
-            quiet=args.quiet,
-        )
-        sp.train(
-            data=args.data,
-            output_dir=args.output,
-            epochs=args.epochs,
-            imgsz=args.imgsz,
-            batch=args.batch,
-            accumulate=args.accumulate,
-            lr=args.lr,
-            weight_decay=args.weight_decay,
-            warmup_epochs=args.warmup_epochs,
-            close_mosaic=args.close_mosaic,
-            mosaic=args.mosaic,
-            multiscale=args.multiscale,
-            teacher=args.teacher,
-            workers=args.workers,
-            val_every=args.val_every,
-            seed=args.seed,
-            amp=not args.no_amp,
-            compile_model=args.compile,
-            cache=args.cache,
-            resume=args.resume,
-            limit_train=args.limit_train,
-            limit_val=args.limit_val,
-            quiet=args.quiet,
-        )
+        try:
+            run_training(
+                model_or_path=args.model,
+                task=args.task,
+                pretrained=not args.no_pretrained,
+                device=args.device,
+                data=args.data,
+                output_dir=args.output,
+                epochs=args.epochs,
+                imgsz=args.imgsz,
+                batch=args.batch,
+                accumulate=args.accumulate,
+                lr=args.lr,
+                weight_decay=args.weight_decay,
+                warmup_epochs=args.warmup_epochs,
+                close_mosaic=args.close_mosaic,
+                mosaic=args.mosaic,
+                multiscale=args.multiscale,
+                teacher=args.teacher,
+                workers=args.workers,
+                val_every=args.val_every,
+                seed=args.seed,
+                amp=args.amp,
+                compile_model=args.compile,
+                cache=args.cache,
+                resume=args.resume,
+                limit_train=args.limit_train,
+                limit_val=args.limit_val,
+                quiet=args.quiet,
+            )
+        except KeyboardInterrupt:
+            return 130
         return 0
 
     if args.command == "val":

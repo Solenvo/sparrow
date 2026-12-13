@@ -72,13 +72,36 @@ model.export(format="onnx", half=True)
 
 ---
 
-## 3. Output Artifacts (`runs/train/exp/`)
+## Training progress and checkpoints
 
-Every training run writes a clean, self-contained directory:
-- `weights/best.pt`: Best validation EMA checkpoint (resumable & fine-tunable)
-- `weights/last.pt` & `weights/last_state.pt`: Latest epoch + exact optimizer/RNG state for `resume=True`
-- `weights/deployed.pt`: Algebraically fused (`float64` BN + `RepDWConv` folded) deployment checkpoint
-- `results.csv`, `summary.json` & `progress.json`: Epoch-by-epoch loss & validation telemetry
+The development build adds the HTML report and the resume behavior described here. The terminal shows throughput, time remaining and loss. Validation adds box AP. For mask AP, install the COCO extra with `pip install "sparrow-vision[coco]"`. Use `--val-every 1` for a score after every epoch.
+
+Open **`runs/train/exp/results.html`** in a browser during training. It refreshes automatically. Pick any epoch to see its loss and validation scores together. With no validation split, the second curve shows the learning rate. Everything runs locally. A fresh run keeps the previous directory intact and picks `exp2`, `exp3` and so on.
+
+| File in the run directory | Use it for |
+| :--- | :--- |
+| `weights/best.pt` | Predict or start a new fine-tune from the best validation epoch. |
+| `weights/last.pt` | Use the latest completed epoch. This is the default when there is no validation split. |
+| `weights/last_state.pt` | Continue training with the optimizer, live and averaged weights, random state and history. |
+| `weights/deployed.pt` | Run inference with the fused model saved at the end of training. |
+| `results.csv` · `progress.json` · `summary.json` | Plot epoch metrics, monitor the current step or read the final summary. |
+
+**To continue after Ctrl+C**, use the same dataset and run directory. Sparrow repeats the unfinished epoch. `--epochs` sets the total, so a run stopped after epoch 12 will do 18 more to reach 30.
+
+```bash
+sparrow train --data dataset.yaml --output runs/train/exp --resume --epochs 30
+```
+
+In Python, pass `resume=True` with the original `output_dir`, or point directly to the saved state.
+
+```python
+summary = model.train(data="dataset.yaml", resume="runs/train/exp/weights/last_state.pt", epochs=30)
+print(summary["report"])
+```
+
+Keep the original `weights` folder together so Sparrow can reload the previous best epoch. If you trained with a teacher, pass the same `teacher` again. Teacher distillation and multiscale training apply to detection only.
+
+For runs started with Sparrow 1.0.0, repeat the original training arguments when resuming. Keep `summary.json` alongside the `weights` directory to recover the best mask scores from a completed run.
 
 ---
 

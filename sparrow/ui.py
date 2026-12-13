@@ -253,41 +253,68 @@ class AdaptiveProgressBar:
 
 
 class TrainingTable:
-    """Clean, non-wrapping epoch ledger printed during training."""
+    """Keep the validation measures visible even on narrow terminals."""
 
-    def __init__(self, stream: TextIO | None = None, quiet: bool = False):
+    def __init__(self, stream: TextIO | None = None, quiet: bool = False, *, segment: bool = False):
         self.stream = stream or sys.stdout
         self.quiet = quiet
+        self.segment = segment
         self.style = Style(supports_ansi(self.stream))
         self.unicode = supports_unicode(self.stream)
-        self._header_printed = False
+        self._layout = None
+        self._validating = False
 
     def _cols(self) -> int:
-        try:
-            return max(60, shutil.get_terminal_size((96, 24)).columns)
-        except Exception:
-            return 96
+        return min(116, max(1, shutil.get_terminal_size((110, 24)).columns - 2))
 
     def print_banner(self, title: str, subtitle: str = "") -> None:
         if self.quiet:
             return
-        cols = min(98, self._cols() - 1)
-        rule = ("─" if self.unicode else "-") * cols
-        self.stream.write(f"{self.style.bold(clamp_to_width(title, cols))}\n")
+        cols = self._cols()
+        self.stream.write(self.style.bold(clamp_to_width(title, cols)) + "\n")
         if subtitle:
-            self.stream.write(f"{self.style.dim(clamp_to_width(subtitle, cols))}\n")
-        self.stream.write(f"{self.style.dim(rule)}\n")
+            self.stream.write(self.style.dim(clamp_to_width(subtitle, cols)) + "\n")
         self.stream.flush()
 
-    def print_header(self) -> None:
-        if self.quiet or self._header_printed:
+    def start_validation(self, epoch: int, total: int) -> None:
+        if self.quiet or not self.style.enabled:
             return
-        self._header_printed = True
-        cols = min(98, self._cols() - 1)
+        self._validating = True
+        self.stream.write("\r\x1b[2K" + self.style.dim(clamp_to_width(f"Epoch {epoch}/{total}  Validating", self._cols())))
+        self.stream.flush()
+
+    def _columns(self) -> list[tuple[str, int]]:
+        cols = self._cols()
+        fields = [("Epoch", 9)]
+        if cols >= 60:
+            fields.append(("Time", 6))
+        if cols >= 76:
+            fields.append(("LR", 8))
+        fields.append(("Loss", 7))
+        if cols >= (102 if self.segment else 94):
+            fields.extend([("Cls", 6), ("Box", 6)])
+            if self.segment:
+                fields.append(("Mask", 6))
+        fields.append(("Box AP", 7))
+        if self.segment:
+            fields.append(("Mask AP", 7))
+        if cols >= 60:
+            fields.append(("AP50", 7))
+        if cols >= 76:
+            fields.append(("F1@50", 7))
+        return fields
+
+    def print_header(self) -> None:
+        if self.quiet:
+            return
+        fields = self._columns()
+        if self._layout == fields:
+            return
+        self._layout = fields
+        header = "  ".join(name.rjust(width) for name, width in fields)
+        cols = min(len(header) + 7, self._cols())
         rule = ("─" if self.unicode else "-") * cols
-        hdr = f"{'Epoch':>8}  {'Time':>6}  {'LR':>8}  {'Loss':>7}  {'Cls':>6}  {'Box':>6}  {'mAP50':>7}  {'mAP50-95':>8}  {'F1@50':>7}  {'Note'}"
-        self.stream.write(clamp_to_width(self.style.bold(hdr), cols) + "\n")
-        self.stream.write(self.style.dim(rule) + "\n")
+        self.stream.write(self.style.bold(clamp_to_width(header, cols)) + "\n" + self.style.dim(rule) + "\n")
         self.stream.flush()
 
     def print_epoch(
@@ -304,19 +331,40 @@ class TrainingTable:
         f1_50: float | None = None,
         is_best: bool = False,
         note: str = "",
+        mask_loss: float | None = None,
+        mask_ap: float | None = None,
     ) -> None:
         if self.quiet:
             return
+        if self._validating:
+            self.stream.write("\r\x1b[2K")
+            self._validating = False
         self.print_header()
-        cols = min(98, self._cols() - 1)
-        ep_s = f"{epoch}/{total_epochs}"
-        t_s = f"{sec:5.1f}s" if sec < 600 else fmt_seconds(sec)
-        m50_s = f"{map50:6.2f}%" if map50 is not None else "      -"
-        m95_s = f"{map50_95:7.2f}%" if map50_95 is not None else "       -"
-        f1_s = f"{f1_50:6.2f}%" if f1_50 is not None else "      -"
-        tag = ("★ best" if self.unicode else "* best") if is_best else note
+
+        def percent(v):
+            return f"{v:.2f}%" if v is not None else "-"
+
+        values = {
+            "Epoch": f"{epoch}/{total_epochs}", "Time": f"{sec:.1f}s" if sec < 600 else fmt_seconds(sec),
+            "LR": f"{lr:.2e}", "Loss": f"{loss:.3f}", "Cls": f"{cls_loss:.3f}", "Box": f"{box_loss:.3f}",
+            "Mask": f"{mask_loss:.3f}" if mask_loss is not None else "-", "AP50": percent(map50),
+            "Box AP": percent(map50_95), "Mask AP": percent(mask_ap), "F1@50": percent(f1_50),
+        }
+        row = "  ".join(values[name].rjust(width) for name, width in self._columns())
+        cols = self._cols()
         if is_best:
-            tag = self.style.green(tag)
-        row = f"{ep_s:>8}  {t_s:>6}  {lr:8.2e}  {loss:7.3f}  {cls_loss:6.3f}  {box_loss:6.3f}  {m50_s:>7}  {m95_s:>8}  {f1_s:>7}  {tag}"
+            row += self.style.green("  best" if len(row) + 6 <= cols else " *")
+        elif note:
+            row += "  " + note
         self.stream.write(clamp_to_width(row, cols) + "\n")
+        self.stream.flush()
+
+    def finish(self, completed: int, best_epoch: int | None, report) -> None:
+        if self.quiet:
+            return
+        choice = f"Best validation at epoch {best_epoch}" if best_epoch else "Using final weights"
+        checkpoint = "best.pt" if best_epoch else "last.pt"
+        unit = "epoch" if completed == 1 else "epochs"
+        self.stream.write(self.style.green(f"Training complete ({completed} {unit})") + f"  {choice}\n")
+        self.stream.write(f"Weights  {report.parent / 'weights' / checkpoint}\nReport   {report}\n")
         self.stream.flush()

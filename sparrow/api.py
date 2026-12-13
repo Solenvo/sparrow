@@ -6,6 +6,7 @@ import glob
 import io
 import json
 from pathlib import Path
+import tempfile
 import threading
 import time
 import urllib.request
@@ -19,7 +20,7 @@ import torch
 
 from ._video_urls import youtube_video_id
 from .backends import AdaptiveInferenceEngine, align_imgsz, doctor_report
-from .datasets import IMAGE_EXTS, ResolvedDataset, audit_dataset, resolve_dataset, split_dataset
+from .datasets import IMAGE_EXTS, audit_dataset, resolve_dataset, split_dataset
 from .evaluator import evaluate_split, infer_pil_advanced
 from .hub import COCO80_CATEGORY_IDS, COCO80_NAMES, MODEL_REGISTRY, load_sparrow_model
 from .onnx_hyper_export import SparrowFlipOnnxModel, SparrowHyperOnnxModel, SparrowNpuOnnxModel
@@ -27,7 +28,6 @@ from .onnx_runtime import (
     OnnxInferenceBackend,
     OpenVinoInferenceBackend,
     TensorRtEngineBackend,
-    embed_onnx_metadata,
     optimize_and_quantize_onnx,
     read_onnx_metadata,
     read_sidecar_metadata,
@@ -68,6 +68,26 @@ def _save_image_outputs(
         write_json(result.to_dict(), path.with_suffix(".json"))
     if save_crop and len(result):
         result.crops(save_dir=path.parent / "crops", file_stem=path.stem)
+
+
+def _calibration_images(data: str | Path) -> list[Path]:
+    """Honor split manifests even when train, validation and test share an image directory."""
+    src = Path(data).expanduser()
+    if src.is_dir():
+        src = next((src / f for f in ("dataset.yaml", "data.yaml", "dataset.yml", "data.yml") if (src / f).is_file()), src)
+    if src.is_dir():
+        paths = sorted(f for f in src.rglob("*") if f.is_file() and f.suffix.lower() in IMAGE_EXTS)
+    else:
+        dataset = resolve_dataset(data if not src.is_file() else src)
+        split = dataset.splits.get("train") or dataset.splits.get("val")
+        if split is None:
+            raise ValueError("INT8 calibration requires a training or validation split.")
+        images = json.loads(split.annotations_json.read_text(encoding="utf-8"))["images"]
+        paths = [split.images_dir / row["file_name"] for row in images]
+    paths = [p for p in paths if p.is_file()]
+    if not paths:
+        raise ValueError(f"No images found for INT8 calibration in {src}.")
+    return paths[:128]
 
 
 def _image_array_u8(arr: np.ndarray) -> np.ndarray:
@@ -114,6 +134,7 @@ class Sparrow:
         allow_unsafe_pickle: bool = False,
     ):
         self.model_spec = str(model)
+        self._requested_task = task
         self.device = resolve_device(device)
         self.backend_pref = backend
         self.fp16 = bool(fp16)
@@ -663,22 +684,22 @@ class Sparrow:
         *,
         data: str | Path,
         task: str | None = None,
-        epochs: int = 30,
-        imgsz: int = 640,
-        batch: int = 16,
-        accumulate: int = 1,
+        epochs: int | None = None,
+        imgsz: int | None = None,
+        batch: int | None = None,
+        accumulate: int | None = None,
         lr: float | None = None,
         weight_decay: float = 0.02,
-        warmup_epochs: float = 2.0,
+        warmup_epochs: float | None = None,
         close_mosaic: int | None = None,
-        mosaic: float = 0.85,
-        multiscale: bool = False,
+        mosaic: float | None = None,
+        multiscale: bool | None = None,
         teacher: str | Path | None = None,
         output_dir: str | Path = "runs/train/exp",
         workers: int | None = None,
-        val_every: int = 2,
-        seed: int = 42,
-        amp: bool = True,
+        val_every: int | None = None,
+        seed: int | None = None,
+        amp: bool | None = None,
         compile_model: bool = False,
         cache: str | bool = "auto",
         resume: str | Path | bool = False,
@@ -686,12 +707,18 @@ class Sparrow:
         limit_val: int | None = None,
         quiet: bool | None = None,
     ) -> dict[str, Any]:
-        """Train or fine-tune Sparrow and automatically reload the best checkpoint into `self`."""
+        """Train and reload the best checkpoint. Fresh runs default to 30 epochs at 640, batch 16.
+
+        Resume from the last completed epoch with `resume=True` and the same output
+        directory, or pass a path to last_state.pt. Epochs sets the total target.
+        """
         q = self.quiet if quiet is None else bool(quiet)
+        if self.metadata.get("is_deployed") and not resume:
+            raise ValueError("Fine-tuning needs the original checkpoint. Load best.pt, last.pt or a preset.")
         src = self.metadata.get("source", self.model_spec)
         use_pretrained = src != "scratch-init"
         model_arg = src if Path(str(src)).is_file() else self.model_spec
-        eff_task = task if task is not None else (self.task if self.metadata.get("source") == "scratch-init" else "auto")
+        eff_task = task or self._requested_task or "auto"
         summary = run_training(
             model_or_path=model_arg,
             data=data,
@@ -728,6 +755,7 @@ class Sparrow:
             self.category_ids = list(self.metadata["category_ids"])
             self.task = str(self.metadata["task"])
             self._engine = None
+            self._tracker = None
         return summary
 
     def val(
@@ -803,10 +831,28 @@ class Sparrow:
         inc_masks = (self.task == "segment") if masks is None else bool(masks)
         eff_task = "segment" if inc_masks else "detect"
         fmt = format.strip().lower()
+        if output is not None and Path(output).is_file():
+            src = Path(str(self.metadata.get("source", "")))
+            if src.is_file() and Path(output).samefile(src):
+                raise ValueError("Export would overwrite the source checkpoint. Choose a different output path.")
+        calib_imgs = None
+        if int8:
+            if fmt not in ("onnx", "onnx-tta", "onnx-npu", "npu", "openvino", "ov"):
+                raise ValueError("INT8 export is supported for ONNX and OpenVINO. Use one of those formats or disable int8.")
+            if data is not None:
+                calib_imgs = _calibration_images(data)
+            else:
+                warnings.warn("INT8 export without data uses synthetic calibration. Pass representative images or a dataset YAML for deployment.", stacklevel=2)
         use_npu = bool(npu or fmt in ("onnx-npu", "npu"))
         use_tta = bool(tta or fmt == "onnx-tta")
         if use_npu and use_tta:
             raise ValueError("Cannot combine `npu=True` (`onnx-npu`) with `tta=True` 2-view flip export.")
+        if use_npu:
+            warnings.warn(
+                "The pure-convolution NPU graph skips box and score refinement. Validate confidence thresholds "
+                "on your own validation split. For the refined predictions use format='onnx'.",
+                stacklevel=2,
+            )
         eff_max_det = (max(int(max_det), 1000) if int(max_det) == 640 else int(max_det)) if use_tta else int(max_det)
         base_stem = Path(self.metadata.get("preset", "sparrow")).stem
         export_meta: dict[str, Any] = {
@@ -837,6 +883,8 @@ class Sparrow:
                     size=(in_h, in_w),
                     include_masks=inc_masks,
                 ).eval()
+                if use_fp16 and not use_int8:
+                    wrapper.to_trt_fp16()
                 out_names = ["boxes", "scores", "coefficients", "prototypes"] if inc_masks else ["boxes", "scores"]
             elif use_tta:
                 wrapper = SparrowFlipOnnxModel(
@@ -871,36 +919,19 @@ class Sparrow:
                 onnx_kw["dynamic_axes"] = {k: {0: "batch"} for k in ["images", *out_names]}
             if "dynamo" in inspect.signature(torch.onnx.export).parameters:
                 onnx_kw["dynamo"] = False
-            with warnings.catch_warnings():
-                warnings.filterwarnings("ignore", category=torch.jit.TracerWarning)
-                torch.onnx.export(wrapper, dummy, str(dest_onnx), **onnx_kw)
-
-            calib_imgs: list[Path] | None = None
-            if use_int8 and data is not None:
-                p_data = Path(data).expanduser()
-                if p_data.is_dir() and not any(p_data.glob("*.yaml")):
-                    calib_imgs = sorted(f for f in p_data.rglob("*") if f.is_file() and f.suffix.lower() in IMAGE_EXTS)[:128]
-                else:
-                    try:
-                        ds_cal: ResolvedDataset = resolve_dataset(p_data)
-                        sp_cal = ds_cal.splits.get("val") or ds_cal.splits.get("train")
-                        if sp_cal is not None:
-                            calib_imgs = sorted(
-                                f for f in sp_cal.images_dir.rglob("*") if f.is_file() and f.suffix.lower() in IMAGE_EXTS
-                            )[:128]
-                    except Exception:
-                        calib_imgs = None
-
-            final_onnx = optimize_and_quantize_onnx(
-                dest_onnx,
-                simplify=simplify,
-                int8=use_int8,
-                calib_images=calib_imgs,
-                imgsz=(in_h, in_w),
-                metadata=export_meta,
-            )
-            embed_onnx_metadata(final_onnx, export_meta)
-            return final_onnx.resolve()
+            # Only replace the requested destination once the complete graph
+            # exists. Downstream converters must consume the quantized file.
+            with tempfile.TemporaryDirectory(dir=dest_onnx.parent) as stage:
+                raw = Path(stage) / "model.onnx"
+                with warnings.catch_warnings():
+                    warnings.filterwarnings("ignore", category=torch.jit.TracerWarning)
+                    torch.onnx.export(wrapper, dummy, str(raw), **onnx_kw)
+                final_onnx = optimize_and_quantize_onnx(
+                    raw, simplify=simplify, int8=use_int8, calib_images=calib_imgs,
+                    imgsz=(in_h, in_w), metadata=export_meta,
+                )
+                final_onnx.replace(dest_onnx)
+            return dest_onnx.resolve()
 
         if fmt in ("onnx", "onnx-tta", "onnx-npu", "npu"):
             variant_tag = "_npu" if use_npu else ("_tta" if use_tta else "")
@@ -920,16 +951,12 @@ class Sparrow:
             else:
                 xml_out = ov_dir / f"{base_stem}.xml"
             ov_dir.mkdir(parents=True, exist_ok=True)
-            tmp_onnx = ov_dir / f".{base_stem}_tmp.onnx"
-            try:
+            with tempfile.TemporaryDirectory(dir=ov_dir) as stage:
+                tmp_onnx = Path(stage) / "model.onnx"
                 _export_onnx_file(tmp_onnx, use_fp16=False, use_int8=int8, use_dyn=dynamic)
                 ov_model = ov.convert_model(str(tmp_onnx))
                 ov.save_model(ov_model, str(xml_out), compress_to_fp16=bool(half))
                 write_json(export_meta, ov_dir / "sparrow_metadata.json")
-            finally:
-                tmp_onnx.unlink(missing_ok=True)
-                for p_aux in ov_dir.glob(f".{base_stem}_tmp*"):
-                    p_aux.unlink(missing_ok=True)
             return ov_dir.resolve()
 
         if fmt in ("tensorrt", "engine", "trt"):
@@ -938,9 +965,9 @@ class Sparrow:
 
             out_p = Path(output) if output else Path(f"{base_stem}.engine")
             out_p.parent.mkdir(parents=True, exist_ok=True)
-            tmp_onnx = out_p.with_suffix(".trt_src.onnx")
-            built = False
-            try:
+            with tempfile.TemporaryDirectory(dir=out_p.parent) as stage:
+                tmp_onnx = Path(stage) / "model.onnx"
+                tmp_engine = Path(stage) / "model.engine"
                 try:
                     import tensorrt as trt  # type: ignore
 
@@ -975,8 +1002,7 @@ class Sparrow:
                     serialized = builder.build_serialized_network(network, config)
                     if serialized is None:
                         raise RuntimeError("TensorRT build_serialized_network returned None.")
-                    out_p.write_bytes(bytes(serialized))
-                    built = True
+                    tmp_engine.write_bytes(bytes(serialized))
                 except ImportError:
                     _export_onnx_file(tmp_onnx, use_fp16=False, use_int8=False, use_dyn=dynamic)
                     trtexec_bin = shutil.which("trtexec") or "/usr/src/tensorrt/bin/trtexec"
@@ -984,15 +1010,12 @@ class Sparrow:
                         raise ImportError(
                             "TensorRT export requires `tensorrt` Python package or `trtexec` on PATH."
                         )
-                    cmd = [str(trtexec_bin), f"--onnx={tmp_onnx}", f"--saveEngine={out_p}"]
+                    cmd = [str(trtexec_bin), f"--onnx={tmp_onnx}", f"--saveEngine={tmp_engine}"]
                     if half:
                         cmd.append("--fp16")
                     subprocess.run(cmd, check=True)
-                    built = True
-                if built:
-                    write_json(export_meta, out_p.with_suffix(".metadata.json"))
-            finally:
-                tmp_onnx.unlink(missing_ok=True)
+                tmp_engine.replace(out_p)
+                write_json(export_meta, out_p.with_suffix(".metadata.json"))
             return out_p.resolve()
 
         if fmt in ("coreml", "mlpackage"):

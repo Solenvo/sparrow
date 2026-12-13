@@ -165,7 +165,8 @@ metrics = model.val(data=data, protocol="coco")
 model.export(format="onnx")
 ```
 
-Training reloads the best checkpoint automatically. For box-only labels, pass `task="detect"` to `train()`.
+Training reloads the best checkpoint automatically. Use `task="detect"` to train on boxes alone.
+The development build also saves [interactive training curves and a checkpoint for resuming](CUSTOM_DATA.md#training-progress-and-checkpoints).
 
 ### Common tasks
 

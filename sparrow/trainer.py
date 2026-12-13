@@ -8,7 +8,7 @@ Highlights:
         aspect-safe Mosaic clipping, and optional GT-Superior `Sparrow-L` Knowledge Distillation.
       * `task='segment'`: Boundary-aware ROI mask + prototype + Vernier + Solver `NextCriterion`.
   - Clean resize-proof `AdaptiveProgressBar` + `TrainingTable` + atomic `progress.json` & `results.csv`.
-  - Graceful Ctrl+C interrupt handling (`interrupted.pt`), exact `resume=True`, and automatic export
+  - Resumable epoch checkpoints on Ctrl+C and automatic export
     of both training (`best.pt`, `last.pt`) and fused deployment (`deployed.pt`) checkpoints.
 """
 
@@ -16,18 +16,21 @@ from __future__ import annotations
 
 import copy
 import csv
+import json
 import math
 import os
 from pathlib import Path
+import shutil
 import time
 from typing import Any
+import warnings
 
 import torch
 from torch import nn
 from torch.nn import functional as F
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, RandomSampler
 
-from .backends import AdaptiveInferenceEngine
+from .backends import AdaptiveInferenceEngine, align_imgsz
 from .data import collate, collate_fast, gpu_prepare_batch
 from .datasets import SafeCocoDataset, resolve_dataset
 from .evaluator import evaluate_split
@@ -36,6 +39,7 @@ from .local_assignment import PackedTargets, pack_targets
 from .next_model import NextConfig, SparrowNext
 from .next_training import NextCriterion, _get_assign_op, _get_branch_glue_ops, aligned_ciou
 from .progress import ProgressWriter
+from .training_report import write_training_report
 from .ui import AdaptiveProgressBar, TrainingTable
 from .utils import EMA, atomic_save, capture_rng, is_rocm_available, resolve_device, restore_rng, seed_everything, write_json
 
@@ -345,29 +349,82 @@ def filter_min_boxes_packed_(targets: list[dict], min_px: float = 2.0) -> None:
             pre["counts"] = bc.tolist()
 
 
+def _run_location(output_dir: str | Path, resume: str | Path | bool) -> tuple[Path, Path | None]:
+    """Keep new runs separate and resolve a full checkpoint before changing any files."""
+    root = Path(output_dir).expanduser().resolve()
+    if resume:
+        if isinstance(resume, (str, Path)):
+            state = Path(resume).expanduser().resolve()
+            if state.parent.name == "weights" and Path(output_dir) == Path("runs/train/exp"):
+                root = state.parent.parent
+        else:
+            state = root / "weights" / "last_state.pt"
+        if not state.is_file():
+            raise FileNotFoundError(f"Resume state file not found: {state}")
+        return root, state
+    out = root
+    index = 1
+    while any((out / item).exists() for item in ("weights", "progress.json", "summary.json", "results.csv", "results.html")):
+        index += 1
+        out = root.with_name(f"{root.name}{index}")
+    return out, None
+
+
+def _write_history(path: Path, history: list[dict[str, Any]]) -> None:
+    # A resumed run can start from an older state or a CSV with the v1.0 columns.
+    # Use the checkpoint's history as the source of truth.
+    if not history:
+        return
+    temp = path.with_suffix(".csv.tmp")
+    with temp.open("w", newline="", encoding="utf-8") as cf:
+        writer = csv.DictWriter(cf, fieldnames=list(dict.fromkeys(k for row in history for k in row)))
+        writer.writeheader()
+        writer.writerows(history)
+    temp.replace(path)
+
+
+def _legacy_best_metrics(run: Path, history: list[dict[str, Any]], epoch: int) -> dict[str, Any]:
+    """V1.0 stored the best mask metrics only in the completed run summary."""
+    row = next((r for r in history if r["epoch"] == epoch), {})
+    scores = {k[4:]: row[k] for k in ("val_mAP50", "val_mAP50_95", "val_F1_50") if row.get(k) is not None}
+    try:
+        summary = json.loads((run / "summary.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return scores
+    if not scores or not isinstance(summary, dict) or summary.get("history") != history:
+        return scores
+    best = summary.get("best_metrics")
+    if not isinstance(best, dict) or any(best.get(k) != v for k, v in scores.items()):
+        return scores
+    for key in ("mask_mAP50", "mask_mAP50_95", "protocol"):
+        if key in best:
+            row["val_" + key] = best[key]
+    return best
+
+
 def run_training(
     *,
     model_or_path: str | Path = "sparrow",
     data: str | Path,
     task: str = "auto",
     output_dir: str | Path = "runs/train/exp",
-    epochs: int = 30,
-    imgsz: int = 640,
-    batch: int = 16,
-    accumulate: int = 1,
+    epochs: int | None = None,
+    imgsz: int | None = None,
+    batch: int | None = None,
+    accumulate: int | None = None,
     lr: float | None = None,
     weight_decay: float = 0.02,
-    warmup_epochs: float = 2.0,
+    warmup_epochs: float | None = None,
     close_mosaic: int | None = None,
-    mosaic: float = 0.85,
-    multiscale: bool = False,
+    mosaic: float | None = None,
+    multiscale: bool | None = None,
     pretrained: bool = True,
     teacher: str | Path | None = None,
     device: str | torch.device = "auto",
     workers: int | None = None,
-    val_every: int = 2,
-    seed: int = 42,
-    amp: bool = True,
+    val_every: int | None = None,
+    seed: int | None = None,
+    amp: bool | None = None,
     compile_model: bool = False,
     cache: str | bool = "auto",
     resume: str | Path | bool = False,
@@ -376,19 +433,45 @@ def run_training(
     quiet: bool = False,
 ) -> dict[str, Any]:
     """Execute end-to-end training & validation for `Sparrow` on any supported dataset."""
+    out_dir, res_path = _run_location(output_dir, resume)
+    weights_dir = out_dir / "weights"
+    st_ck = _safe_load_checkpoint(res_path) if res_path else {}
+    if res_path and not {"model", "optimizer", "ema", "epoch", "config"} <= st_ck.keys():
+        raise ValueError("Resume requires weights/last_state.pt or interrupted.pt. Use best.pt to start a new fine-tune.")
+    saved = st_ck.get("train_args", {})
+    if res_path and not saved:
+        warnings.warn("This older checkpoint lacks training settings. Supply the original training arguments when resuming.", stacklevel=2)
+    amp = amp if amp is not None else saved.get("amp", True)
+    epochs = epochs if epochs is not None else saved.get("epochs", 30)
+    imgsz = imgsz if imgsz is not None else saved.get("imgsz", 640)
+    batch = batch if batch is not None else saved.get("batch", 16)
+    accumulate = accumulate if accumulate is not None else saved.get("accumulate", 1)
+    warmup_epochs = warmup_epochs if warmup_epochs is not None else saved.get("warmup_epochs", 2.0)
+    close_mosaic = close_mosaic if close_mosaic is not None else saved.get("close_mosaic")
+    mosaic = mosaic if mosaic is not None else saved.get("mosaic", 0.85)
+    multiscale = multiscale if multiscale is not None else saved.get("multiscale", False)
+    val_every = val_every if val_every is not None else saved.get("val_every", 2)
+    seed = seed if seed is not None else saved.get("seed", 42)
+    limit_train = limit_train if limit_train is not None else saved.get("limit_train")
+    limit_val = limit_val if limit_val is not None else saved.get("limit_val")
+    lr = lr if lr is not None else saved.get("lr")
+    if min(epochs, batch, imgsz, accumulate, val_every) < 1:
+        raise ValueError("epochs, batch, imgsz, accumulate and val_every must all be positive.")
+    if workers is not None and workers < 0:
+        raise ValueError("workers must be non-negative.")
+    if any(v is not None and v < 1 for v in (limit_train, limit_val)):
+        raise ValueError("limit_train and limit_val must be positive when supplied.")
+    if not 0 <= mosaic <= 1 or warmup_epochs < 0 or (close_mosaic is not None and close_mosaic < 0):
+        raise ValueError("mosaic must be between 0 and 1 and warmup_epochs and close_mosaic must be non-negative.")
+    if lr is not None and (lr <= 0 or not math.isfinite(lr)):
+        raise ValueError("lr must be finite and positive.")
+    if res_path and epochs <= int(st_ck["epoch"]):
+        raise ValueError(f"Checkpoint has completed {st_ck['epoch']} epochs. Set epochs to a larger total to continue.")
+    imgsz = int(align_imgsz(imgsz))
     seed_everything(seed)
     dev = resolve_device(device)
-    if dev.type == "cuda":
-        try:
-            torch.set_float32_matmul_precision("high")
-            if not multiscale:
-                torch.backends.cudnn.benchmark = True
-        except Exception:
-            pass
-    out_dir = Path(output_dir).expanduser().resolve()
-    weights_dir = out_dir / "weights"
-    weights_dir.mkdir(parents=True, exist_ok=True)
-
+    # Respect the caller's precision and cuDNN settings. Exhaustive algorithm
+    # searches can dominate short runs and eat the first batch's memory budget.
     ds = resolve_dataset(data)
     if "train" not in ds.splits:
         raise ValueError(
@@ -396,22 +479,33 @@ def run_training(
             "Run `sparrow data split source=<path>` first!"
         )
     has_val = "val" in ds.splits
-    eff_task = ("segment" if ds.has_masks else "detect") if task.strip().lower() == "auto" else task.strip().lower()
-    is_detect = eff_task in ("detect", "detection", "bbox", "box")
+    train_spec = ds.splits["train"]
+    eff_task = task.strip().lower()
+    if eff_task == "auto":
+        eff_task = st_ck.get("task") or ("segment" if train_spec.has_masks else "detect")
+    if eff_task in ("detection", "bbox", "box"):
+        eff_task = "detect"
+    if eff_task not in ("detect", "segment"):
+        raise ValueError("task must be auto, detect or segment.")
+    is_detect = eff_task == "detect"
+    if not train_spec.num_images or not ds.class_names:
+        raise ValueError("The training split must contain images and at least one class.")
+    if not is_detect and not train_spec.has_masks:
+        raise ValueError("Segmentation needs masks in the training split. For box labels use task='detect'.")
+    if not is_detect and (teacher is not None or multiscale):
+        warnings.warn("teacher and multiscale only apply to detection training. Continuing without them.", stacklevel=2)
+        teacher, multiscale = None, False
 
-    if resume:
-        res_path = Path(resume) if isinstance(resume, (str, Path)) else (weights_dir / "last_state.pt")
-        if not res_path.is_file():
-            raise FileNotFoundError(f"Resume state file not found: {res_path}")
-        model, meta = load_sparrow_model(
-            res_path,
-            num_classes=len(ds.class_names),
-            class_names=ds.class_names,
-            task="detect" if is_detect else "segment",
-            pretrained=True,
-            device=dev,
-            quiet=quiet,
-        )
+    if res_path:
+        if st_ck.get("task") != eff_task or st_ck.get("class_names") != ds.class_names or st_ck.get("category_ids") != ds.category_ids:
+            raise ValueError("Resume requires the original training task, class names and category IDs.")
+        if saved and saved.get("teacher") != (str(teacher) if teacher else None):
+            raise ValueError("Pass the same teacher used for the original training run.")
+        # Inference prefers EMA. The optimizer moments belong to the live weights.
+        model = SparrowNext(NextConfig(**st_ck["config"]))
+        model.load_state_dict(st_ck["model"], strict=True)
+        model.to(dev)
+        meta = {"preset": st_ck.get("preset", res_path.stem), "transferred_tensors": len(st_ck["model"])}
     else:
         model, meta = load_sparrow_model(
             model_or_path,
@@ -423,7 +517,8 @@ def run_training(
             quiet=quiet,
         )
 
-    assert isinstance(model, SparrowNext)
+    if not isinstance(model, SparrowNext):
+        raise ValueError("A deployed checkpoint cannot be fine-tuned. Load best.pt, last.pt or a preset.")
     if is_detect:
         model.head.enable_denoise_funnel = True
 
@@ -432,10 +527,11 @@ def run_training(
     teacher_neck_ch: int | None = None
     if teacher is not None:
         tm, _ = load_sparrow_model(teacher, pretrained=True, device=dev, quiet=quiet)
-        if isinstance(tm, SparrowNext):
-            tm.eval().requires_grad_(False)
-            teacher_model = tm
-            teacher_neck_ch = int(tm.config.neck)
+        if not isinstance(tm, SparrowNext):
+            raise ValueError("The teacher must be an unfused training checkpoint or a preset.")
+        tm.eval().requires_grad_(False)
+        teacher_model = tm
+        teacher_neck_ch = int(tm.config.neck)
 
     # Smart default LR scaling with effective batch & scratch vs fine-tuning
     eff_batch = max(1, int(batch) * int(accumulate))
@@ -449,7 +545,6 @@ def run_training(
     if workers is None:
         workers = 0 if os.name == "nt" else min(8, max(2, (os.cpu_count() or 4) // 2))
 
-    train_spec = ds.splits["train"]
     init_mosaic = mosaic if epochs > close_mosaic else 0.0
     if is_detect:
         train_data = SafeCocoDataset(
@@ -496,13 +591,15 @@ def run_training(
     loader = DataLoader(
         train_data,
         batch_size=batch,
-        shuffle=True,
+        sampler=RandomSampler(train_data, generator=gen),
         num_workers=workers,
         pin_memory=(dev.type == "cuda"),
         persistent_workers=(workers > 0),
         worker_init_fn=_worker_init_1t if workers > 0 else None,
         collate_fn=collate_fast if use_fast_collate else collate,
-        generator=gen,
+        # Persistent workers only consume a base seed on their first epoch.
+        # Keep worker creation independent of the saved shuffle sequence.
+        generator=torch.Generator().manual_seed(seed) if workers else gen,
         drop_last=(len(train_data) > batch * 2),
     )
 
@@ -555,40 +652,82 @@ def run_training(
     best_metrics: dict[str, Any] = {}
     history: list[dict[str, Any]] = []
 
-    if resume:
-        res_path = Path(resume) if isinstance(resume, (str, Path)) else (weights_dir / "last_state.pt")
-        st_ck = _safe_load_checkpoint(res_path)
-        if "optimizer" in st_ck:
-            optimizer.load_state_dict(st_ck["optimizer"])
-        if "ema" in st_ck:
-            ema.model.load_state_dict(st_ck["ema"], strict=False)
-            ema.updates = int(st_ck.get("ema_updates", 0))
+    best_epoch = None
+    best_pt = weights_dir / "best.pt"
+    state_path = weights_dir / "last_state.pt"
+    if res_path:
+        optimizer.load_state_dict(st_ck["optimizer"])
+        for group in optimizer.param_groups:
+            group["fused"] = optimizer.defaults["fused"]
+        ema.model.load_state_dict(st_ck["ema"])
+        ema.updates = int(st_ck.get("ema_updates", 0))
+        if "criterion" in st_ck:
+            criterion.load_state_dict(st_ck["criterion"])
+        if scaler.is_enabled() and st_ck.get("scaler"):
+            scaler.load_state_dict(st_ck["scaler"])
         if "rng" in st_ck:
             restore_rng(st_ck["rng"], gen)
         start_epoch = int(st_ck.get("epoch", 0)) + 1
         best_fitness = float(st_ck.get("best_fitness", -1.0))
         history = list(st_ck.get("history", []))
+        best_epoch = st_ck.get("best_epoch")
+        best_metrics = st_ck.get("best_metrics", {})
+        if res_path.parent != weights_dir and (state_path.exists() or best_pt.exists()):
+            raise ValueError("Resume into the original run or an empty output directory.")
+        if best_fitness >= 0:
+            previous_best = res_path.with_name("best.pt")
+            if previous_best.is_file():
+                prior = _safe_load_checkpoint(previous_best)
+                if (prior.get("best_fitness") != best_fitness or
+                        (best_epoch is not None and prior.get("epoch") != best_epoch) or
+                        any(prior.get(k) != st_ck.get(k) for k in ("task", "class_names", "category_ids"))):
+                    raise ValueError("best.pt does not match the resume state. Use the original weights folder.")
+                best_epoch = prior.get("epoch")
+                if best_epoch and not best_metrics:
+                    best_metrics = _legacy_best_metrics(res_path.parent.parent, history, best_epoch)
+                if previous_best != best_pt:
+                    atomic_save(prior, best_pt)
+                del prior
+            else:
+                warnings.warn("Previous best.pt is missing. Starting checkpoint selection again.", stacklevel=2)
+                best_fitness, best_epoch, best_metrics = -1.0, None, {}
+    del st_ck
+    weights_dir.mkdir(parents=True, exist_ok=True)
 
     n_params_m = sum(p.numel() for p in model.parameters()) / 1e6
     dev_label = torch.cuda.get_device_name(dev) if dev.type == "cuda" else str(dev).upper()
-    table = TrainingTable(quiet=quiet)
+    table = TrainingTable(quiet=quiet, segment=not is_detect)
     dot = "•" if table.unicode else "|"
     table.print_banner(
-        f"Sparrow Training {dot} task={eff_task} {dot} model={meta['preset']} ({n_params_m:.2f}M train params) {dot} device={dev_label}",
-        f"Dataset: {ds.name} (train={len(train_data)} imgs"
-        + (f", val={ds.splits['val'].num_images} imgs" if has_val else "")
-        + f", {len(ds.class_names)} classes) {dot} Output: {out_dir}",
+        f"{meta['preset']} {dot} {eff_task} {dot} {n_params_m:.2f}M train params {dot} {dev_label}",
+        f"{ds.name} {dot} {len(train_data)} train"
+        + (f" / {min(limit_val or ds.splits['val'].num_images, ds.splits['val'].num_images)} val" if has_val else "")
+        + f" {dot} {len(ds.class_names)} classes {dot} {imgsz}px {dot} batch {batch}"
+        + (f" {dot} resuming at epoch {start_epoch}" if res_path else ""),
     )
 
     prog_writer = ProgressWriter(out_dir)
     csv_path = out_dir / "results.csv"
+    report_path = out_dir / "results.html"
+    train_args = dict(epochs=epochs, imgsz=imgsz, batch=batch, accumulate=accumulate, lr=lr, amp=amp,
+                      warmup_epochs=warmup_epochs, close_mosaic=close_mosaic, mosaic=mosaic,
+                      multiscale=multiscale, val_every=val_every, seed=seed, limit_train=limit_train,
+                      limit_val=limit_val, teacher=str(teacher) if teacher else None)
     total_steps = max(1, epochs * len(loader))
     warmup_steps = int(round(warmup_epochs * len(loader)))
-    ms_choices = [576, 608, 640, 672, 704, 768] if imgsz == 640 else [imgsz - 64, imgsz, imgsz + 64]
+    ms_choices = [576, 608, 640, 672, 704, 768] if imgsz == 640 else [max(64, imgsz - 64), imgsz, imgsz + 64]
+
+    def _report(status: str) -> None:
+        try:
+            write_training_report(report_path, history, status=status, dataset=ds.name, model=meta["preset"],
+                                  task=eff_task, epochs=epochs, best_epoch=best_epoch, imgsz=imgsz, batch=batch)
+        except OSError as exc:
+            warnings.warn(f"Could not update {report_path}: {exc}", stacklevel=2)
 
     def _save_bundle(tag_path: Path, ep: int, is_full_state: bool = False) -> None:
         payload: dict[str, Any] = {
             "format": "sparrow-next-v1",
+            "preset": meta["preset"],
             "epoch": ep,
             "task": "detect" if is_detect else "segment",
             "config": model.config_dict(),
@@ -600,12 +739,26 @@ def run_training(
         }
         if is_full_state:
             payload["optimizer"] = optimizer.state_dict()
+            payload["criterion"] = criterion.state_dict()
+            payload["scaler"] = scaler.state_dict()
+            payload["train_args"] = train_args
+            payload["best_epoch"] = best_epoch
+            payload["best_metrics"] = best_metrics
             payload["ema_updates"] = ema.updates
             payload["rng"] = capture_rng(gen)
             payload["history"] = history
         atomic_save(payload, tag_path)
 
+    # Even an interruption in the first batch has a clean epoch boundary.
+    if res_path != state_path:
+        _save_bundle(state_path, start_epoch - 1, is_full_state=True)
+    prog_writer.update(force=True, status="running", epoch=start_epoch - 1, total_epochs=epochs,
+                       completed_epochs=start_epoch - 1, resume_state=str(state_path))
+    _report("running")
+    if not quiet and report_path.is_file():
+        print(f"Live report  {report_path}", flush=True)
     global_step = (start_epoch - 1) * len(loader)
+    pbar = None
     try:
         for epoch in range(start_epoch, epochs + 1):
             t_ep = time.perf_counter()
@@ -623,7 +776,10 @@ def run_training(
                 train_data._shared_state[5] = 0.30  # gentler photometric shift
 
             pbar = AdaptiveProgressBar(len(loader), prefix=f"Ep {epoch:2d}/{epochs}", quiet=quiet)
-            sum_loss, sum_cls, sum_box, n_batches = 0.0, 0.0, 0.0, 0
+            if pbar.is_tty:
+                pbar.update(0, force=True)
+            prog_writer.update(force=True, epoch=epoch, batch=0, total_batches=len(loader), status="running")
+            sum_loss, sum_cls, sum_box, sum_mask, n_batches = 0.0, 0.0, 0.0, 0.0, 0
             optimizer.zero_grad(set_to_none=True)
 
             for b_idx, (images, targets) in enumerate(loader, start=1):
@@ -642,7 +798,7 @@ def run_training(
                     side = ms_choices[(epoch * 13 + b_idx) % len(ms_choices)]
 
                 if dev.type == "cuda" and use_fast_collate:
-                    imgs_dev, targets = gpu_prepare_batch(images, targets, dev, side=side)
+                    imgs_dev, targets = gpu_prepare_batch(images, targets, dev, side=side, compile_photo=compile_model)
                     if is_detect:
                         filter_min_boxes_packed_(targets, min_px=2.0)
                 else:
@@ -678,7 +834,11 @@ def run_training(
                 else:
                     loss, terms = criterion(out, targets)
 
-                scaled_loss = loss / float(accumulate)
+                l_v = float(terms["loss"]) if "loss" in terms else float(loss.detach().item())
+                if not math.isfinite(l_v):
+                    raise FloatingPointError(f"Non-finite training loss at epoch {epoch}, batch {b_idx}. Check the data and learning rate.")
+                group_start = ((b_idx - 1) // accumulate) * accumulate
+                scaled_loss = loss / float(min(accumulate, len(loader) - group_start))
                 if scaler.is_enabled():
                     scaler.scale(scaled_loss).backward()
                 else:
@@ -700,12 +860,12 @@ def run_training(
                     optimizer.zero_grad(set_to_none=True)
                     ema.update(model)
 
-                l_v = float(terms.get("loss", loss.detach().item()))
                 c_v = float(terms.get("classification", 0.0))
                 r_v = float(terms.get("regression", 0.0))
                 sum_loss += l_v
                 sum_cls += c_v
                 sum_box += r_v
+                sum_mask += float(terms.get("mask", 0.0))
                 n_batches += 1
 
                 pbar_kv: dict[str, str | float] = {
@@ -713,6 +873,8 @@ def run_training(
                     "cls": sum_cls / n_batches,
                     "box": sum_box / n_batches,
                 }
+                if not is_detect:
+                    pbar_kv["mask"] = sum_mask / n_batches
                 if dev.type == "cuda":
                     vram_g = torch.cuda.max_memory_allocated(dev) / (1024 ** 3)
                     pbar_kv["VRAM"] = f"{vram_g:.1f}G"
@@ -727,16 +889,19 @@ def run_training(
                 )
 
             pbar.close()
-            ep_sec = time.perf_counter() - t_ep
+            pbar = None
             avg_loss = sum_loss / max(1, n_batches)
             avg_cls = sum_cls / max(1, n_batches)
             avg_box = sum_box / max(1, n_batches)
 
             val_m50, val_m95, val_f1 = None, None, None
-            mask_note = ""
+            m_s50, m_s95 = None, None
+            val_protocol = None
             is_best = False
             run_val_now = has_val and ((epoch % max(1, val_every) == 0) or (epoch == epochs) or in_settle)
             if run_val_now:
+                prog_writer.update(force=True, status="validating")
+                table.start_validation(epoch, epochs)
                 val_eng = AdaptiveInferenceEngine(ema.model, device=dev, fp16=(dev.type == "cuda"), default_size=imgsz)
                 val_res = evaluate_split(
                     val_eng,
@@ -746,9 +911,13 @@ def run_training(
                     mode="standard",
                     protocol="auto",
                     task="detect" if is_detect else "segment",
+                    model_class_names=ds.class_names,
+                    model_category_ids=ds.category_ids,
                     limit=limit_val,
                     quiet=True,
                 )
+                del val_eng
+                val_protocol = val_res["protocol"]
                 val_m50 = float(val_res["mAP50"])
                 val_m95 = float(val_res["mAP50_95"])
                 val_f1 = float(val_res["F1_50"])
@@ -757,20 +926,21 @@ def run_training(
                     m_s50 = float(val_res["mask_mAP50"])
                     m_s95 = float(val_res["mask_mAP50_95"])
                     fitness = 0.5 * box_fit + 0.5 * (0.25 * m_s50 + 0.75 * m_s95)
-                    mask_note = f"maskAP={m_s95:.1f}%"
                 else:
                     fitness = box_fit
                 if fitness >= best_fitness:
                     best_fitness = fitness
                     best_metrics = val_res
+                    best_epoch = epoch
                     is_best = True
                     _save_bundle(weights_dir / "best.pt", epoch, is_full_state=False)
 
-            note_parts = [p for p in (mask_note, "clean-settle" if in_settle and not is_best else "") if p]
-            note = " ".join(note_parts)
+            ep_sec = time.perf_counter() - t_ep
+            avg_mask = None if is_detect else sum_mask / max(1, n_batches)
             table.print_epoch(
                 epoch, epochs, ep_sec, cur_lr, avg_loss, avg_cls, avg_box,
-                map50=val_m50, map50_95=val_m95, f1_50=val_f1, is_best=is_best, note=note,
+                map50=val_m50, map50_95=val_m95, f1_50=val_f1, is_best=is_best,
+                mask_loss=avg_mask, mask_ap=m_s95,
             )
 
             row_rec = {
@@ -780,33 +950,46 @@ def run_training(
                 "loss": round(avg_loss, 4),
                 "cls_loss": round(avg_cls, 4),
                 "box_loss": round(avg_box, 4),
+                "mask_loss": round(avg_mask, 4) if avg_mask is not None else None,
                 "val_mAP50": val_m50,
                 "val_mAP50_95": val_m95,
                 "val_F1_50": val_f1,
+                "val_mask_mAP50": m_s50,
+                "val_mask_mAP50_95": m_s95,
+                "val_protocol": val_protocol,
             }
             history.append(row_rec)
             _save_bundle(weights_dir / "last.pt", epoch, is_full_state=False)
-            _save_bundle(weights_dir / "last_state.pt", epoch, is_full_state=True)
-
-            write_hdr = not csv_path.exists()
-            with csv_path.open("a", newline="", encoding="utf-8") as cf:
-                writer = csv.DictWriter(cf, fieldnames=list(row_rec.keys()))
-                if write_hdr:
-                    writer.writeheader()
-                writer.writerow(row_rec)
-
-            prog_writer.update(force=True, epoch=epoch, status="running", last_metrics=row_rec)
+            _save_bundle(state_path, epoch, is_full_state=True)
+            _write_history(csv_path, history)
+            prog_writer.update(force=True, epoch=epoch, completed_epochs=epoch, status="running",
+                               best_epoch=best_epoch, last_metrics=row_rec)
+            if epoch < epochs:
+                _report("running")
 
     except KeyboardInterrupt:
-        _save_bundle(weights_dir / "interrupted.pt", max(start_epoch, len(history)), is_full_state=True)
+        if pbar:
+            pbar.close()
+        # A partial epoch can contain in-flight gradients and an advanced RNG.
+        # Copy the last committed boundary and repeat only the unfinished epoch.
+        tmp = weights_dir / "interrupted.pt.tmp"
+        shutil.copyfile(state_path, tmp)
+        tmp.replace(weights_dir / "interrupted.pt")
+        prog_writer.update(force=True, status="interrupted")
+        _report("interrupted")
         if not quiet:
-            print(f"\nTraining interrupted cleanly. Saved resumable state -> {weights_dir / 'interrupted.pt'}")
+            print(f"\nTraining interrupted. Resume from {state_path}")
+        raise
+    except Exception as exc:
+        if pbar:
+            pbar.close()
+        prog_writer.update(force=True, status="failed", error=type(exc).__name__)
+        _report("failed")
         raise
 
     # Export fused zero-overhead `deployed.pt` from best EMA checkpoint
-    best_pt = weights_dir / "best.pt"
     src_for_deploy = ema.model
-    if best_pt.is_file():
+    if best_epoch is not None and best_pt.is_file():
         best_ck = _safe_load_checkpoint(best_pt)
         src_for_deploy = copy.deepcopy(ema.model).cpu()
         src_for_deploy.load_state_dict(best_ck["ema"], strict=False)
@@ -830,7 +1013,11 @@ def run_training(
 
     summary = {
         "output_dir": str(out_dir),
-        "best_pt": str(weights_dir / ("best.pt" if best_pt.is_file() else "last.pt")),
+        "best_pt": str(best_pt if best_epoch is not None else weights_dir / "last.pt"),
+        "best_epoch": best_epoch,
+        "last_state_pt": str(state_path),
+        "report": str(report_path),
+        "task": eff_task,
         "last_pt": str(weights_dir / "last.pt"),
         "deployed_pt": str(weights_dir / "deployed.pt"),
         "epochs_completed": len(history),
@@ -838,5 +1025,7 @@ def run_training(
         "history": history,
     }
     write_json(summary, out_dir / "summary.json")
+    _report("completed")
     prog_writer.update(force=True, status="completed", best_metrics=best_metrics)
+    table.finish(len(history), best_epoch, report_path)
     return summary
