@@ -11,6 +11,15 @@
   <a href="MODEL_CARD.md">Model card</a>
 </p>
 
+<p align="center">
+  <a href="https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/01_quickstart_and_modes.ipynb"><img alt="Open in Colab" src="https://colab.research.google.com/assets/colab-badge.svg"></a>
+  <a href="https://pypi.org/project/sparrow-vision/"><img alt="PyPI version" src="https://img.shields.io/pypi/v/sparrow-vision.svg?label=PyPI&amp;color=326B92"></a>
+  <a href="https://huggingface.co/Solenvo/sparrow"><img alt="Weights on Hugging Face" src="https://img.shields.io/badge/Hugging%20Face-weights-C48D2D?logo=huggingface&amp;logoColor=FFD21E"></a>
+  <a href="https://github.com/Solenvo/sparrow/releases/download/v1.0.0/Sparrow-Offline.zip"><img alt="Download Sparrow Offline" src="https://img.shields.io/badge/Offline-download-21746A?logo=files&amp;logoColor=white"></a>
+  <a href="https://github.com/Solenvo/sparrow/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/Solenvo/sparrow/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="LICENSE"><img alt="Apache 2.0 license" src="https://img.shields.io/badge/License-Apache%202.0-53647A"></a>
+</p>
+
 **Sparrow is a 2.72M-parameter model for object detection and instance segmentation.** It recognizes 80 categories, gives each object its own mask and tracks it through video. Code and weights use the [Apache 2.0 license](LICENSE).
 
 Sparrow scores **34.86 mask AP** and **40.37 box AP** on [COCO val2017](#cross-domain). Against YOLO26n-seg with NMS, that’s a **0.54-point lead on masks** and a virtual tie on boxes.
@@ -19,9 +28,7 @@ Sparrow scores **34.86 mask AP** and **40.37 box AP** on [COCO val2017](#cross-d
 
 ## Quickstart
 
-**Sparrow 1.0** · [PyPI](https://pypi.org/project/sparrow-vision/) · [Weights on Hugging Face](https://huggingface.co/Solenvo/sparrow) · [Release files](https://github.com/Solenvo/sparrow/releases/tag/v1.0.0)
-
-Use Python 3.10 or later on Linux, Windows or macOS.
+[Cut out a bird in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/01_quickstart_and_modes.ipynb) or install Sparrow with Python 3.10 or later on Linux, Windows or macOS.
 
 ```bash
 pip install sparrow-vision
@@ -57,7 +64,7 @@ Five seconds in, the pedestrians labeled **11** and **17** cross the orange line
 
 The blue graph shows how many people are inside the zone. The counters record **two crossings in** and **four out**, with a colored ID for each person.
 
-[Watch all three demos](https://sparrow.solenvo.com/#film) · [Plaza at 60 fps](docs/media/plaza_tracking_60fps.mp4) · [Highway traffic](docs/media/highway_multiscale.mp4)
+[Move the counting line in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/04_video_tracking.ipynb) · [Watch all three demos](https://sparrow.solenvo.com/#film) · [Plaza at 60 fps](docs/media/plaza_tracking_60fps.mp4) · [Highway traffic](docs/media/highway_multiscale.mp4)
 
 Install video support with `pip install "sparrow-vision[video]"`. Give Sparrow a file, a direct MP4 link or a webcam index. It saves the annotated video in `runs/predict/`.
 
@@ -126,21 +133,25 @@ Sparrow uses the bottom center of each box to locate a person on the floor. The 
 
 ## Models
 
-| Preset and params | File size | Mask AP | Box AP |
-| :--- | ---: | ---: | ---: |
-| **sparrow** · 2.72M<br>Everyday use | 12.1 MiB | 34.86 | 40.37 |
-| **sparrow-l** · 13.67M<br>Higher accuracy | 56.4 MiB | **39.82** | **45.92** |
-| **sparrow-scratch** · 2.79M<br>Trained without a teacher | 12.1 MiB | 32.73 | 38.32 |
+Start with **sparrow** for real-time use. Choose **sparrow-l** for higher accuracy or **sparrow-scratch** for a compact model trained without a teacher. Click a preset to download its weights.
 
-Scores are average precision (AP) on COCO val2017 at 640 × 640. We used PyTorch v5 for `sparrow` and v4 for the other two. We trained `sparrow` with a [16.39M teacher](reproduce/README.md).
+| Preset | Training | Params <sup>(M)</sup> | File <sup>(MiB)</sup> | Mask AP | Box AP |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| **[sparrow](https://github.com/Solenvo/sparrow/releases/download/v1.0.0/sparrow.pt)** | Distilled | 2.72 | 12.1 | 34.86 | 40.37 |
+| [sparrow-l](https://github.com/Solenvo/sparrow/releases/download/v1.0.0/sparrow-l.pt) | From scratch | 13.67 | 56.4 | **39.82** | **45.92** |
+| [sparrow-scratch](https://github.com/Solenvo/sparrow/releases/download/v1.0.0/sparrow-scratch.pt) | From scratch | 2.79 | 12.1 | 32.73 | 38.32 |
+
+COCO val2017 at 640 × 640. We used PyTorch v5 for `sparrow` and v4 for the other two. The [training recipe](reproduce/README.md) includes the original 16.39M teacher.
 
 <p align="center">
   <img src="assets/showcase_grid.jpg" alt="Sparrow and Sparrow-L segment highway traffic, pedestrians, a skateboarder and a bird in flight." width="100%" />
 </p>
 
-[Model card](MODEL_CARD.md) · [Training recipes](reproduce/README.md) · [SHA-256 checksums](weights/SHA256SUMS.txt)
+[Model card](MODEL_CARD.md) · [All release files](https://github.com/Solenvo/sparrow/releases/tag/v1.0.0) · [SHA-256 checksums](weights/SHA256SUMS.txt)
 
 <h2 id="workflows">Train and export</h2>
+
+[Fine-tune a model in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/02_custom_dataset_finetuning.ipynb) · [Build a standalone ONNX bundle](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/03_fast_export_cpu_gpu.ipynb)
 
 Use a [YOLO, COCO, Pascal VOC or LabelMe dataset](CUSTOM_DATA.md). For COCO scoring and ONNX export, run `pip install "sparrow-vision[coco,export]"`.
 
@@ -149,12 +160,8 @@ from sparrow import Sparrow
 
 model = Sparrow("sparrow")
 data = "dataset.yaml"
-model.train(
-    data=data, epochs=30
-)
-metrics = model.val(
-    data=data, protocol="coco"
-)
+model.train(data=data, epochs=30)
+metrics = model.val(data=data, protocol="coco")
 model.export(format="onnx")
 ```
 
@@ -162,12 +169,14 @@ Training reloads the best checkpoint automatically. For box-only labels, pass `t
 
 ### Common tasks
 
-| Task | Command |
-| :--- | :--- |
-| Check your setup | `sparrow doctor` |
-| Label a folder | `sparrow autolabel --source photos/` |
-| Scan a large image in tiles | `sparrow predict --source aerial.jpg --mode sliced` |
-| Start a local HTTP server | `sparrow serve --port 8000` |
+| Task | Command | Result |
+| :--- | :--- | :--- |
+| Check hardware | `sparrow doctor` | Available backends |
+| Label photos | `sparrow autolabel --source photos/` | YOLO labels to review |
+| Audit labels | `sparrow data audit --data data.yaml` | Class counts |
+| Scan in tiles | `sparrow predict --source map.jpg --mode sliced` | Merged predictions |
+| Measure speed | `sparrow benchmark --runs 100` | Latency and throughput |
+| Serve locally | `sparrow serve --port 8000` | HTTP API on localhost |
 
 <details>
 <summary>Python examples for video, redaction and annotation formats</summary>
@@ -207,15 +216,18 @@ For a 640 × 640 image, Sparrow builds **32 shared mask prototypes** at 160 × 1
 
 ### COCO val2017
 
-We evaluated all 5,000 images with one 640 × 640 view on CPU in FP32. Each score averages precision across IoU thresholds from 0.50 to 0.95.
+We compared Sparrow (2.72M parameters) with both heads of YOLO26n-seg (2.70M) on all 5,000 images. Each model saw one 640 × 640 view on CPU in FP32.
 
-| Model and decoder | Mask AP | Box AP |
-| :--- | ---: | ---: |
-| **Sparrow** · PyTorch v5<br>2.72M parameters · Apache-2.0 | **34.86** | 40.37 |
-| **YOLO26n-seg** · with NMS<br>2.70M parameters · AGPL-3.0 | 34.32 | 40.36 |
-| **YOLO26n-seg** · NMS-free<br>2.70M parameters · AGPL-3.0 | 33.65 | 39.43 |
+| Model | Decoder | Task | AP<sub>50–95</sub> | AP<sub>50</sub> | AP<sub>75</sub> | AP<sub>85</sub> | AP<sub>90</sub> |
+| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+| **Sparrow** | PyTorch v5 | Mask | **34.86** | 53.08 | 37.22 | 23.25 | 13.37 |
+| YOLO26n-seg | With NMS | Mask | 34.32 | 53.59 | 36.50 | 21.57 | 11.79 |
+| YOLO26n-seg | NMS-free | Mask | 33.65 | 52.56 | 35.78 | 21.23 | 11.50 |
+| **Sparrow** | PyTorch v5 | Box | 40.37 | 56.09 | 43.39 | 31.35 | 21.96 |
+| YOLO26n-seg | With NMS | Box | 40.36 | 56.36 | 43.54 | 30.79 | 20.85 |
+| YOLO26n-seg | NMS-free | Box | 39.43 | 55.08 | 42.56 | 30.52 | 20.56 |
 
-Sparrow scored higher on masks in **52 of 80 categories** against YOLO26n-seg with NMS. At [0.85 mask IoU](runs/README.md#coco-val2017), where the predicted mask needs a closer fit, the lead grows to **1.68 AP**.
+AP<sub>50–95</sub> averages precision over ten overlap thresholds. At 50% overlap, YOLO26n-seg with NMS leads on masks by 0.51 points. At [85% overlap](runs/README.md#coco-val2017), where the outline needs to fit more closely, **Sparrow leads by 1.68 points**.
 
 <p align="center">
   <a href="https://sparrow.solenvo.com/#categories">
@@ -226,20 +238,21 @@ Sparrow scored higher on masks in **52 of 80 categories** against YOLO26n-seg wi
   </a>
 </p>
 
-[Explore all 80 categories →](https://sparrow.solenvo.com/#categories) · [Download CSV](runs/coco-category-scores.csv) · [Verify the scores](runs/README.md#check-the-averages)
+Sparrow scored higher on mask AP in **52 of 80 categories** against YOLO26n-seg with NMS. [Explore the categories](https://sparrow.solenvo.com/#categories) · [Verify in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/05_explore_coco.ipynb) · [Download CSV](https://raw.githubusercontent.com/Solenvo/sparrow/v1.0.0/runs/coco-category-scores.csv)
 
 We used val2017 to [select the checkpoint from 24 candidates](runs/sparrow-next-s2-max-ceiling-apache/official_sparrow_s2_apache_champion.selection.json).
 
 <details>
 <summary>Sparrow accuracy by runtime, including ONNX and native CPU</summary>
 
-| Sparrow inference path | Mask AP | Box AP |
-| :--- | ---: | ---: |
-| PyTorch · v4 reference | 34.86 | 40.25 |
-| ONNX · default Peak-3×3 | 34.40 | 39.98 |
-| ONNX · wide, calibrated | 34.53 | 40.12 |
-| CPU AVX2 · 256 modes | 34.20 | 39.45 |
-| ONNX · two views | 35.65 | 41.04 |
+| Runtime | Decoder | Views | Mask AP | Box AP |
+| :--- | :--- | ---: | ---: | ---: |
+| PyTorch | v5 default | 1 | 34.86 | 40.37 |
+| PyTorch | v4 reference | 1 | 34.86 | 40.25 |
+| ONNX | Peak-3×3 default | 1 | 34.40 | 39.98 |
+| ONNX | Wide, calibrated | 1 | 34.53 | 40.12 |
+| CPU AVX2 | 256 modes | 1 | 34.20 | 39.45 |
+| ONNX | Horizontal flip | 2 | 35.65 | 41.04 |
 
 The two-view export processes each image and its horizontal flip. See the [model card](MODEL_CARD.md) for decoder settings and the v5 calibration method.
 
@@ -249,17 +262,16 @@ The two-view export processes each image and its horizontal flip. See the [model
 
 We matched training budgets on each dataset. The zero-shot test used COCO weights directly. These [November 2026 Colab results](runs/cross_domain_benchmarks.json) are historical. The original split files and predictions are unavailable.
 
-| Mask AP · dataset and training | Sparrow | YOLO26n-seg |
-| :--- | ---: | ---: |
-| **Cell nuclei** · DSB 2018 · 45 epochs | **54.18** | 47.30 |
-| **Polyps** · Kvasir-SEG · 35 epochs | **78.16** | 74.75 |
+| Dataset | Domain | Epochs | Metric | Sparrow | YOLO26n | Δ AP |
+| :--- | :--- | ---: | :--- | ---: | ---: | ---: |
+| DSB 2018 | Cell nuclei | 45 | Mask AP | **54.18** | 47.30 | +6.88 |
+| Kvasir-SEG | Polyps | 35 | Mask AP | **78.16** | 74.75 | +3.41 |
+| NEU-DET | Steel defects | 35 | Box AP | **42.34** | 41.06 | +1.28 |
+| DeepPCB | Circuit boards | 35 | Box AP | **74.88** | 73.11 | +1.77 |
+| VOC 2007 | Everyday objects | 0 | Box AP | 63.46 | **64.30** | −0.84 |
+| VOC 2007 | Everyday objects | 25 | Box AP | **67.66** | 66.49 | +1.17 |
 
-| Box AP · dataset and training | Sparrow | YOLO26n |
-| :--- | ---: | ---: |
-| **Steel defects** · NEU-DET · 35 epochs | **42.34** | 41.06 |
-| **PCB defects** · Deep&shy;PCB · 35 epochs | **74.88** | 73.11 |
-| **VOC 2007** · zero-shot | 63.46 | **64.30** |
-| **VOC 2007** · fine-tuned · 25 epochs | **67.66** | 66.49 |
+Mask rows use YOLO26n-seg. Box rows use YOLO26n. Positive differences favor Sparrow.
 
 [Training budgets and all baselines](runs/README.md#other-datasets) · [Run a fresh comparison](CUSTOM_DATA.md)
 
@@ -281,24 +293,24 @@ We matched training budgets on each dataset. The zero-shot test used COCO weight
 
 We timed each image from decoded RGB pixels to full-resolution masks. The table shows median latency at confidence 0.25 and COCO AP at 0.001. The 256-mode decoder refines more candidates.
 
-| AVX2 | Time (ms) | Mask AP | Box AP |
-| :--- | ---: | ---: | ---: |
-| 16 threads | **13.02** | 33.16 | 38.26 |
-| 8 pinned cores | 19.38 | 33.16 | 38.26 |
-| 8 pinned cores · 256 modes | 24.29 | **34.20** | **39.45** |
-| 4 pinned cores · 256 modes | 34.10 | 34.20 | 39.45 |
+| Sparrow AVX2 | CPU allocation | Median <sup>(ms)</sup> | p95 <sup>(ms)</sup> | Mask AP | Box AP |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| Default | 16 threads | **13.02** | n/a | 33.16 | 38.26 |
+| Default | 8 pinned cores | 19.38 | 28.54 | 33.16 | 38.26 |
+| 256 modes | 8 pinned cores | 24.29 | 39.55 | **34.20** | **39.45** |
+| 256 modes | 4 pinned cores | 34.10 | 44.30 | 34.20 | 39.45 |
 
 ### GPU · NVIDIA GeForce RTX 4090
 
 **Sparrow Stream64 took 0.550 ms per image, 2.25× as fast as YOLO26n-seg with a 32-result head.** Both CUDA graphs start with the same 640 × 640 image on the GPU and return detections and up to 32 binary masks at 160 × 160.
 
-| Model · FP16, batch one | Median (ms) | 90th percentile (ms) |
-| :--- | ---: | ---: |
-| Sparrow · Stream64 | **0.550** | **0.634** |
-| Sparrow · 256 modes | 0.584 | 0.658 |
-| Sparrow · Exact512 | 0.645 | 0.726 |
-| YOLO26n-seg · NMS-free, head capped at 32 | 1.236 | 1.243 |
-| YOLO26n-seg · NMS-free, default head, first 32 decoded | 1.271 | 1.276 |
+| Model | FP16 graph, batch 1 | p10 <sup>(ms)</sup> | Median <sup>(ms)</sup> | p90 <sup>(ms)</sup> |
+| :--- | :--- | ---: | ---: | ---: |
+| **Sparrow** | Stream64 | 0.536 | **0.550** | 0.634 |
+| Sparrow | 256 modes | 0.558 | 0.584 | 0.658 |
+| Sparrow | Exact512 | 0.582 | 0.645 | 0.726 |
+| YOLO26n-seg | NMS-free, 32-result head | 1.226 | 1.236 | 1.243 |
+| YOLO26n-seg | NMS-free, default head | 1.260 | 1.271 | 1.276 |
 
 [1,024 timings per graph and separate full-resolution COCO scores](runs/README.md#nvidia-geforce-rtx-4090)
 
@@ -306,12 +318,12 @@ We timed each image from decoded RGB pixels to full-resolution masks. The table 
 
 We measured median FP16 graph replay time after warmup. The streaming graph returns up to 32 masks at 160 × 160. The headline COCO scores use the PyTorch decoder.
 
-| Model | GPU graph | Time (ms) |
-| :--- | :--- | ---: |
-| Sparrow | CUDA streaming | 0.56 |
-| Sparrow | TensorRT 11.5 · 48 / 64 | 0.88 |
-| Sparrow | TensorRT 11.5 · 96 / 128 | 0.91 |
-| YOLO26n-seg | TensorRT 11.5 · NMS-free | 0.57 |
+| Model | Runtime | Decoder | Median <sup>(ms)</sup> |
+| :--- | :--- | :--- | ---: |
+| Sparrow | CUDA | Streaming | 0.563 |
+| Sparrow | TensorRT 11.5 | 48 / 64 | 0.880 |
+| Sparrow | TensorRT 11.5 | 96 / 128 | 0.909 |
+| YOLO26n-seg | TensorRT 11.5 | NMS-free | 0.569 |
 
 For Sparrow on TensorRT, the first number limits box refinement candidates and the second limits mask refinement candidates.
 
@@ -319,11 +331,15 @@ For Sparrow on TensorRT, the first number limits box refinement candidates and t
 
 <h2 id="guides">Notebooks and guides</h2>
 
-| Notebook | What it covers |
-| :--- | :--- |
-| [Photos and streaming video](notebooks/01_quickstart_and_modes.ipynb) | Predict masks, process video and export annotations |
-| [Fine-tuning on your data](notebooks/02_custom_dataset_finetuning.ipynb) | Prepare a dataset and train a model |
-| [ONNX, OpenVINO and TensorRT](notebooks/03_fast_export_cpu_gpu.ipynb) | Export a model for CPU or GPU inference |
+Choose **Open in Colab**, then **Runtime → Run all**. Each example includes sample data and works on CPU. A GPU helps with fine-tuning.
+
+| Notebook | Try it | Download | Launch |
+| :--- | :--- | :--- | :---: |
+| [Photo cutouts](notebooks/01_quickstart_and_modes.ipynb) | Pick a subject and backdrop | PNGs and labels | [![Open in Colab · Photo cutouts](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/01_quickstart_and_modes.ipynb) |
+| [Video tracking](notebooks/04_video_tracking.ipynb) | Move the counting line | Replay and CSV | [![Open in Colab · Video tracking](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/04_video_tracking.ipynb) |
+| [Fine-tuning](notebooks/02_custom_dataset_finetuning.ipynb) | Train on shapes or your data | Weights and log | [![Open in Colab · Fine-tuning](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/02_custom_dataset_finetuning.ipynb) |
+| [ONNX export](notebooks/03_fast_export_cpu_gpu.ipynb) | Compare masks and latency | Graph and runner | [![Open in Colab · ONNX export](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/03_fast_export_cpu_gpu.ipynb) |
+| [COCO explorer](notebooks/05_explore_coco.ipynb) | Change the class or IoU | Scores by class | [![Open in Colab · COCO explorer](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/05_explore_coco.ipynb) |
 
 [Quickstart script](examples/quickstart.py) · [Custom data](CUSTOM_DATA.md) · [Architecture](ARCHITECTURE.md) · [Deployment](DEPLOYMENT.md) · [Training recipes](reproduce/README.md) · [Gradio app](demo/README.md)
 
