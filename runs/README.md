@@ -71,6 +71,32 @@ Native C++ AVX2, from decoded RGB pixels to full-resolution masks. Timings use c
 
 [Platform report](platform_sturdiness_report.json) · [CPU timing table](https://sparrow.solenvo.com/#benchmarks) · [Native inference settings](../DEPLOYMENT.md)
 
+### NVIDIA GeForce RTX 4090
+
+**Speed.** Each CUDA graph starts with a preprocessed FP16 tensor on the GPU. CUDA events cover the input copy, forward pass, detection selection and up to 32 binary masks at 160 × 160. Image preprocessing, host transfers, cropping and resizing are outside the timer.
+
+| Graph · 640 × 640, batch one | p10 (ms) | Median (ms) | p90 (ms) |
+| :--- | ---: | ---: | ---: |
+| Sparrow · Stream64 | 0.536 | 0.550 | 0.634 |
+| Sparrow · 256 modes | 0.558 | 0.584 | 0.658 |
+| Sparrow · Exact512 | 0.582 | 0.645 | 0.726 |
+| YOLO26n-seg · NMS-free, head capped at 32 | 1.226 | 1.236 | 1.243 |
+| YOLO26n-seg · NMS-free, default head, first 32 decoded | 1.260 | 1.271 | 1.276 |
+
+We sampled 64 evenly spaced filenames from sorted COCO val2017, letterboxed each image once and reused the same tensors. Each graph ran four blocks of 100 warmups and 256 timed calls. We reversed the order in the middle two blocks. PyTorch 2.9.0 with CUDA 12.8 ran both models at confidence 0.25.
+
+Sparrow used its fused CUDA decoder with NMS at 0.60. YOLO26n-seg used the fused Ultralytics 8.4.51 NMS-free head and a captured matrix multiply for mask decoding. Both YOLO head sizes produced the same detection and foreground pixel counts on all 64 inputs. Counts differ between models.
+
+**Accuracy.** We ran the same three Sparrow refinement budgets on all 5,000 validation images with the v5 scorer, native-resolution masks, confidence 0.001 and up to 100 detections. This decoder runs separately from the timed graph.
+
+| Sparrow · CUDA FP16 | Candidates per level | Mask AP | Box AP |
+| :--- | :--- | ---: | ---: |
+| Stream64 | 64 / 64 / 64 | 34.35 | 39.63 |
+| 256 modes | 256 / 192 / 128 | 34.76 | 40.20 |
+| Exact512 | 512 / 512 / 400 | **34.86** | **40.37** |
+
+[Raw timings, image list, output counts, hashes and COCOeval metrics](rtx4090_cuda_validation.json)
+
 ### NVIDIA RTX PRO 6000
 
 These are warmed FP16 graph replays. The streaming graph uses confidence 0.25 and returns up to 32 masks at 160 × 160. The [Exact512 evaluation](sparrow-next-s2-max-ceiling-apache/turbo_v6_coco_val2017_cert.json) used a separate native-resolution v4 decoder and scored 34.87 mask AP and 40.24 box AP.

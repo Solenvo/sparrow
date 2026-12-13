@@ -1714,6 +1714,7 @@ class TurboSparrowModel(nn.Module):
         }
 
 
+@torch.inference_mode()
 def pin_turbo_weights_in_l2(turbo_model: TurboSparrowModel) -> tuple[torch.Tensor | None, int]:
     seen: set[int] = set()
     tensors: list[torch.Tensor] = []
@@ -1721,7 +1722,8 @@ def pin_turbo_weights_in_l2(turbo_model: TurboSparrowModel) -> tuple[torch.Tenso
     def _collect(t: torch.Tensor):
         if isinstance(t, torch.Tensor) and t.is_cuda and t.numel() > 0 and t.is_contiguous() and t.data_ptr() not in seen:
             seen.add(t.data_ptr())
-            tensors.append(t.data if isinstance(t, nn.Parameter) else t)
+            # Rebind the parameter itself so kernels use the storage in the packed slab.
+            tensors.append(t)
 
     for p in turbo_model.parameters():
         _collect(p)
@@ -1743,7 +1745,7 @@ def pin_turbo_weights_in_l2(turbo_model: TurboSparrowModel) -> tuple[torch.Tenso
     off = 0
     for t in tensors:
         nb = t.numel() * t.element_size()
-        tv = slab[off : off + nb].view(t.dtype).reshape(t.shape)
+        tv = slab[off : off + nb].view(t.dtype).as_strided(t.shape, t.stride())
         tv.copy_(t)
         t.set_(tv.untyped_storage(), tv.storage_offset(), tv.shape, tv.stride())
         off += ((nb + 255) // 256) * 256
@@ -1802,6 +1804,6 @@ class TurboGraphRunner:
     @torch.inference_mode()
     def __call__(self, x: torch.Tensor):
         if x.data_ptr() != self.static_in.data_ptr():
-            self.static_in.copy_(x)
+            self.static_in.copy_(x, non_blocking=x.is_cuda or x.is_pinned())
         self.graph.replay()
         return self.static_out

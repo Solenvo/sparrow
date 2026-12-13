@@ -266,6 +266,20 @@ We timed each image from decoded RGB pixels to full-resolution masks. The table 
 | 8 pinned cores · 256 modes | 24.29 | **34.20** | **39.45** |
 | 4 pinned cores · 256 modes | 34.10 | 34.20 | 39.45 |
 
+### GPU · NVIDIA GeForce RTX 4090
+
+**Sparrow Stream64 took 0.550 ms per image, 2.25× as fast as YOLO26n-seg with a 32-result head.** Both CUDA graphs start with the same 640 × 640 image on the GPU and return detections and up to 32 binary masks at 160 × 160.
+
+| Model · FP16, batch one | Median (ms) | 90th percentile (ms) |
+| :--- | ---: | ---: |
+| Sparrow · Stream64 | **0.550** | **0.634** |
+| Sparrow · 256 modes | 0.584 | 0.658 |
+| Sparrow · Exact512 | 0.645 | 0.726 |
+| YOLO26n-seg · NMS-free, head capped at 32 | 1.236 | 1.243 |
+| YOLO26n-seg · NMS-free, default head, first 32 decoded | 1.271 | 1.276 |
+
+[1,024 timings per graph and separate full-resolution COCO scores](runs/README.md#nvidia-geforce-rtx-4090)
+
 ### GPU · NVIDIA RTX PRO 6000
 
 We measured median FP16 graph replay time after warmup. The streaming graph returns up to 32 masks at 160 × 160. The headline COCO scores use the PyTorch decoder.

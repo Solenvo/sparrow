@@ -40,6 +40,7 @@ runs/**
 !runs/cross_domain_benchmarks.json
 !runs/platform_sturdiness_report.json
 !runs/release_v2_benchmark_matrix.json
+!runs/rtx4090_cuda_validation.json
 
 !runs/sparrow-l2-hyper-apache/
 !runs/sparrow-l2-hyper-apache/official_sparrow_l2_apache_champion.selection.json

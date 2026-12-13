@@ -45,7 +45,7 @@ Homepage = "https://github.com/Solenvo/sparrow"
 Repository = "https://github.com/Solenvo/sparrow"
 Documentation = "https://github.com/Solenvo/sparrow#readme"
 Issues = "https://github.com/Solenvo/sparrow/issues"
-Models = "https://huggingface.co/AndreiBulzan/sparrow"
+Models = "https://huggingface.co/Solenvo/sparrow"
 
 [project.optional-dependencies]
 coco = ["pycocotools>=2.0.7; platform_system != 'Windows' or platform_machine != 'ARM64'"]

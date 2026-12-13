@@ -5,7 +5,7 @@
 - **PyPI Package**: `pip install sparrow-vision` (or `pip install "sparrow-vision[all]"`). **Important**: Always install `sparrow-vision` (which provides `import sparrow` and the `sparrow` CLI); never `pip install sparrow` (an unrelated legacy RDF library).
 - **License**: `Apache-2.0` across all source code and official weights (`sparrow`, `sparrow-l`, `sparrow-scratch`), with zero AGPL-3.0 dependencies or teachers.
 - **Repository**: https://github.com/Solenvo/sparrow
-- **Weights**: https://huggingface.co/AndreiBulzan/sparrow
+- **Weights**: https://huggingface.co/Solenvo/sparrow
 - **Requirements**: Python >= 3.10, PyTorch >= 2.6 (or zero-PyTorch deployment via ONNX Runtime / C++17 `cpu-avx2` / TensorRT / OpenVINO).
 
 ## 1. Official Checkpoints (`COCO val2017`, `640x640` single-pass, `conf=0.001`, `max_det=100`)
@@ -99,7 +99,7 @@ python examples/onnx_standalone.py --model sparrow.onnx --source street.jpg --ou
 ## 3. Verified Benchmarks & Hardware Speed
 
 ### COCO val2017 & Hardware Summary (`5,000` images, `640x640`)
-- **Sparrow (`sparrow.pt`, 2.72M, Apache-2.0)**: `40.37%` Box AP / `34.86%` Mask AP · On `NVIDIA RTX PRO 6000`: `1,912 FPS` (`0.52 ms`) 256-mode graph with mask decoding off during timing (`34.76%` Mask AP measured separately), `1,776 FPS` (`0.56 ms`) GPU stream with up to 32 masks at 160 × 160, `1,558 FPS` (`0.64 ms`) Exact512 graph (`34.87%` Mask AP), `1,136 FPS` (`0.88 ms`) TensorRT FP16. On `NVIDIA GeForce RTX 4090`: `1,516 FPS` (`0.66 ms` graph / `0.85 ms` E2E w/ masks) 64-mode, `1,449 FPS` (`0.69 ms` / `0.88 ms` E2E, `34.76%` Mask AP) 256-mode, `1,287 FPS` (`0.78 ms` / `0.97 ms` E2E, `34.86%` Mask AP) Exact512, and `879 FPS` (`1.14 ms`, `35.66%` Mask AP) 2-view flip, beating 1-view `YOLO26n-seg` (`848 FPS`, `1.18 ms` / `1.20 ms` E2E) on the same `RTX 4090`.
+- **Sparrow (`sparrow.pt`, 2.72M, Apache-2.0)**: `40.37%` Box AP / `34.86%` Mask AP · On `NVIDIA RTX PRO 6000`: `1,912 FPS` (`0.52 ms`) 256-mode graph with mask decoding off during timing (`34.76%` Mask AP measured separately), `1,776 FPS` (`0.56 ms`) GPU stream with up to 32 masks at 160 × 160, `1,558 FPS` (`0.64 ms`) Exact512 graph (`34.87%` Mask AP), `1,136 FPS` (`0.88 ms`) TensorRT FP16. On the RTX 4090, median FP16 CUDA graph times with up to 32 masks at 160 × 160 were 0.550 ms for Sparrow Stream64, 0.584 ms for 256 modes, 0.645 ms for Exact512 and 1.236 ms for the YOLO26n-seg NMS-free head capped at 32. The default YOLO head with the first 32 masks decoded took 1.271 ms. All inputs started on the GPU. Full-resolution COCO scores were measured separately.
 - **Sparrow Native C++17 `cpu-avx2` & `cpu-int8` Across 3 CPU Architectures (2.72M, Apache-2.0)**:
   - `AMD Zen 5 (24-Core Server)`: `3.80 ms` (`263.0 FPS`) `cpu-int8` and `6.59 ms` (`151.8 FPS`) `cpu-avx2` on 24 threads (`2.62x` faster than 24t `YOLO26n-seg` ONNX `17.24 ms`); `5.04 ms` (`198.4 FPS`) `cpu-int8` and `8.68 ms` (`115.2 FPS`) `cpu-avx2` on 16 threads (`1.86x` faster than 16t `YOLO26n-seg` ONNX `16.19 ms`; `YOLO26n-seg` ONNX peaks at `10.32 ms` / `96.9 FPS` on 8 threads).
   - `Intel Core i9-13900K`: `13.02 ms` (`76.8 FPS`) on 16 threads, `19.38 ms` (`51.6 FPS`, stock) on pinned 8 cores, and `24.29 ms` (`41.2 FPS`, 256-mode at `39.45%` Box / `34.20%` Mask AP) on pinned 8 cores (`1.32x` faster at `conf=0.25` and `1.67x` faster at `conf=0.001` than 8-core `YOLO26n-seg` ONNX `31.95 ms`, while beating both YOLO ONNX heads on Mask AP).

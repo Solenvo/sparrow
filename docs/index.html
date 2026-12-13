@@ -1429,7 +1429,7 @@
     <div class="nav-meta">
       <button type="button" class="llm-copy-btn" id="topLlmBtn" onclick="copyPageForLlms(this)" title="Copy complete Sparrow technical reference and code recipes as Markdown for LLMs">Copy for LLMs</button>
       <a href="https://github.com/Solenvo/sparrow" target="_blank" rel="noopener">GitHub</a>
-      <a href="https://huggingface.co/AndreiBulzan/sparrow" target="_blank" rel="noopener">Weights</a>
+      <a href="https://huggingface.co/Solenvo/sparrow" target="_blank" rel="noopener">Weights</a>
       <span>Apache-2.0</span>
     </div>
   </div>
@@ -2279,7 +2279,7 @@ for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=
                 <th class="num sorted-col">p50 Latency &uarr;</th>
                 <th class="num">Throughput</th>
                 <th class="num">Box / Mask AP</th>
-                <th>Scope &amp; Matched RTX 4090 Reference</th>
+                <th>Measurement</th>
               </tr>
             </thead>
             <tbody>
@@ -2312,8 +2312,8 @@ for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=
                 <td class="nowrap">Apache-2.0</td>
                 <td class="num">0.64 ms</td>
                 <td class="num">1,558 FPS</td>
-                <td class="num">40.36% / 34.87%</td>
-                <td>512-mode refinement &middot; batch one</td>
+                <td class="num">40.24% / 34.87%</td>
+                <td>512-mode refinement &middot; v4 accuracy</td>
               </tr>
               <tr>
                 <td class="model-name">Sparrow (2.72M), TensorRT 11.5 FP16</td>
@@ -2329,7 +2329,7 @@ for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=
                 <td class="num">0.92 ms</td>
                 <td class="num">1,087 FPS</td>
                 <td class="num">40.93% / <span class="win-num">35.66%</span></td>
-                <td>RTX 4090: 1.14 ms (879 FPS) &middot; faster than 1-view PyTorch CUDA YOLO</td>
+                <td>Two views with a horizontal flip</td>
               </tr>
               <tr>
                 <td>YOLO26n-seg (2.70M), PyTorch CUDAGraph</td>
@@ -2337,7 +2337,7 @@ for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=
                 <td class="num">1.28 ms</td>
                 <td class="num">782 FPS</td>
                 <td class="num">39.43% / 33.65%</td>
-                <td>RTX 4090: 1.18 ms (848 FPS) &middot; 1.30 ms with 160x160 masks on Blackwell</td>
+                <td>1.30 ms with 160 × 160 masks</td>
               </tr>
             </tbody>
           </table>
@@ -2346,80 +2346,60 @@ for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=
 
       <div class="table-group-block">
         <div class="table-group-head">
-          <span class="table-group-title">II. Consumer &amp; Workstation Flagship: NVIDIA GeForce RTX 4090 (Ada Lovelace FP16, 640x640)</span>
-          <span class="table-group-sort">Matched same-GPU CUDAGraph harness &middot; Ordered fastest &rarr; slowest (p50 ascending)</span>
+          <span class="table-group-title">II. NVIDIA GeForce RTX 4090 · Detections and masks</span>
+          <span class="table-group-sort">FP16 · 640 × 640 · Batch one · 1,024 timings per graph</span>
         </div>
         <div class="table-scroll">
           <table class="swiss-table">
             <thead>
               <tr>
-                <th>Model &amp; GPU Engine</th>
-                <th>License</th>
-                <th class="num sorted-col">B=1 Graph p50 &uarr;</th>
-                <th class="num">B=1 E2E w/ Masks</th>
-                <th class="num">Throughput</th>
-                <th class="num">Box / Mask AP</th>
-                <th>Batch=32 &amp; Comparison Context</th>
+                <th>Model</th>
+                <th>CUDA graph</th>
+                <th class="num sorted-col">Median &uarr;</th>
+                <th class="num">90th percentile</th>
+                <th class="num">Speed vs. YOLO at 32</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td class="model-name">Sparrow (2.72M), cuda-turbo Stream (64-mode)</td>
-                <td class="nowrap">Apache-2.0</td>
-                <td class="num win-num">0.66 ms</td>
-                <td class="num win-num">0.85 ms</td>
-                <td class="num win-num">1,516 FPS</td>
-                <td class="num">Streaming tier</td>
-                <td>2,777 img/s at B=32 &middot; 1.79x faster than 1-view YOLO26n-seg</td>
+                <td class="model-name">Sparrow</td>
+                <td>Stream64</td>
+                <td class="num win-num">0.550 ms</td>
+                <td class="num">0.634 ms</td>
+                <td class="num win-num">2.25×</td>
               </tr>
               <tr>
-                <td class="model-name">Sparrow (2.72M), cuda-turbo 256-mode</td>
-                <td class="nowrap">Apache-2.0</td>
-                <td class="num">0.69 ms</td>
-                <td class="num">0.88 ms</td>
-                <td class="num">1,449 FPS</td>
-                <td class="num">40.05% / 34.76%</td>
-                <td>2,494 img/s at B=32 &middot; 1.71x faster + +1.11 Mask AP vs YOLO26n-seg</td>
+                <td class="model-name">Sparrow</td>
+                <td>256 modes</td>
+                <td class="num">0.584 ms</td>
+                <td class="num">0.658 ms</td>
+                <td class="num">2.12×</td>
               </tr>
               <tr>
-                <td class="model-name">Sparrow (2.72M), cuda-turbo Exact512</td>
-                <td class="nowrap">Apache-2.0</td>
-                <td class="num accent-num">0.78 ms</td>
-                <td class="num">0.97 ms</td>
-                <td class="num">1,287 FPS</td>
-                <td class="num">40.37% / 34.86%</td>
-                <td>2,036 img/s at B=32 &middot; 1.52x faster + +1.21 Mask AP vs YOLO26n-seg</td>
+                <td class="model-name">Sparrow</td>
+                <td>Exact512</td>
+                <td class="num">0.645 ms</td>
+                <td class="num">0.726 ms</td>
+                <td class="num">1.92×</td>
               </tr>
               <tr>
-                <td class="model-name">Sparrow (2.72M), Native CUDA 2-View (256-mode)</td>
-                <td class="nowrap">Apache-2.0</td>
-                <td class="num">1.14 ms</td>
-                <td class="num muted-tag">n/a</td>
-                <td class="num">879 FPS</td>
-                <td class="num">40.93% / 35.66%</td>
-                <td>2-view flip CUDAGraph &middot; faster than 1-view YOLO26n-seg (1.18 ms)</td>
+                <td>YOLO26n-seg</td>
+                <td>NMS-free · 32-result head</td>
+                <td class="num">1.236 ms</td>
+                <td class="num">1.243 ms</td>
+                <td class="num">1.00×</td>
               </tr>
               <tr>
-                <td>YOLO26n-seg (2.70M), PyTorch CUDAGraph</td>
-                <td class="nowrap">AGPL-3.0</td>
-                <td class="num">1.18 ms</td>
-                <td class="num">1.20 ms</td>
-                <td class="num">848 FPS</td>
-                <td class="num">39.43% / 33.65%</td>
-                <td>2,771 img/s at B=32 (5.53 ms / 181 FPS eager FP16 without graph)</td>
-              </tr>
-              <tr>
-                <td class="model-name">Sparrow (2.72M), Native CUDA 2-View (Exact512)</td>
-                <td class="nowrap">Apache-2.0</td>
-                <td class="num">1.52 ms</td>
-                <td class="num muted-tag">n/a</td>
-                <td class="num">660 FPS</td>
-                <td class="num">41.07% / <span class="win-num">35.74%</span></td>
-                <td>Full 512-slot 2-view CUDAGraph (31.37 ms eager FP16 without graph)</td>
+                <td>YOLO26n-seg</td>
+                <td>NMS-free · Default head, first 32 decoded</td>
+                <td class="num">1.271 ms</td>
+                <td class="num">1.276 ms</td>
+                <td class="num">0.97×</td>
               </tr>
             </tbody>
           </table>
         </div>
+        <p class="table-note">Both models start with the same 64 images on the GPU and return up to 32 binary masks at 160 × 160. Timings include the graph input copy. We measure full-resolution accuracy separately. <a href="https://github.com/Solenvo/sparrow/blob/main/runs/README.md#nvidia-geforce-rtx-4090">Methods and raw results</a></p>
       </div>
     </div>
 
@@ -2612,7 +2592,7 @@ for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=
             <td><code class="inline">81e9e1a4...</code> &middot; COCO train2017 (140+20 ep) + Apache-2.0 Sparrow-Large KD</td>
             <td class="nowrap">
               <a href="https://github.com/Solenvo/sparrow/releases/download/v1.0.0/sparrow.pt" target="_blank" rel="noopener">GitHub</a> &middot;
-              <a href="https://huggingface.co/AndreiBulzan/sparrow/resolve/main/sparrow.pt" target="_blank" rel="noopener">Hugging Face</a>
+              <a href="https://huggingface.co/Solenvo/sparrow/resolve/main/sparrow.pt" target="_blank" rel="noopener">Hugging Face</a>
             </td>
           </tr>
           <tr>
@@ -2623,7 +2603,7 @@ for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=
             <td><code class="inline">03d7417c...</code> &middot; 100% pure COCO train2017 scratch (0 teachers)</td>
             <td class="nowrap">
               <a href="https://github.com/Solenvo/sparrow/releases/download/v1.0.0/sparrow-l.pt" target="_blank" rel="noopener">GitHub</a> &middot;
-              <a href="https://huggingface.co/AndreiBulzan/sparrow/resolve/main/sparrow-l.pt" target="_blank" rel="noopener">Hugging Face</a>
+              <a href="https://huggingface.co/Solenvo/sparrow/resolve/main/sparrow-l.pt" target="_blank" rel="noopener">Hugging Face</a>
             </td>
           </tr>
           <tr>
@@ -2634,7 +2614,7 @@ for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=
             <td><code class="inline">91774e71...</code> &middot; 100% pure COCO train2017 scratch baseline (0 teachers)</td>
             <td class="nowrap">
               <a href="https://github.com/Solenvo/sparrow/releases/download/v1.0.0/sparrow-scratch.pt" target="_blank" rel="noopener">GitHub</a> &middot;
-              <a href="https://huggingface.co/AndreiBulzan/sparrow/resolve/main/sparrow-scratch.pt" target="_blank" rel="noopener">Hugging Face</a>
+              <a href="https://huggingface.co/Solenvo/sparrow/resolve/main/sparrow-scratch.pt" target="_blank" rel="noopener">Hugging Face</a>
             </td>
           </tr>
         </tbody>
@@ -2723,7 +2703,7 @@ for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=
     "- Install: `pip install sparrow-vision` or `pip install \"sparrow-vision[all]\"` (provides `import sparrow` and the `sparrow` CLI; do NOT `pip install sparrow`).",
     "- License: Apache-2.0 across all source code and official weights (`sparrow`, `sparrow-l`, `sparrow-scratch`), zero AGPL-3.0 dependencies or teachers.",
     "- Repository: https://github.com/Solenvo/sparrow",
-    "- Weights: https://huggingface.co/AndreiBulzan/sparrow",
+    "- Weights: https://huggingface.co/Solenvo/sparrow",
     "- Requirements: Python >= 3.10, PyTorch >= 2.6 (or zero-PyTorch deployment via ONNX Runtime, C++17 `cpu-avx2`, TensorRT, or OpenVINO).",
     "",
     "## 1. Official Checkpoints (COCO val2017, 640x640 single-pass, conf=0.001, max_det=100)",
@@ -2732,7 +2712,7 @@ for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=
     "- `sparrow-scratch` (2.79M, 12.1 MB, SHA-256 `91774e71...`): 38.32% Box AP / 32.73% Mask AP (100% pure COCO train2017 scratch baseline).",
     "",
     "## 2. Verified Hardware Speed & Comparisons",
-    "- GPU (NVIDIA RTX PRO 6000 & NVIDIA GeForce RTX 4090 FP16): On `RTX PRO 6000`, `Sparrow cuda-turbo` reaches 1,912 FPS (0.52 ms) 256-mode graph with mask decoding off during timing (34.76% Mask AP measured separately), 1,776 FPS (0.56 ms) real-time stream (32 masks @ 160x160), 1,558 FPS (0.64 ms) Exact512 graph (34.87% Mask AP), 1,136 FPS (0.88 ms) TensorRT FP16, and 1,087 FPS (0.92 ms) 2-view flip graph (40.93% Box / 35.66% Mask AP) vs `YOLO26n-seg` TensorRT FP16 1,758 FPS (0.57 ms) and PyTorch CUDAGraph 782 FPS (1.28 ms, 33.65% Mask AP). On `RTX 4090`, `Sparrow cuda-turbo` reaches 1,516 FPS (0.66 ms graph / 0.85 ms E2E w/ masks) 64-mode, 1,449 FPS (0.69 ms / 0.88 ms E2E, 34.76% Mask AP) 256-mode, 1,287 FPS (0.78 ms / 0.97 ms E2E, 34.86% Mask AP) Exact512, and 879 FPS (1.14 ms, 35.66% Mask AP) 2-view flip, beating 1-view `YOLO26n-seg` CUDAGraph (848 FPS, 1.18 ms / 1.20 ms E2E, 33.65% Mask AP).",
+    "- GPU (NVIDIA RTX PRO 6000 & NVIDIA GeForce RTX 4090 FP16): On `RTX PRO 6000`, `Sparrow cuda-turbo` reaches 1,912 FPS (0.52 ms) 256-mode graph with mask decoding off during timing (34.76% Mask AP measured separately), 1,776 FPS (0.56 ms) real-time stream (32 masks @ 160x160), 1,558 FPS (0.64 ms) Exact512 graph (34.87% Mask AP), 1,136 FPS (0.88 ms) TensorRT FP16, and 1,087 FPS (0.92 ms) 2-view flip graph (40.93% Box / 35.66% Mask AP) vs `YOLO26n-seg` TensorRT FP16 1,758 FPS (0.57 ms) and PyTorch CUDAGraph 782 FPS (1.28 ms, 33.65% Mask AP). On the RTX 4090, median FP16 CUDA graph times with up to 32 masks at 160 × 160 were 0.550 ms for Sparrow Stream64, 0.584 ms for 256 modes, 0.645 ms for Exact512 and 1.236 ms for the YOLO26n-seg NMS-free head capped at 32. The default YOLO head with the first 32 masks decoded took 1.271 ms. All inputs started on the GPU. Full-resolution COCO scores were measured separately.",
     "- CPU Across 3 Architectures: (1) `AMD Zen 5 (24-Core Server)`: `Sparrow C++17 cpu-int8` 3.80 ms (263.0 FPS) on 24t / 5.04 ms (198.4 FPS) on 16t; `Sparrow C++17 cpu-avx2` 6.59 ms (151.8 FPS, 2.62x vs 24t YOLO ONNX 17.24 ms) on 24t / 8.68 ms (115.2 FPS, 1.86x vs 16t YOLO ONNX 16.19 ms) on 16t (`YOLO26n-seg` ONNX peaks at 10.32 ms / 96.9 FPS on 8t). (2) `Intel Core i9-13900K`: `Sparrow C++17 cpu-avx2` runs in 13.02 ms (76.8 FPS) on 16t, 19.38 ms (51.6 FPS, stock) on pinned 8c, and 24.29 ms (41.2 FPS, 256-mode, 39.45% Box / 34.20% Mask AP) on pinned 8c, beating pinned 8c `YOLO26n-seg` ONNX NMS-enabled (31.95 ms, 33.76% Mask AP) and NMS-free (32.11 ms, 33.12% Mask AP) on both speed (1.32x at conf=0.25, 1.67x at conf=0.001) and Mask AP. (3) `Intel Xeon @ 2.00 GHz (2-vCPU Cloud VM)`: `Sparrow` OpenVINO FP16 179.42 ms (5.6 FPS), ONNX FP32 206.63 ms (4.8 FPS), C++17 `cpu-avx2` 248.89 ms (4.0 FPS, 1.78x faster than PyTorch FP32).",
     "- Single-Pass & 2-View ONNX (`sparrow.onnx` / `sparrow_tta.onnx`): 39.98%-40.12% Box / 34.40%-34.53% Mask AP single-pass; 41.04% Box / 35.65% Mask AP with `export(format=\"onnx\", tta=True)`.",
     "- Against NMS-enabled `YOLO26n-seg`, Sparrow gains 1.68 mask AP points at IoU 0.85 and 1.58 at IoU 0.90. Small objects gain 1.74 box AP, 1.72 mask AP and 3.72 points of box recall (AR@100).",

@@ -546,27 +546,27 @@ class AdaptiveInferenceEngine:
                         "prototypes": torch.from_numpy(protos_np) if protos_np is not None else None,
                     }
             if self.device.type == "cuda":
-                dtype = torch.float16 if self.fp16 else torch.float32
-                if x.device != self.device or x.dtype != dtype:
-                    x_dev = x.to(device=self.device, dtype=dtype, non_blocking=True)
-                else:
-                    x_dev = x
-                if self.fp16 and not x_dev.is_contiguous(memory_format=torch.channels_last):
-                    x_dev = x_dev.contiguous(memory_format=torch.channels_last)
                 if allow_graph and (h % 32 == 0) and (w % 32 == 0):
                     if h == w:
                         turbo = self._get_turbo_runner(b, h)
                         if turbo is not None:
-                            out = turbo(x_dev)
+                            out = turbo(x)
                             if _clone_static and isinstance(out, dict):
                                 return {k: (v.clone() if isinstance(v, torch.Tensor) else v) for k, v in out.items()}
                             return out
                     gr = self._get_graph_runner(b, (h, w))
                     if gr is not None:
-                        out = gr(x_dev)
+                        out = gr(x)
                         if _clone_static and isinstance(out, dict):
                             return {k: (v.clone() if isinstance(v, torch.Tensor) else v) for k, v in out.items()}
                         return out
+                dtype = torch.float16 if self.fp16 else torch.float32
+                if x.device != self.device or x.dtype != dtype:
+                    x_dev = x.to(device=self.device, dtype=dtype, non_blocking=x.is_cuda or x.is_pinned())
+                else:
+                    x_dev = x
+                if self.fp16 and not x_dev.is_contiguous(memory_format=torch.channels_last):
+                    x_dev = x_dev.contiguous(memory_format=torch.channels_last)
                 self.active_tier = "rocm-eager" if is_rocm_available() else "cuda-eager"
                 if self.fp16:
                     with torch.autocast("cuda", dtype=torch.float16):

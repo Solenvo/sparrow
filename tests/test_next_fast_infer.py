@@ -19,7 +19,8 @@ from sparrow.next_model import NextConfig, SparrowNext
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA storage packing")
-def test_pack_cuda_weights_rebinds_parameters_and_inference_cache():
+@pytest.mark.parametrize("turbo", [False, True])
+def test_pack_cuda_weights_rebinds_parameters_and_inference_cache(turbo):
     from sparrow.cuda_hyper_tail import pack_and_pin_model_weights_in_l2
 
     model = nn.Conv2d(8, 4, 1, device="cuda").to(memory_format=torch.channels_last).eval()
@@ -29,7 +30,14 @@ def test_pack_cuda_weights_rebinds_parameters_and_inference_cache():
         cached = model.weight.half()
         model._typed_cache = {"half": (cached,)}
     original = [t.detach().clone() for t in (model.weight, model.bias, model.offset, cached)]
-    slab, _ = pack_and_pin_model_weights_in_l2(model)
+    if turbo:
+        from sparrow.cuda_turbo_v6 import pin_turbo_weights_in_l2
+
+        model.dev = model.weight.device
+        model.s_aux = torch.cuda.Stream(device=model.dev)
+        slab, _ = pin_turbo_weights_in_l2(model)
+    else:
+        slab, _ = pack_and_pin_model_weights_in_l2(model)
     assert slab is not None
     assert model.weight.stride() == strides
     for t, expected in zip((model.weight, model.bias, model.offset, cached), original):

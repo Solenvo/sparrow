@@ -7,6 +7,35 @@ on:
   workflow_dispatch:
 
 jobs:
+  # GitHub requires push access to list drafts. Keep this job separate from
+  # checkout, dependency installation, tests and the read-only package build.
+  private-checkpoints:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.private
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch the four checkpoints from the private staging draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          mkdir staged
+          gh api "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | select(.draft and .tag_name == "sparrow-weights-staging") | .assets' > assets.json
+          for name in sparrow.pt sparrow-scratch.pt sparrow-l.pt sparrow-l1-historical.pt; do
+            id=$(jq -er --arg name "$name" '.[] | select(.name == $name) | .id' assets.json)
+            [[ "$id" =~ ^[0-9]+$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/releases/assets/$id" \
+              -H 'Accept: application/octet-stream' > "staged/$name"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rehearsal-inputs
+          path: staged/*.pt
+          retention-days: 1
+          if-no-files-found: error
+
   # This download has its own build and smoke test. It never enters the PyPI distribution.
   build-offline:
     name: Build and verify Sparrow Offline
@@ -43,7 +72,9 @@ jobs:
   attach-offline:
     name: Attach the verified offline app to the tagged release
     needs: [build-offline, github-release]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+      needs.github-release.result == 'success' && needs.build-offline.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -59,6 +90,8 @@ jobs:
 
   build-and-verify:
     name: Test Suite Gate, Build Wheel & Clean-Machine Smoke Test
+    needs: private-checkpoints
+    if: ${{ !cancelled() && (needs.private-checkpoints.result == 'success' || needs.private-checkpoints.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -77,7 +110,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip build twine
           python -m build
-          twine check dist/*
+          twine check --strict dist/*
 
       - name: Run Ruff linter and cold-checkout pytest gate (empty weights cache)
         shell: bash
@@ -95,11 +128,18 @@ jobs:
           /tmp/sparrow_test_venv/bin/ruff check --config pyproject.toml sparrow/ tests/ examples/ reproduce/
           /tmp/sparrow_test_venv/bin/pytest -q
 
+      - name: Restore draft checkpoints after the cold-checkout tests
+        if: needs.private-checkpoints.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: rehearsal-inputs
+          path: weights
+
       - name: Stage and verify official and historical pretrained checkpoints
         shell: bash
         run: |
           mkdir -p weights
-          STAGE_BASE="${SPARROW_WEIGHTS_STAGE_URL:-https://huggingface.co/AndreiBulzan/sparrow/resolve/main}"
+          STAGE_BASE="${SPARROW_WEIGHTS_STAGE_URL:-https://huggingface.co/Solenvo/sparrow/resolve/main}"
           while read -r sha fname; do
             [ -z "${fname}" ] && continue
             if [ ! -f "weights/${fname}" ]; then
@@ -168,8 +208,10 @@ jobs:
 
   github-release:
     name: Publish GitHub Release Assets
-    needs: build-and-verify
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-and-verify, build-offline]
+    if: >-
+      !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+      needs.build-and-verify.result == 'success' && needs.build-offline.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -201,8 +243,11 @@ jobs:
 
   publish-pypi:
     name: Publish to PyPI (Trusted Publisher)
-    needs: build-and-verify
-    if: startsWith(github.ref, 'refs/tags/v') && vars.PYPI_PUBLISH_ENABLED == 'true'
+    needs: github-release
+    if: >-
+      !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+      needs.github-release.result == 'success' && github.event.repository.private == false &&
+      vars.PYPI_PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment:
       name: pypi

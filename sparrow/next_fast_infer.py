@@ -1842,6 +1842,9 @@ if HAS_TRITON:
         BLOCK_M: tl.constexpr,
         BLOCK_N: tl.constexpr,
         BLOCK_K: tl.constexpr,
+        EVEN_M: tl.constexpr,
+        EVEN_N: tl.constexpr,
+        EVEN_K: tl.constexpr,
     ):
         pid = tl.program_id(0)
         num_pid_m = tl.cdiv(M, BLOCK_M)
@@ -1856,28 +1859,53 @@ if HAS_TRITON:
 
         offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
         offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+        if EVEN_M:
+            offs_m = tl.max_contiguous(tl.multiple_of(offs_m, BLOCK_M), BLOCK_M)
+        if EVEN_N:
+            offs_n = tl.max_contiguous(tl.multiple_of(offs_n, BLOCK_N), BLOCK_N)
         mask_m = offs_m < M
         mask_n = offs_n < N_OUT
 
         acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
         for k0 in tl.static_range(0, K_IN, BLOCK_K):
             offs_k = k0 + tl.arange(0, BLOCK_K)
-            mk = offs_k < K_IN
-            a = tl.load(x_ptr + offs_m[:, None] * X_STRIDE + offs_k[None, :], mask=mask_m[:, None] & mk[None, :], other=0.0)
-            b = tl.load(w_ptr + offs_k[:, None] * N_OUT + offs_n[None, :], mask=mk[:, None] & mask_n[None, :], other=0.0)
+            if EVEN_K:
+                offs_k = tl.max_contiguous(tl.multiple_of(offs_k, BLOCK_K), BLOCK_K)
+            a_ptrs = x_ptr + offs_m[:, None] * X_STRIDE + offs_k[None, :]
+            b_ptrs = w_ptr + offs_k[:, None] * N_OUT + offs_n[None, :]
+            if EVEN_M and EVEN_K:
+                a = tl.load(a_ptrs)
+            else:
+                mk = offs_k < K_IN
+                a = tl.load(a_ptrs, mask=mask_m[:, None] & mk[None, :], other=0.0)
+            if EVEN_N and EVEN_K:
+                b = tl.load(b_ptrs)
+            else:
+                mk = offs_k < K_IN
+                b = tl.load(b_ptrs, mask=mk[:, None] & mask_n[None, :], other=0.0)
             acc += tl.dot(a, b)
 
         if HAS_BIAS:
-            bv = tl.load(b_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)
+            if EVEN_N:
+                bv = tl.load(b_ptr + offs_n).to(tl.float32)
+            else:
+                bv = tl.load(b_ptr + offs_n, mask=mask_n, other=0.0).to(tl.float32)
             acc += bv[None, :]
         if HAS_RES:
             r_m = (offs_m % RES_MOD_HW) if RES_MOD_HW > 0 else offs_m
-            rv = tl.load(res_ptr + r_m[:, None] * N_OUT + offs_n[None, :], mask=mask_m[:, None] & mask_n[None, :], other=0.0).to(tl.float32)
+            if EVEN_M and EVEN_N:
+                rv = tl.load(res_ptr + r_m[:, None] * N_OUT + offs_n[None, :]).to(tl.float32)
+            else:
+                rv = tl.load(res_ptr + r_m[:, None] * N_OUT + offs_n[None, :], mask=mask_m[:, None] & mask_n[None, :], other=0.0).to(tl.float32)
             acc += rv
         if HAS_SILU:
             acc = acc * tl.sigmoid(acc)
 
-        tl.store(y_ptr + offs_m[:, None] * N_OUT + offs_n[None, :], acc.to(y_ptr.dtype.element_ty), mask=mask_m[:, None] & mask_n[None, :])
+        y_ptrs = y_ptr + offs_m[:, None] * N_OUT + offs_n[None, :]
+        if EVEN_M and EVEN_N:
+            tl.store(y_ptrs, acc.to(y_ptr.dtype.element_ty))
+        else:
+            tl.store(y_ptrs, acc.to(y_ptr.dtype.element_ty), mask=mask_m[:, None] & mask_n[None, :])
 
     @triton.jit
     def _split_pw_gemm_silu_kernel(
@@ -5666,7 +5694,7 @@ def _run_pw_epilogue(
         bn = 32 if n_out <= 32 else (128 if (n_out > 192 or (m >= 65536 and n_out >= 112)) else 64)
         bk = 32 if k_in <= 64 else 64
         n_warps = 2 if bm * bn <= 1024 else (8 if bm * bn >= 16384 else 4)
-        n_stages = 3 if m >= 16384 else 2
+        n_stages = 4 if m >= 65536 else (3 if m >= 16384 else 2)
         grid = (triton.cdiv(m, bm) * triton.cdiv(n_out, bn),)
         _pw_gemm_epilogue_kernel[grid](
             x_in,
@@ -5685,6 +5713,9 @@ def _run_pw_epilogue(
             BLOCK_M=bm,
             BLOCK_N=bn,
             BLOCK_K=bk,
+            EVEN_M=(m % bm == 0) and (res_mod_hw == 0 or res_mod_hw % bm == 0),
+            EVEN_N=(n_out % bn == 0),
+            EVEN_K=(k_in % bk == 0),
             num_warps=n_warps,
             num_stages=n_stages,
         )
@@ -6564,7 +6595,8 @@ class CUDAGraphRunner:
                 self.static_out = self.model(self.static_in)
 
     def __call__(self, images: torch.Tensor):
-        self.static_in.copy_(images)
+        if images.data_ptr() != self.static_in.data_ptr():
+            self.static_in.copy_(images, non_blocking=images.is_cuda or images.is_pinned())
         self.graph.replay()
         return self.static_out
 

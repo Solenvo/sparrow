@@ -374,6 +374,10 @@ def test_windows_cp1252_and_ascii_terminal_safety_and_benchmark_harness():
     bench = pt_model.benchmark(imgsz=128, warmup=1, runs=2)
     assert bench["harness"] == "pytorch-eager"
     assert "harness_note" in bench and "sparrow" in bench["harness_note"].lower()
+    assert bench["timed_operation"] == "forward_tensor"
+    assert bench["input_device"] == "cpu"
+    assert bench["input_dtype"] == "float32"
+    assert bench["input_layout"] == "contiguous"
 
 
 def test_release_readiness_and_safetensors_roundtrip(tmp_path: Path):

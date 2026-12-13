@@ -19,11 +19,11 @@ using namespace nvcuda;
 namespace {
 
 __device__ __forceinline__ float fast_sig(float x) {
-    return 1.0f / (1.0f + expf(-x));
+    return __fdividef(1.0f, 1.0f + __expf(-x));
 }
 
 __device__ __forceinline__ float fast_silu(float x) {
-    return x / (1.0f + expf(-x));
+    return __fdividef(x, 1.0f + __expf(-x));
 }
 
 __device__ __forceinline__ float warp_sum(float v) {
@@ -43,7 +43,7 @@ __device__ __forceinline__ float warp_max(float v) {
 }
 
 // ============================================================================
-// 1. 2D 8x8 / 4x8 HALO-CACHED SMEM DEPTHWISE CONV (1 __syncthreads() TOTAL!)
+// 1. 2D 8x8 / 4x8 HALO-CACHED SMEM DEPTHWISE CONV (1 __syncthreads(), REGISTER WEIGHTS, 0 BANK CONFLICTS!)
 // ============================================================================
 template <int K_DW, int STRIDE, int TILE_H, int TILE_W, bool HAS_SILU>
 __global__ void __launch_bounds__(128, 6)
@@ -58,8 +58,10 @@ sparrow_dwconv2d_smem_nhwc_kernel(
     constexpr int IH = (TILE_H - 1) * STRIDE + K_DW;
     constexpr int IW = (TILE_W - 1) * STRIDE + K_DW;
     constexpr int IN_PIX = IH * IW;
+    // STRIDE=1 -> 32 halves (16 banks: ow=0->0..15, ow=1->16..31); STRIDE=2 -> 48 halves (24 banks: +2px=+48=16 mod 32)
+    constexpr int SMEM_C = (STRIDE == 1) ? 32 : 48;
 
-    __shared__ __half s_in[IN_PIX][40];  // 32 + 8 (80B = 16B aligned + bank-conflict-free!)
+    __shared__ alignas(16) __half s_in[IN_PIX][SMEM_C];
 
     const int tid = threadIdx.x;
     const int tiles_w = (W_out + TILE_W - 1) / TILE_W;
@@ -81,7 +83,7 @@ sparrow_dwconv2d_smem_nhwc_kernel(
     const __half* xb = x_ptr + (int64_t)b_idx * H_in * W_in * C_stride + c_blk;
     const bool aligned8 = ((C_stride & 7) == 0);
 
-    // 1. Cooperative 128-bit Halo Load into Shared Memory
+    // 1. Cooperative 128-bit Halo Load into Bank-Conflict-Free Shared Memory
     for (int idx = tid; idx < IN_PIX * 4; idx += 128) {
         const int pix = idx >> 2;
         const int c_loc = (idx & 3) * 8;
@@ -106,18 +108,17 @@ sparrow_dwconv2d_smem_nhwc_kernel(
     }
     __syncthreads();  // <-- ONLY __syncthreads() IN THE ENTIRE KERNEL!
 
-    // 2. Register-Weight Preload: tid maps to (ow_loc = tid >> 4 in 0..7, c2_idx = tid & 15 in 0..15)
     const int ow_loc = tid >> 4;
     const int c2_idx = tid & 15;
     const int c_abs = c_blk + c2_idx * 2;
     if (ow_loc >= TILE_W || (ow0 + ow_loc) >= W_out || c_abs >= C) return;
 
     const int c_h2_abs = (c_blk >> 1) + c2_idx;
-    const float2 b_reg = b_f2[c_h2_abs];
+    const float2 b_reg = __ldg(&b_f2[c_h2_abs]);
     float2 w_reg[K_DW * K_DW];
     #pragma unroll
     for (int k = 0; k < K_DW * K_DW; ++k) {
-        w_reg[k] = w_f2[k * C_pad_h2 + c_h2_abs];
+        w_reg[k] = __ldg(&w_f2[k * C_pad_h2 + c_h2_abs]);
     }
 
     const int ow_abs = ow0 + ow_loc;
@@ -174,7 +175,7 @@ sparrow_3lvl_dwconv2d_smem_kernel(
     constexpr int PAD = K_DW / 2;
     constexpr int IH = 7 + K_DW;
     constexpr int IW = 7 + K_DW;
-    __shared__ __half s_in[IH * IW][40];
+    __shared__ alignas(16) __half s_in[IH * IW][32];
 
     const int tid = threadIdx.x;
     const int bhw = blockIdx.x;
@@ -245,10 +246,10 @@ sparrow_3lvl_dwconv2d_smem_kernel(
     if ((ow0 + ow_loc) >= W || c_abs >= C) return;
 
     const int c_h2_abs = (c_blk >> 1) + c2_idx;
-    const float2 b_reg = b_f2[c_h2_abs];
+    const float2 b_reg = __ldg(&b_f2[c_h2_abs]);
     float2 w_reg[K_DW * K_DW];
     #pragma unroll
-    for (int k = 0; k < K_DW * K_DW; ++k) w_reg[k] = w_f2[k * C_pad_h2 + c_h2_abs];
+    for (int k = 0; k < K_DW * K_DW; ++k) w_reg[k] = __ldg(&w_f2[k * C_pad_h2 + c_h2_abs]);
 
     const int ow_abs = ow0 + ow_loc;
     __half* y_col = y_ptr + ((int64_t)b_idx * H * W + ow_abs) * C + c_abs;
@@ -271,7 +272,11 @@ sparrow_3lvl_dwconv2d_smem_kernel(
             a0 += b_reg.x;
             a1 += b_reg.y;
             if (HAS_SILU) { a0 = fast_silu(a0); a1 = fast_silu(a1); }
-            *reinterpret_cast<__half2*>(y_col + (int64_t)oh_abs * W * C) = __floats2half2_rn(a0, a1);
+            if (c_abs + 1 < C) {
+                *reinterpret_cast<__half2*>(y_col + (int64_t)oh_abs * W * C) = __floats2half2_rn(a0, a1);
+            } else {
+                y_col[(int64_t)oh_abs * W * C] = __float2half_rn(a0);
+            }
         }
     }
 }
@@ -935,10 +940,10 @@ __global__ void __launch_bounds__(256, 4) sparrow_solver_8w_2pass_kernel(
         const float wx = u - (float)ix0, wy = v - (float)iy0;
 
         const float sp_val =
-            (1.0f - wx) * (1.0f - wy) * __half2float(p_batch[(iy0 * Wp + ix0) * 56 + lane]) +
-            wx * (1.0f - wy)          * __half2float(p_batch[(iy0 * Wp + ix1) * 56 + lane]) +
-            (1.0f - wx) * wy          * __half2float(p_batch[(iy1 * Wp + ix0) * 56 + lane]) +
-            wx * wy                   * __half2float(p_batch[(iy1 * Wp + ix1) * 56 + lane]);
+            (1.0f - wx) * (1.0f - wy) * __half2float(__ldg(&p_batch[(iy0 * Wp + ix0) * 56 + lane])) +
+            wx * (1.0f - wy)          * __half2float(__ldg(&p_batch[(iy0 * Wp + ix1) * 56 + lane])) +
+            (1.0f - wx) * wy          * __half2float(__ldg(&p_batch[(iy1 * Wp + ix0) * 56 + lane])) +
+            wx * wy                   * __half2float(__ldg(&p_batch[(iy1 * Wp + ix1) * 56 + lane]));
 
         s_sp[t][lane] = sp_val;
         w_sum_sq += sp_val * sp_val;
@@ -1672,10 +1677,10 @@ __global__ void __launch_bounds__(256, 2) sparrow_vernier_solver_8w_fused_kernel
         const float wx = u - (float)ix0, wy = v - (float)iy0;
 
         const float sp_val =
-            (1.0f - wx) * (1.0f - wy) * __half2float(p_batch[(iy0 * Wp + ix0) * 56 + lane]) +
-            wx * (1.0f - wy)          * __half2float(p_batch[(iy0 * Wp + ix1) * 56 + lane]) +
-            (1.0f - wx) * wy          * __half2float(p_batch[(iy1 * Wp + ix0) * 56 + lane]) +
-            wx * wy                   * __half2float(p_batch[(iy1 * Wp + ix1) * 56 + lane]);
+            (1.0f - wx) * (1.0f - wy) * __half2float(__ldg(&p_batch[(iy0 * Wp + ix0) * 56 + lane])) +
+            wx * (1.0f - wy)          * __half2float(__ldg(&p_batch[(iy0 * Wp + ix1) * 56 + lane])) +
+            (1.0f - wx) * wy          * __half2float(__ldg(&p_batch[(iy1 * Wp + ix0) * 56 + lane])) +
+            wx * wy                   * __half2float(__ldg(&p_batch[(iy1 * Wp + ix1) * 56 + lane]));
 
         sm.s.sp[t][lane] = sp_val;
         w_sum_sq += sp_val * sp_val;
@@ -2401,9 +2406,58 @@ __global__ void __launch_bounds__(128, 6) sparrow_decode_masks_tc128_kernel(
 }
 
 // ============================================================================
-// 8. SUB-2.5us TWO-ENDED CONTIGUOUS ACTIVE/DEMOTED 3-LVL TOP-K COMPACTOR
-//    + ZERO-SPILL 4-WARP/BOX VERNIER+SOLVER WITH BACKGROUND QUEUE DEMOTION
+// 8. SMEM-CACHED + PARALLEL-WARP-SCAN 3-LVL TOP-K COMPACTOR
+//    + ZERO-SPILL 4-WARP/BOX VERNIER+SOLVER
 // ============================================================================
+__device__ __forceinline__ int warp_atomic_alloc(int* s_cnt, bool pred) {
+    const uint32_t m = __ballot_sync(0xffffffffu, pred);
+    if (m == 0u) return -1;
+    const int lane = threadIdx.x & 31;
+    const int leader = __ffs(m) - 1;
+    int base = 0;
+    if (lane == leader) {
+        base = atomicAdd(s_cnt, __popc(m));
+    }
+    base = __shfl_sync(0xffffffffu, base, leader);
+    return pred ? (base + __popc(m & ((1u << lane) - 1u))) : -1;
+}
+
+__device__ __forceinline__ void warp0_find_desc_thresh256(
+    const int s_hist[4][256], int target_k, uint32_t* out_bin, int* out_rem
+) {
+    const int lane = threadIdx.x;  // called with threadIdx.x < 32
+    int loc[8];
+    int lsum = 0;
+    #pragma unroll
+    for (int j = 0; j < 8; ++j) {
+        const int b = 255 - (lane * 8 + j);
+        const int c = s_hist[0][b] + s_hist[1][b] + s_hist[2][b] + s_hist[3][b];
+        loc[j] = c;
+        lsum += c;
+    }
+    int pref = lsum;
+    #pragma unroll
+    for (int off = 1; off < 32; off <<= 1) {
+        const int n = __shfl_up_sync(0xffffffffu, pref, off);
+        if (lane >= off) pref += n;
+    }
+    const int prev = pref - lsum;
+    if (prev < target_k && pref >= target_k) {
+        int acc = prev;
+        uint32_t chosen = 0u;
+        #pragma unroll
+        for (int j = 0; j < 8; ++j) {
+            if (acc + loc[j] >= target_k) {
+                chosen = (uint32_t)(255 - (lane * 8 + j));
+                break;
+            }
+            acc += loc[j];
+        }
+        *out_bin = chosen;
+        if (out_rem != nullptr) *out_rem = target_k - acc;
+    }
+}
+
 __global__ void __launch_bounds__(256, 4) sparrow_topk_compact_3lvl_i32_kernel(
     const __half* __restrict__ cls_amax,   // [B, HW_tot]
     int32_t*      __restrict__ out_idx,    // [B, K_tot + 1]: [0]=act_cnt, [1..act_cnt]=active, [act_cnt+1..K_tot]=demoted
@@ -2412,14 +2466,16 @@ __global__ void __launch_bounds__(256, 4) sparrow_topk_compact_3lvl_i32_kernel(
 ) {
     const int b_idx = blockIdx.x;
     const int tid = threadIdx.x;
+    const int h_bank = tid >> 6;  // 0..3 (2 warps per histogram bank -> 4x less atomic contention)
     const int K_tot = K0 + K1 + K2;
 
-    __shared__ int      s_hist[256];
+    __shared__ alignas(4) uint16_t s_keys[6400];
+    __shared__ int      s_hist[4][256];
     __shared__ int      s_act_cnt;
     __shared__ int      s_dem_cnt;
     __shared__ uint32_t s_hi_t;
     __shared__ int      s_rem_k;
-    __shared__ uint16_t s_t_key;
+    __shared__ uint32_t s_lo_t;
     __shared__ int      s_gt_cnt;
     __shared__ int      s_eq_cnt;
 
@@ -2447,111 +2503,154 @@ __global__ void __launch_bounds__(256, 4) sparrow_topk_compact_3lvl_i32_kernel(
         const __half* amax = cls_amax + (int64_t)b_idx * HW_tot + in_off;
         const int n_h2 = N >> 1;
         const __half2* amax_h2 = reinterpret_cast<const __half2*>(amax);
+        uint32_t* s_keys_u32 = reinterpret_cast<uint32_t*>(s_keys);
 
         if (K >= N) {
-            for (int i2 = tid; i2 < n_h2; i2 += 256) {
-                const __half2 h2 = amax_h2[i2];
-                const uint16_t k0 = fp16_to_monotone_u16_turbo(__low2half(h2));
-                const uint16_t k1 = fp16_to_monotone_u16_turbo(__high2half(h2));
-                if (k0 >= gate_key) dst[1 + atomicAdd(&s_act_cnt, 1)] = in_off + i2 * 2;
-                else                dst[K_tot - atomicAdd(&s_dem_cnt, 1)] = in_off + i2 * 2;
-                if (k1 >= gate_key) dst[1 + atomicAdd(&s_act_cnt, 1)] = in_off + i2 * 2 + 1;
-                else                dst[K_tot - atomicAdd(&s_dem_cnt, 1)] = in_off + i2 * 2 + 1;
+            for (int i2_base = 0; i2_base < n_h2; i2_base += 256) {
+                const int i2 = i2_base + tid;
+                const bool valid = (i2 < n_h2);
+                uint16_t k0 = 0u, k1 = 0u;
+                if (valid) {
+                    const __half2 h2 = __ldg(&amax_h2[i2]);
+                    k0 = fp16_to_monotone_u16_turbo(__low2half(h2));
+                    k1 = fp16_to_monotone_u16_turbo(__high2half(h2));
+                }
+                const int a0 = warp_atomic_alloc(&s_act_cnt, valid && (k0 >= gate_key));
+                if (a0 >= 0) dst[1 + a0] = in_off + i2 * 2;
+                const int d0 = warp_atomic_alloc(&s_dem_cnt, valid && (k0 < gate_key));
+                if (d0 >= 0) dst[K_tot - d0] = in_off + i2 * 2;
+
+                const int a1 = warp_atomic_alloc(&s_act_cnt, valid && (k1 >= gate_key));
+                if (a1 >= 0) dst[1 + a1] = in_off + i2 * 2 + 1;
+                const int d1 = warp_atomic_alloc(&s_dem_cnt, valid && (k1 < gate_key));
+                if (d1 >= 0) dst[K_tot - d1] = in_off + i2 * 2 + 1;
             }
             __syncthreads();
             continue;
         }
 
-        s_hist[tid] = 0;
+        #pragma unroll
+        for (int b = 0; b < 4; ++b) s_hist[b][tid] = 0;
         if (tid == 0) { s_gt_cnt = 0; s_eq_cnt = 0; }
         __syncthreads();
 
-        for (int i2 = tid; i2 < n_h2; i2 += 256) {
-            const __half2 h2 = amax_h2[i2];
-            const uint16_t k0 = fp16_to_monotone_u16_turbo(__low2half(h2));
-            const uint16_t k1 = fp16_to_monotone_u16_turbo(__high2half(h2));
-            atomicAdd(&s_hist[k0 >> 8], 1);
-            atomicAdd(&s_hist[k1 >> 8], 1);
+        const bool use_smem_keys = (N <= 6400);
+        if (use_smem_keys) {
+            for (int i2 = tid; i2 < n_h2; i2 += 256) {
+                const __half2 h2 = __ldg(&amax_h2[i2]);
+                const uint16_t k0 = fp16_to_monotone_u16_turbo(__low2half(h2));
+                const uint16_t k1 = fp16_to_monotone_u16_turbo(__high2half(h2));
+                s_keys_u32[i2] = (uint32_t)k0 | ((uint32_t)k1 << 16);
+                atomicAdd(&s_hist[h_bank][k0 >> 8], 1);
+                atomicAdd(&s_hist[h_bank][k1 >> 8], 1);
+            }
+        } else {
+            for (int i2 = tid; i2 < n_h2; i2 += 256) {
+                const __half2 h2 = __ldg(&amax_h2[i2]);
+                const uint16_t k0 = fp16_to_monotone_u16_turbo(__low2half(h2));
+                const uint16_t k1 = fp16_to_monotone_u16_turbo(__high2half(h2));
+                atomicAdd(&s_hist[h_bank][k0 >> 8], 1);
+                atomicAdd(&s_hist[h_bank][k1 >> 8], 1);
+            }
         }
         __syncthreads();
 
-        if (tid == 0) {
-            int acc = 0;
-            uint32_t hi = 0u;
-            for (int b = 255; b >= 0; --b) {
-                const int c = s_hist[b];
-                if (acc + c >= K) { hi = (uint32_t)b; break; }
-                acc += c;
-            }
-            s_hi_t = hi;
-            s_rem_k = K - acc;
+        if (tid < 32) {
+            warp0_find_desc_thresh256(s_hist, K, &s_hi_t, &s_rem_k);
         }
         __syncthreads();
 
         const uint32_t hi_t = s_hi_t;
-        s_hist[tid] = 0;
+        #pragma unroll
+        for (int b = 0; b < 4; ++b) s_hist[b][tid] = 0;
         __syncthreads();
 
-        for (int i2 = tid; i2 < n_h2; i2 += 256) {
-            const __half2 h2 = amax_h2[i2];
-            const uint16_t k0 = fp16_to_monotone_u16_turbo(__low2half(h2));
-            const uint16_t k1 = fp16_to_monotone_u16_turbo(__high2half(h2));
-            if ((uint32_t)(k0 >> 8) == hi_t) atomicAdd(&s_hist[k0 & 0xffu], 1);
-            if ((uint32_t)(k1 >> 8) == hi_t) atomicAdd(&s_hist[k1 & 0xffu], 1);
+        if (use_smem_keys) {
+            for (int i2 = tid; i2 < n_h2; i2 += 256) {
+                const uint32_t kp = s_keys_u32[i2];
+                const uint16_t k0 = (uint16_t)(kp & 0xffffu);
+                const uint16_t k1 = (uint16_t)(kp >> 16);
+                if ((uint32_t)(k0 >> 8) == hi_t) atomicAdd(&s_hist[h_bank][k0 & 0xffu], 1);
+                if ((uint32_t)(k1 >> 8) == hi_t) atomicAdd(&s_hist[h_bank][k1 & 0xffu], 1);
+            }
+        } else {
+            for (int i2 = tid; i2 < n_h2; i2 += 256) {
+                const __half2 h2 = __ldg(&amax_h2[i2]);
+                const uint16_t k0 = fp16_to_monotone_u16_turbo(__low2half(h2));
+                const uint16_t k1 = fp16_to_monotone_u16_turbo(__high2half(h2));
+                if ((uint32_t)(k0 >> 8) == hi_t) atomicAdd(&s_hist[h_bank][k0 & 0xffu], 1);
+                if ((uint32_t)(k1 >> 8) == hi_t) atomicAdd(&s_hist[h_bank][k1 & 0xffu], 1);
+            }
         }
         __syncthreads();
 
-        if (tid == 0) {
-            int acc = 0;
-            const int need = s_rem_k;
-            uint32_t lo = 0u;
-            for (int b = 255; b >= 0; --b) {
-                const int c = s_hist[b];
-                if (acc + c >= need) { lo = (uint32_t)b; break; }
-                acc += c;
-            }
-            s_t_key = (uint16_t)((hi_t << 8) | lo);
+        if (tid < 32) {
+            warp0_find_desc_thresh256(s_hist, s_rem_k, &s_lo_t, nullptr);
         }
         __syncthreads();
 
-        const uint16_t t_key = s_t_key;
-        for (int i2 = tid; i2 < n_h2; i2 += 256) {
-            const __half2 h2 = amax_h2[i2];
-            const uint16_t k0 = fp16_to_monotone_u16_turbo(__low2half(h2));
-            const uint16_t k1 = fp16_to_monotone_u16_turbo(__high2half(h2));
-            if (k0 > t_key) {
-                atomicAdd(&s_gt_cnt, 1);
-                if (k0 >= gate_key) dst[1 + atomicAdd(&s_act_cnt, 1)] = in_off + i2 * 2;
-                else                dst[K_tot - atomicAdd(&s_dem_cnt, 1)] = in_off + i2 * 2;
+        const uint16_t t_key = (uint16_t)((hi_t << 8) | s_lo_t);
+        for (int i2_base = 0; i2_base < n_h2; i2_base += 256) {
+            const int i2 = i2_base + tid;
+            const bool valid = (i2 < n_h2);
+            uint16_t k0 = 0u, k1 = 0u;
+            if (valid) {
+                if (use_smem_keys) {
+                    const uint32_t kp = s_keys_u32[i2];
+                    k0 = (uint16_t)(kp & 0xffffu);
+                    k1 = (uint16_t)(kp >> 16);
+                } else {
+                    const __half2 h2 = __ldg(&amax_h2[i2]);
+                    k0 = fp16_to_monotone_u16_turbo(__low2half(h2));
+                    k1 = fp16_to_monotone_u16_turbo(__high2half(h2));
+                }
             }
-            if (k1 > t_key) {
-                atomicAdd(&s_gt_cnt, 1);
-                if (k1 >= gate_key) dst[1 + atomicAdd(&s_act_cnt, 1)] = in_off + i2 * 2 + 1;
-                else                dst[K_tot - atomicAdd(&s_dem_cnt, 1)] = in_off + i2 * 2 + 1;
-            }
+            const bool gt0 = valid && (k0 > t_key);
+            const bool gt1 = valid && (k1 > t_key);
+            warp_atomic_alloc(&s_gt_cnt, gt0);
+            const int a0 = warp_atomic_alloc(&s_act_cnt, gt0 && (k0 >= gate_key));
+            if (a0 >= 0) dst[1 + a0] = in_off + i2 * 2;
+            const int d0 = warp_atomic_alloc(&s_dem_cnt, gt0 && (k0 < gate_key));
+            if (d0 >= 0) dst[K_tot - d0] = in_off + i2 * 2;
+
+            warp_atomic_alloc(&s_gt_cnt, gt1);
+            const int a1 = warp_atomic_alloc(&s_act_cnt, gt1 && (k1 >= gate_key));
+            if (a1 >= 0) dst[1 + a1] = in_off + i2 * 2 + 1;
+            const int d1 = warp_atomic_alloc(&s_dem_cnt, gt1 && (k1 < gate_key));
+            if (d1 >= 0) dst[K_tot - d1] = in_off + i2 * 2 + 1;
         }
         __syncthreads();
 
         const int need_eq = K - s_gt_cnt;
         if (need_eq > 0) {
-            for (int i2 = tid; i2 < n_h2; i2 += 256) {
-                const __half2 h2 = amax_h2[i2];
-                const uint16_t k0 = fp16_to_monotone_u16_turbo(__low2half(h2));
-                const uint16_t k1 = fp16_to_monotone_u16_turbo(__high2half(h2));
-                if (k0 == t_key) {
-                    const int p = atomicAdd(&s_eq_cnt, 1);
-                    if (p < need_eq) {
-                        if (k0 >= gate_key) dst[1 + atomicAdd(&s_act_cnt, 1)] = in_off + i2 * 2;
-                        else                dst[K_tot - atomicAdd(&s_dem_cnt, 1)] = in_off + i2 * 2;
+            for (int i2_base = 0; i2_base < n_h2; i2_base += 256) {
+                const int i2 = i2_base + tid;
+                const bool valid = (i2 < n_h2);
+                uint16_t k0 = 0u, k1 = 0u;
+                if (valid) {
+                    if (use_smem_keys) {
+                        const uint32_t kp = s_keys_u32[i2];
+                        k0 = (uint16_t)(kp & 0xffffu);
+                        k1 = (uint16_t)(kp >> 16);
+                    } else {
+                        const __half2 h2 = __ldg(&amax_h2[i2]);
+                        k0 = fp16_to_monotone_u16_turbo(__low2half(h2));
+                        k1 = fp16_to_monotone_u16_turbo(__high2half(h2));
                     }
                 }
-                if (k1 == t_key) {
-                    const int p = atomicAdd(&s_eq_cnt, 1);
-                    if (p < need_eq) {
-                        if (k1 >= gate_key) dst[1 + atomicAdd(&s_act_cnt, 1)] = in_off + i2 * 2 + 1;
-                        else                dst[K_tot - atomicAdd(&s_dem_cnt, 1)] = in_off + i2 * 2 + 1;
-                    }
-                }
+                const int p0 = warp_atomic_alloc(&s_eq_cnt, valid && (k0 == t_key));
+                const bool take0 = (p0 >= 0 && p0 < need_eq);
+                const int a0 = warp_atomic_alloc(&s_act_cnt, take0 && (k0 >= gate_key));
+                if (a0 >= 0) dst[1 + a0] = in_off + i2 * 2;
+                const int d0 = warp_atomic_alloc(&s_dem_cnt, take0 && (k0 < gate_key));
+                if (d0 >= 0) dst[K_tot - d0] = in_off + i2 * 2;
+
+                const int p1 = warp_atomic_alloc(&s_eq_cnt, valid && (k1 == t_key));
+                const bool take1 = (p1 >= 0 && p1 < need_eq);
+                const int a1 = warp_atomic_alloc(&s_act_cnt, take1 && (k1 >= gate_key));
+                if (a1 >= 0) dst[1 + a1] = in_off + i2 * 2 + 1;
+                const int d1 = warp_atomic_alloc(&s_dem_cnt, take1 && (k1 < gate_key));
+                if (d1 >= 0) dst[K_tot - d1] = in_off + i2 * 2 + 1;
             }
         }
         __syncthreads();
@@ -2759,18 +2858,18 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
                     const int i11 = (iy1 * Wp + ix1) * 56;
 
                     sp_t[t_i] =
-                        w00 * __half2float(p_batch[i00 + lane]) +
-                        w01 * __half2float(p_batch[i01 + lane]) +
-                        w10 * __half2float(p_batch[i10 + lane]) +
-                        w11 * __half2float(p_batch[i11 + lane]);
+                        w00 * __half2float(__ldg(&p_batch[i00 + lane])) +
+                        w01 * __half2float(__ldg(&p_batch[i01 + lane])) +
+                        w10 * __half2float(__ldg(&p_batch[i10 + lane])) +
+                        w11 * __half2float(__ldg(&p_batch[i11 + lane]));
 
                     if (lane >= 2 && lane < 10) {
                         const int vc = lane - 2;
                         vis_t[t_i] =
-                            w00 * __half2float(v_batch[i00 + vc]) +
-                            w01 * __half2float(v_batch[i01 + vc]) +
-                            w10 * __half2float(v_batch[i10 + vc]) +
-                            w11 * __half2float(v_batch[i11 + vc]);
+                            w00 * __half2float(__ldg(&v_batch[i00 + vc])) +
+                            w01 * __half2float(__ldg(&v_batch[i01 + vc])) +
+                            w10 * __half2float(__ldg(&v_batch[i10 + vc])) +
+                            w11 * __half2float(__ldg(&v_batch[i11 + vc]));
                     } else {
                         vis_t[t_i] = 0.0f;
                     }
@@ -2797,22 +2896,22 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
 
             // Zero-barrier single-warp Edge MLP (we0 + we2) directly into joint[e*24 .. e*24+23]!
             {
-                float a0 = be0_l[2 * lane], a1 = be0_l[2 * lane + 1];
+                float a0 = __ldg(&be0_l[2 * lane]), a1 = __ldg(&be0_l[2 * lane + 1]);
                 for (int c = 0; c < 100; ++c) {
                     const float xv = sm.v.efeat[e][c];
-                    const float2 wf = __half22float2(we0_l[c * 32 + lane]);
+                    const float2 wf = __half22float2(__ldg(&we0_l[c * 32 + lane]));
                     a0 += xv * wf.x;
                     a1 += xv * wf.y;
                 }
                 const float eh0 = (2 * lane < H_e) ? fast_silu(a0) : 0.0f;
                 const float eh1 = (2 * lane + 1 < H_e) ? fast_silu(a1) : 0.0f;
-                float acc_e2 = (lane < 24) ? be2_l[lane] : 0.0f;
+                float acc_e2 = (lane < 24) ? __ldg(&be2_l[lane]) : 0.0f;
                 for (int hp = 0; hp < he_pairs; ++hp) {
                     const float h0 = __shfl_sync(MASK, eh0, hp);
                     const float h1 = __shfl_sync(MASK, eh1, hp);
                     if (lane < 24) {
-                        acc_e2 += h0 * __half2float(we2_l[(2 * hp) * 32 + lane]);
-                        if (2 * hp + 1 < H_e) acc_e2 += h1 * __half2float(we2_l[(2 * hp + 1) * 32 + lane]);
+                        acc_e2 += h0 * __half2float(__ldg(&we2_l[(2 * hp) * 32 + lane]));
+                        if (2 * hp + 1 < H_e) acc_e2 += h1 * __half2float(__ldg(&we2_l[(2 * hp + 1) * 32 + lane]));
                     }
                 }
                 if (lane < 24) sm.v.joint[e * 24 + lane] = fast_silu(acc_e2);
@@ -2836,10 +2935,10 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
                 const float wx = u - (float)ix0, wy = v - (float)iy0;
                 const int64_t g_base = (int64_t)b_idx * g_sb + (int64_t)gc * g_sc;
                 sm.v.joint[96 + tid] =
-                    (1.0f - wx) * (1.0f - wy) * __half2float(g_p[g_base + iy0 * g_sh + ix0 * g_sw]) +
-                    wx * (1.0f - wy)          * __half2float(g_p[g_base + iy0 * g_sh + ix1 * g_sw]) +
-                    (1.0f - wx) * wy          * __half2float(g_p[g_base + iy1 * g_sh + ix0 * g_sw]) +
-                    wx * wy                   * __half2float(g_p[g_base + iy1 * g_sh + ix1 * g_sw]);
+                    (1.0f - wx) * (1.0f - wy) * __half2float(__ldg(&g_p[g_base + iy0 * g_sh + ix0 * g_sw])) +
+                    wx * (1.0f - wy)          * __half2float(__ldg(&g_p[g_base + iy0 * g_sh + ix1 * g_sw])) +
+                    (1.0f - wx) * wy          * __half2float(__ldg(&g_p[g_base + iy1 * g_sh + ix0 * g_sw])) +
+                    wx * wy                   * __half2float(__ldg(&g_p[g_base + iy1 * g_sh + ix1 * g_sw]));
             } else if (tid == 60) {
                 sm.v.joint[156] = logf(bw * inv_s);
                 sm.v.joint[157] = logf(bh * inv_s);
@@ -2853,7 +2952,7 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
                 float b0 = 0.0f, b1 = 0.0f;
                 for (int c = c_s; c < c_e; ++c) {
                     const float jv = sm.v.joint[c];
-                    const float2 wf = __half22float2(wb0_l[c * 32 + lane]);
+                    const float2 wf = __half22float2(__ldg(&wb0_l[c * 32 + lane]));
                     b0 += jv * wf.x;
                     b1 += jv * wf.y;
                 }
@@ -2863,7 +2962,7 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
             __syncthreads();
 
             if (tid < 64) {
-                const float sum = bb0_l[tid] + s_red[0][tid] + s_red[1][tid] + s_red[2][tid] + s_red[3][tid];
+                const float sum = __ldg(&bb0_l[tid]) + s_red[0][tid] + s_red[1][tid] + s_red[2][tid] + s_red[3][tid];
                 sm.v.bh[tid] = (tid < H_b) ? fast_silu(sum) : 0.0f;
             }
             __syncthreads();
@@ -2872,7 +2971,7 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
                 float b0 = 0.0f, b1 = 0.0f;
                 for (int h = hb_s; h < hb_e; ++h) {
                     const float hv = sm.v.bh[h];
-                    const float2 wf = __half22float2(wb2_l[h * 32 + lane]);
+                    const float2 wf = __half22float2(__ldg(&wb2_l[h * 32 + lane]));
                     b0 += hv * wf.x;
                     b1 += hv * wf.y;
                 }
@@ -2882,7 +2981,7 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
             __syncthreads();
 
             if (tid < 64) {
-                const float sum = bb2_l[tid] + s_red[0][tid] + s_red[1][tid] + s_red[2][tid] + s_red[3][tid];
+                const float sum = __ldg(&bb2_l[tid]) + s_red[0][tid] + s_red[1][tid] + s_red[2][tid] + s_red[3][tid];
                 sm.v.bh[tid] = (tid < H_b) ? fast_silu(sum) : 0.0f;
             }
             __syncthreads();
@@ -2891,7 +2990,7 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
                 float v0 = 0.0f, v1 = 0.0f;
                 for (int h = hb_s; h < hb_e; ++h) {
                     const float hv = sm.v.bh[h];
-                    const float2 wf = __half22float2(wvd_l[h * 32 + lane]);
+                    const float2 wf = __half22float2(__ldg(&wvd_l[h * 32 + lane]));
                     v0 += hv * wf.x;
                     v1 += hv * wf.y;
                 }
@@ -2901,7 +3000,7 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
             __syncthreads();
 
             if (tid < vd_tot) {
-                sm.v.vd[tid] = bvd_l[tid] + s_red[0][tid] + s_red[1][tid] + s_red[2][tid] + s_red[3][tid];
+                sm.v.vd[tid] = __ldg(&bvd_l[tid]) + s_red[0][tid] + s_red[1][tid] + s_red[2][tid] + s_red[3][tid];
             }
             __syncthreads();
 
@@ -2911,12 +3010,12 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
                 for (int b_i = 0; b_i < v_bins; ++b_i) vmax = fmaxf(vmax, vrow[b_i]);
                 float esum = 0.0f, enum_acc = 0.0f;
                 for (int b_i = 0; b_i < v_bins; ++b_i) {
-                    const float ex = expf(vrow[b_i] - vmax);
+                    const float ex = __expf(vrow[b_i] - vmax);
                     esum += ex;
-                    enum_acc += ex * dfl_grid[b_i];
+                    enum_acc += ex * __ldg(&dfl_grid[b_i]);
                 }
                 const float step_s = ((tid & 1) ? sy : sx) * ((tid < 2) ? -1.0f : 1.0f);
-                s_box[tid] += (enum_acc / esum) * step_s;
+                s_box[tid] += __fdividef(enum_acc, esum) * step_s;
             }
             __syncthreads();
         }
@@ -2925,7 +3024,7 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
             float a0 = 0.0f, a1 = 0.0f;
             for (int h = hb_s; h < hb_e; ++h) {
                 const float hv = sm.v.bh[h];
-                const float2 wf = __half22float2(wao_l[h * 32 + lane]);
+                const float2 wf = __half22float2(__ldg(&wao_l[h * 32 + lane]));
                 a0 += hv * wf.x;
                 a1 += hv * wf.y;
             }
@@ -2936,7 +3035,7 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
 
         if (tid < 4) out_boxes[dst_row * 4 + tid] = s_box[tid];
         if (tid < 33) {
-            sm.v.vd[tid] = bao_l[tid] + s_red[0][tid] + s_red[1][tid] + s_red[2][tid] + s_red[3][tid];
+            sm.v.vd[tid] = __ldg(&bao_l[tid]) + s_red[0][tid] + s_red[1][tid] + s_red[2][tid] + s_red[3][tid];
         }
         __syncthreads();
 
@@ -2973,10 +3072,10 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
         const float wx = u - (float)ix0, wy = v - (float)iy0;
 
         const float sp_val =
-            (1.0f - wx) * (1.0f - wy) * __half2float(p_batch[(iy0 * Wp + ix0) * 56 + lane]) +
-            wx * (1.0f - wy)          * __half2float(p_batch[(iy0 * Wp + ix1) * 56 + lane]) +
-            (1.0f - wx) * wy          * __half2float(p_batch[(iy1 * Wp + ix0) * 56 + lane]) +
-            wx * wy                   * __half2float(p_batch[(iy1 * Wp + ix1) * 56 + lane]);
+            (1.0f - wx) * (1.0f - wy) * __half2float(__ldg(&p_batch[(iy0 * Wp + ix0) * 56 + lane])) +
+            wx * (1.0f - wy)          * __half2float(__ldg(&p_batch[(iy0 * Wp + ix1) * 56 + lane])) +
+            (1.0f - wx) * wy          * __half2float(__ldg(&p_batch[(iy1 * Wp + ix0) * 56 + lane])) +
+            wx * wy                   * __half2float(__ldg(&p_batch[(iy1 * Wp + ix1) * 56 + lane]));
 
         sm.s.sp[t][lane] = sp_val;
         w_sum_sq += sp_val * sp_val;
@@ -3005,7 +3104,26 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
     const int hc_s = warp_id * 6;
     const int hc_e = min(hc_s + 6, C_hid);
     float bc0 = 0.0f, bc1 = 0.0f, bc2 = 0.0f, bc3 = 0.0f, bc4 = 0.0f, bc5 = 0.0f;
-    {
+    if (C_hid == 24) {
+        #pragma unroll 7
+        for (int t = 0; t < 49; ++t) {
+            const float sv = sm.s.sp[t][lane];
+            const float2* wsp2 = reinterpret_cast<const float2*>(w_sp_t + t * 32 + hc_s);
+            const float2 w01 = __ldg(&wsp2[0]);
+            const float2 w23 = __ldg(&wsp2[1]);
+            const float2 w45 = __ldg(&wsp2[2]);
+            bc0 += w01.x * sv; bc1 += w01.y * sv;
+            bc2 += w23.x * sv; bc3 += w23.y * sv;
+            bc4 += w45.x * sv; bc5 += w45.y * sv;
+        }
+        const float rv = sm.s.rms[lane];
+        bc0 += __ldg(&b0_ptr[hc_s + 0]) + rv * __ldg(&w_rms_ptr[hc_s + 0]);
+        bc1 += __ldg(&b0_ptr[hc_s + 1]) + rv * __ldg(&w_rms_ptr[hc_s + 1]);
+        bc2 += __ldg(&b0_ptr[hc_s + 2]) + rv * __ldg(&w_rms_ptr[hc_s + 2]);
+        bc3 += __ldg(&b0_ptr[hc_s + 3]) + rv * __ldg(&w_rms_ptr[hc_s + 3]);
+        bc4 += __ldg(&b0_ptr[hc_s + 4]) + rv * __ldg(&w_rms_ptr[hc_s + 4]);
+        bc5 += __ldg(&b0_ptr[hc_s + 5]) + rv * __ldg(&w_rms_ptr[hc_s + 5]);
+    } else {
         #pragma unroll 7
         for (int t = 0; t < 49; ++t) {
             const float sv = sm.s.sp[t][lane];
@@ -3029,6 +3147,7 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
     const int hx_chunk = (H_x + 3) >> 2;
     const int hx_s = warp_id * hx_chunk;
     const int hx_e = min(hx_s + hx_chunk, H_x);
+    const int hx_len = max(0, hx_e - hx_s);
 
     for (int p = 0; p < s_passes; ++p) {
         const float c_lane = s_coef[lane];
@@ -3070,7 +3189,26 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
             sm.s.cross[96 + tid] = gb; sm.s.cross[128 + tid] = gfg;
         }
 
-        {
+        if (C_hid == 24) {
+            float hc0 = 0.0f, hc1 = 0.0f, hc2 = 0.0f, hc3 = 0.0f, hc4 = 0.0f, hc5 = 0.0f;
+            #pragma unroll 7
+            for (int t = 0; t < 49; ++t) {
+                const float smv = sm.s.sp[t][lane] * sm.s.m[t];
+                const float2* wspm2 = reinterpret_cast<const float2*>(w_spm_t + t * 32 + hc_s);
+                const float2 w01 = __ldg(&wspm2[0]);
+                const float2 w23 = __ldg(&wspm2[1]);
+                const float2 w45 = __ldg(&wspm2[2]);
+                hc0 += w01.x * smv; hc1 += w01.y * smv;
+                hc2 += w23.x * smv; hc3 += w23.y * smv;
+                hc4 += w45.x * smv; hc5 += w45.y * smv;
+            }
+            sm.s.hchan[hc_s + 0][lane] = bc0 + hc0 + c_lane * __ldg(&w_c_ptr[hc_s + 0]);
+            sm.s.hchan[hc_s + 1][lane] = bc1 + hc1 + c_lane * __ldg(&w_c_ptr[hc_s + 1]);
+            sm.s.hchan[hc_s + 2][lane] = bc2 + hc2 + c_lane * __ldg(&w_c_ptr[hc_s + 2]);
+            sm.s.hchan[hc_s + 3][lane] = bc3 + hc3 + c_lane * __ldg(&w_c_ptr[hc_s + 3]);
+            sm.s.hchan[hc_s + 4][lane] = bc4 + hc4 + c_lane * __ldg(&w_c_ptr[hc_s + 4]);
+            sm.s.hchan[hc_s + 5][lane] = bc5 + hc5 + c_lane * __ldg(&w_c_ptr[hc_s + 5]);
+        } else {
             float hc0 = 0.0f, hc1 = 0.0f, hc2 = 0.0f, hc3 = 0.0f, hc4 = 0.0f, hc5 = 0.0f;
             #pragma unroll 7
             for (int t = 0; t < 49; ++t) {
@@ -3099,11 +3237,11 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
             float var = 0.0f;
             for (int h = 0; h < C_hid; ++h) { const float d = sm.s.hchan[h][tid] - mean; var += d * d; }
             const float rstd = rsqrtf(var / (float)C_hid + ln_eps);
-            float dc_e = ct_b_ptr[0], ctx_v = ct_b_ptr[1];
+            float dc_e = __ldg(&ct_b_ptr[0]), ctx_v = __ldg(&ct_b_ptr[1]);
             for (int h = 0; h < C_hid; ++h) {
-                const float act = fast_silu(((sm.s.hchan[h][tid] - mean) * rstd) * ln_w_ptr[h] + ln_b_ptr[h]);
-                dc_e += act * ct_w_ptr[h];
-                ctx_v += act * ct_w_ptr[32 + h];
+                const float act = fast_silu(((sm.s.hchan[h][tid] - mean) * rstd) * __ldg(&ln_w_ptr[h]) + __ldg(&ln_b_ptr[h]));
+                dc_e += act * __ldg(&ct_w_ptr[h]);
+                ctx_v += act * __ldg(&ct_w_ptr[32 + h]);
             }
             sm.s.dc_eq[tid] = dc_e;
             sm.s.cross[160 + tid] = ctx_v;
@@ -3116,7 +3254,7 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
             float cb0 = 0.0f, cb1 = 0.0f;
             for (int i = i_s; i < i_e; ++i) {
                 const float xv = sm.s.cross[i];
-                const float2 wf = __half22float2(w_cb0_h2[i * 32 + lane]);
+                const float2 wf = __half22float2(__ldg(&w_cb0_h2[i * 32 + lane]));
                 cb0 += xv * wf.x;
                 cb1 += xv * wf.y;
             }
@@ -3126,14 +3264,14 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
         __syncthreads();
 
         if (tid < 32) {
-            const float v0 = (tid < H_x) ? (b_cb0_f[tid] + s_red[0][tid] + s_red[1][tid] + s_red[2][tid] + s_red[3][tid]) : 0.0f;
-            const float v1 = (tid + 32 < H_x) ? (b_cb0_f[tid + 32] + s_red[0][tid + 32] + s_red[1][tid + 32] + s_red[2][tid + 32] + s_red[3][tid + 32]) : 0.0f;
+            const float v0 = (tid < H_x) ? (__ldg(&b_cb0_f[tid]) + s_red[0][tid] + s_red[1][tid] + s_red[2][tid] + s_red[3][tid]) : 0.0f;
+            const float v1 = (tid + 32 < H_x) ? (__ldg(&b_cb0_f[tid + 32]) + s_red[0][tid + 32] + s_red[1][tid + 32] + s_red[2][tid + 32] + s_red[3][tid + 32]) : 0.0f;
             const float mx = warp_sum(v0 + v1) / (float)H_x;
             const float d0 = (tid < H_x) ? (v0 - mx) : 0.0f;
             const float d1 = (tid + 32 < H_x) ? (v1 - mx) : 0.0f;
             const float rx = rsqrtf(warp_sum(d0 * d0 + d1 * d1) / (float)H_x + cbln_eps);
-            sm.s.ch[tid] = (tid < H_x) ? fast_silu(d0 * rx * cbln_w[tid] + cbln_b[tid]) : 0.0f;
-            sm.s.ch[tid + 32] = (tid + 32 < H_x) ? fast_silu(d1 * rx * cbln_w[tid + 32] + cbln_b[tid + 32]) : 0.0f;
+            sm.s.ch[tid] = (tid < H_x) ? fast_silu(d0 * rx * __ldg(&cbln_w[tid]) + __ldg(&cbln_b[tid])) : 0.0f;
+            sm.s.ch[tid + 32] = (tid + 32 < H_x) ? fast_silu(d1 * rx * __ldg(&cbln_w[tid + 32]) + __ldg(&cbln_b[tid + 32])) : 0.0f;
         }
         __syncthreads();
 
@@ -3141,7 +3279,7 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
             float cb0 = 0.0f, cb1 = 0.0f;
             for (int h = hx_s; h < hx_e; ++h) {
                 const float hv = sm.s.ch[h];
-                const float2 wf = __half22float2(w_cb3_h2[h * 32 + lane]);
+                const float2 wf = __half22float2(__ldg(&w_cb3_h2[h * 32 + lane]));
                 cb0 += hv * wf.x;
                 cb1 += hv * wf.y;
             }
@@ -3151,7 +3289,7 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
         __syncthreads();
 
         if (tid < 64) {
-            const float sum = b_cb3_f[tid] + s_red[0][tid] + s_red[1][tid] + s_red[2][tid] + s_red[3][tid];
+            const float sum = __ldg(&b_cb3_f[tid]) + s_red[0][tid] + s_red[1][tid] + s_red[2][tid] + s_red[3][tid];
             sm.s.ch[tid] = (tid < H_x) ? fast_silu(sum) : 0.0f;
         }
         __syncthreads();
@@ -3160,7 +3298,7 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
             float cc0 = 0.0f, cc1 = 0.0f;
             for (int h = hx_s; h < hx_e; ++h) {
                 const float hv = sm.s.ch[h];
-                const float2 wf = __half22float2(w_cc_cls_h2[h * 32 + lane]);
+                const float2 wf = __half22float2(__ldg(&w_cc_cls_h2[h * 32 + lane]));
                 cc0 += hv * wf.x;
                 cc1 += hv * wf.y;
             }
@@ -3170,7 +3308,7 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
         __syncthreads();
 
         if (tid < 33) {
-            sm.s.dc_cross[tid] = b_cc_cls_f[tid] + s_red[0][tid] + s_red[1][tid] + s_red[2][tid] + s_red[3][tid];
+            sm.s.dc_cross[tid] = __ldg(&b_cc_cls_f[tid]) + s_red[0][tid] + s_red[1][tid] + s_red[2][tid] + s_red[3][tid];
         }
         __syncthreads();
 
@@ -3179,10 +3317,10 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
         if (has_gs) {
             const float gb = sm.s.g_bleed[lane];
             const float gfg = sm.s.g_fg[lane];
-            const float proj_c = warp_sum(gb * gfg) / (warp_sum(gfg * gfg) + 1.0e-5f);
+            const float proj_c = __fdividef(warp_sum(gb * gfg), warp_sum(gfg * gfg) + 1.0e-5f);
             const float dp = gb - proj_c * gfg;
             d_norm_v = sqrtf(warp_sum(dp * dp));
-            d_hat_l = dp / (d_norm_v + 1.0e-6f);
+            d_hat_l = __fdividef(dp, d_norm_v + 1.0e-6f);
             for (int t = warp_id; t < 49; t += 4) {
                 const int row = t / 7, col = t - row * 7;
                 if (row == 0 || row == 6 || col == 0 || col == 6) {
@@ -3199,7 +3337,7 @@ __global__ void __launch_bounds__(128, 6) sparrow_vernier_solver_4w_fused_kernel
             if (has_gs) {
                 const float rcurv = s_red[0][0] + s_red[0][1] + s_red[0][2] + s_red[0][3];
                 const float lm_damp = 0.0625f * sm.s.rms_mean_sq + 1.0e-5f;
-                dc -= gs_scale_ptr[p] * (d_norm_v / (rcurv + lm_damp)) * d_hat_l;
+                dc -= __ldg(&gs_scale_ptr[p]) * __fdividef(d_norm_v, rcurv + lm_damp) * d_hat_l;
             }
             s_coef[tid] = c_lane + dc;
         }

@@ -36,4 +36,4 @@ Open the local address printed by Gradio. The first use of each preset downloads
 
 ## Host an optional Space
 
-After `sparrow-vision` is available on PyPI, put the contents of `demo/` at the root of a Gradio Space. Include `app.py`, `requirements.txt`, this README and `examples/`. Host the checkpoints separately in the `AndreiBulzan/sparrow` model repository.
+After `sparrow-vision` is available on PyPI, put the contents of `demo/` at the root of a Gradio Space. Include `app.py`, `requirements.txt`, this README and `examples/`. Host the checkpoints separately in the `Solenvo/sparrow` model repository.

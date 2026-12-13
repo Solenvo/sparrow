@@ -1093,7 +1093,11 @@ class Sparrow:
         warmup: int = 20,
         runs: int = 100,
     ) -> dict[str, Any]:
-        """Measure contention-free p10 / p50 / mean / p90 latency and FPS on the active backend."""
+        """Time forward_tensor after warmup. Native CUDA/MPS inputs start on the device.
+
+        The timer includes any static graph input copy. It excludes image preprocessing
+        and any postprocessing performed later by predict().
+        """
         al = align_imgsz(imgsz)
         in_h, in_w = al if isinstance(al, tuple) else (int(al), int(al))
         eng = self.engine
@@ -1104,7 +1108,16 @@ class Sparrow:
         # ONNX Runtime and OpenVINO return synchronous NumPy outputs, even
         # when the requested device is CUDA. Their work may use another stream.
         use_cuda_events = self.device.type == "cuda" and not isinstance(eng, (OnnxInferenceBackend, OpenVinoInferenceBackend))
-        x = torch.rand((batch, 3, in_h, in_w), dtype=torch.float32)
+        if use_cuda_events and not exported:
+            use_fp16 = bool(getattr(eng, "fp16", False))
+            x = torch.rand((batch, 3, in_h, in_w), device=self.device, dtype=torch.float16 if use_fp16 else torch.float32)
+            if use_fp16:
+                x = x.contiguous(memory_format=torch.channels_last)
+        elif not exported and self.device.type == "mps":
+            use_fp16 = bool(getattr(eng, "fp16", False))
+            x = torch.rand((batch, 3, in_h, in_w), device=self.device, dtype=torch.float16 if use_fp16 else torch.float32)
+        else:
+            x = torch.rand((batch, 3, in_h, in_w), dtype=torch.float32)
         for _ in range(max(2, warmup)):
             _ = eng.forward_tensor(x, allow_graph=True, **forward_options)
         if use_cuda_events:
@@ -1142,9 +1155,14 @@ class Sparrow:
             "device": str(self.device),
             "backend": eng.active_tier,
             "harness": harness_name,
+            "timed_operation": "forward_tensor",
+            "input_device": str(x.device),
+            "input_dtype": str(x.dtype).removeprefix("torch."),
+            "input_layout": "channels_last" if x.is_contiguous(memory_format=torch.channels_last) else "contiguous",
             "harness_note": (
-                "Timed with Sparrow's in-repo inference harness; pass backend='pytorch' "
-                "for raw eager PyTorch or export to ONNX/TensorRT/OpenVINO for external runtime comparisons."
+                f"Sparrow times forward_tensor on preallocated input on {x.device}. "
+                "Any copy into the graph input buffer is included. Image preparation "
+                "and subsequent predict() postprocessing are excluded."
             ),
             "batch": batch,
             "imgsz": imgsz,

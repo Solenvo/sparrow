@@ -151,7 +151,7 @@ HISTORICAL_MODEL_ALIASES: dict[str, str] = {
 }
 
 DEFAULT_GITHUB_RELEASE_BASE = "https://github.com/Solenvo/sparrow/releases/download/v1.0.0"
-DEFAULT_HF_RESOLVE_BASE = "https://huggingface.co/AndreiBulzan/sparrow/resolve/main"
+DEFAULT_HF_RESOLVE_BASE = "https://huggingface.co/Solenvo/sparrow/resolve/main"
 
 
 def make_preset_config(preset: str = "sparrow", num_classes: int = 80, task: str = "segment") -> NextConfig:

@@ -31,7 +31,7 @@ sparrow doctor
 sparrow benchmark model=sparrow imgsz=640 batch=1
 ```
 
-> **Benchmark Attribution & Apples-to-Apples Comparisons**: `backend="auto"` measures **Sparrow's packaged in-repo inference harness** (`Silicon-Turbo v6.5`, `CUDAGraph`, or the native `C++17 SpinPool` engine), which is returned in `result["harness"]`. To compare raw eager PyTorch vs. PyTorch (`backend="pytorch"`) or external runtimes:
+> **What the timer covers.** `model.benchmark()` times `forward_tensor` after warmup. Native CUDA and MPS inputs start on the device. The timer includes any static graph input copy and excludes image preprocessing and later `predict()` steps. See `harness`, `input_device`, `input_dtype` and `input_layout` in the result. The [RTX 4090 mask benchmark](runs/README.md#nvidia-geforce-rtx-4090) uses a separate graph that also decodes masks.
 >
 > ```bash
 > sparrow benchmark model=sparrow backend=pytorch imgsz=640   # Raw eager PyTorch baseline
