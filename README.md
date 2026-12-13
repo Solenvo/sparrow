@@ -333,13 +333,13 @@ For Sparrow on TensorRT, the first number limits box refinement candidates and t
 
 Choose **Open in Colab**, then **Runtime → Run all**. Each example includes sample data and works on CPU. A GPU helps with fine-tuning.
 
-| Notebook | Try it | Download | Launch |
-| :--- | :--- | :--- | :---: |
-| [Photo cutouts](notebooks/01_quickstart_and_modes.ipynb) | Pick a subject and backdrop | PNGs and labels | [![Open in Colab · Photo cutouts](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/01_quickstart_and_modes.ipynb) |
-| [Video tracking](notebooks/04_video_tracking.ipynb) | Move the counting line | Replay and CSV | [![Open in Colab · Video tracking](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/04_video_tracking.ipynb) |
-| [Fine-tuning](notebooks/02_custom_dataset_finetuning.ipynb) | Train on shapes or your data | Weights and log | [![Open in Colab · Fine-tuning](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/02_custom_dataset_finetuning.ipynb) |
-| [ONNX export](notebooks/03_fast_export_cpu_gpu.ipynb) | Compare masks and latency | Graph and runner | [![Open in Colab · ONNX export](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/03_fast_export_cpu_gpu.ipynb) |
-| [COCO explorer](notebooks/05_explore_coco.ipynb) | Change the class or IoU | Scores by class | [![Open in Colab · COCO explorer](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/05_explore_coco.ipynb) |
+| Notebook | Google&nbsp;Colab | Try it | Download |
+| :--- | :---: | :--- | :--- |
+| [Photo cutouts](notebooks/01_quickstart_and_modes.ipynb) | [![Open in Colab · Photo cutouts](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/01_quickstart_and_modes.ipynb) | Pick a subject and backdrop | PNGs and labels |
+| [Video tracking](notebooks/04_video_tracking.ipynb) | [![Open in Colab · Video tracking](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/04_video_tracking.ipynb) | Move the counting line | Replay and CSV |
+| [Fine-tuning](notebooks/02_custom_dataset_finetuning.ipynb) | [![Open in Colab · Fine-tuning](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/02_custom_dataset_finetuning.ipynb) | Train on shapes or your data | Weights and log |
+| [ONNX export](notebooks/03_fast_export_cpu_gpu.ipynb) | [![Open in Colab · ONNX export](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/03_fast_export_cpu_gpu.ipynb) | Compare masks and latency | Graph and runner |
+| [COCO explorer](notebooks/05_explore_coco.ipynb) | [![Open in Colab · COCO explorer](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/05_explore_coco.ipynb) | Change the class or IoU | Scores by class |
 
 [Quickstart script](examples/quickstart.py) · [Custom data](CUSTOM_DATA.md) · [Architecture](ARCHITECTURE.md) · [Deployment](DEPLOYMENT.md) · [Training recipes](reproduce/README.md) · [Gradio app](demo/README.md)
 
