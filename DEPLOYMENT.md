@@ -74,7 +74,7 @@ model.export(format="deployed", output="sparrow_deployed.pt")
 
 **Choosing a graph.** Start with standard ONNX. The smaller set of operations in `onnx-npu` skips box and score refinement. The same object can receive a much lower score, especially after fine-tuning. Check precision and recall at a range of confidence thresholds on the validation split before using that graph on a device.
 
-**Calibrating INT8.** Supply a folder of representative training images or a dataset YAML. The development build follows the training manifest even when all splits share a directory. It uses the validation split only if training is absent. Omitting `data` uses synthetic inputs suitable for checking the export process.
+**Calibrating INT8.** Supply a folder of representative training images or a dataset YAML. Sparrow follows the training manifest even when all splits share a directory. It uses the validation split only if training is absent. Omitting `data` uses synthetic inputs suitable for checking the export process.
 
 Equivalent CLI syntax:
 
@@ -126,7 +126,7 @@ Standard and flip exports use the following tensors. The pure-convolution `onnx-
 - Bilinearly resize RGB image to `(nw, nh)`, paste into `[top : top + nh, left : left + nw]` on a `114`-filled `(in_h, in_w, 3)` buffer, transpose `HWC -> CHW`, and scale by `1.0 / 255.0`.
 
 **2. Box Restoration &amp; ROI Mask Decode:**
-- A candidate can have two labels. In the development SDK, predictions at `conf > 0.01` keep the best score for each exact set of raw box coordinates before class-wise NMS. Lower thresholds keep both labels for evaluation. Group boxes before rounding or clipping so nearby objects stay separate.
+- A candidate can have two labels. In Sparrow 1.0.1, predictions at `conf > 0.01` keep the best score for each exact set of raw box coordinates before class-wise NMS. Lower thresholds keep both labels for evaluation. Group boxes before rounding or clipping so nearby objects stay separate.
 - The refinement step contributes to class scores even when `masks=False`. If you exported a boxes-only ONNX model with 1.0.0, export it again with the updated code to include that step. The checkpoint needs no further training.
 - Restore surviving post-NMS boxes to native image coordinates (`sx = nw / orig_w`, `sy = nh / orig_h`):
   `nat_x1 = clamp((x1 - left) / sx, 0, orig_w)`, `nat_y1 = clamp((y1 - top) / sy, 0, orig_h)` (same for `x2, y2`).
@@ -141,18 +141,18 @@ Standard and flip exports use the following tensors. The pure-convolution `onnx-
 
 ### Video links
 
-**Direct MP4 links** work in Sparrow 1.0.0 with `pip install "sparrow-vision[video]"`. For example, track pedestrians in [Intel's sample footage](https://github.com/intel-iot-devkit/sample-videos) and save the annotated video.
+**Direct MP4 links** work with `pip install "sparrow-vision[video]"`. For example, track pedestrians in [Intel's sample footage](https://github.com/intel-iot-devkit/sample-videos) and save the annotated video.
 
 ```bash
 sparrow track --source "https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/people-detection.mp4" --classes person
 ```
 
-On Linux, if OpenCV reports a certificate error with 1.0.0, point `SSL_CERT_FILE` at your system CA bundle, for example `/etc/ssl/certs/ca-certificates.crt` on Ubuntu. The GitHub version detects the bundle automatically.
+On Linux, if OpenCV reports a certificate error with 1.0.0, point `SSL_CERT_FILE` at your system CA bundle, for example `/etc/ssl/certs/ca-certificates.crt` on Ubuntu. Sparrow 1.0.1 detects the bundle automatically.
 
-**YouTube links** are available in the GitHub version. Install it with the optional extractor in a virtual environment. For full YouTube support, [yt-dlp recommends a JavaScript runtime](https://github.com/yt-dlp/yt-dlp#dependencies). Sparrow can use Deno or Node.js on your path.
+**YouTube links** require the optional extractor included in the `youtube` extra. For full YouTube support, [yt-dlp recommends a JavaScript runtime](https://github.com/yt-dlp/yt-dlp#dependencies). Sparrow can use Deno or Node.js on your path.
 
 ```bash
-python -m pip install "sparrow-vision[youtube] @ https://github.com/Solenvo/sparrow/archive/refs/heads/main.zip"
+python -m pip install -U "sparrow-vision[youtube]"
 sparrow track --source "https://youtu.be/jNQXAC9IVRw"
 ```
 
@@ -173,7 +173,7 @@ Sparrow's ByteTrack-style tracker uses Kalman motion prediction and a second pas
 
 ### Save detections and crops
 
-In the development version, use `--no-save` to skip the annotated copy. For example, to keep just the track history and individual person crops, run
+Use `--no-save` to skip the annotated copy. For example, to keep just the track history and individual person crops, run
 
 ```bash
 sparrow track --source hall.mp4 --classes person --no-save --save-json --save-crop --output review

@@ -28,13 +28,23 @@ for item in result.crops(mask_cutout=True, save_dir="cutouts"):
 
 The default model has 2.72 million parameters and recognizes 80 COCO classes. Use `Sparrow("sparrow-l")` for the larger model or `Sparrow("sparrow-scratch")` for the compact model trained without distillation. See the [model card](https://github.com/Solenvo/sparrow/blob/main/MODEL_CARD.md) for accuracy, deployment settings and limitations.
 
+## Train and resume
+
+Use a dataset with training and validation splits. The terminal prints the path to `results.html` when training starts. Open it in your browser to follow the loss and validation curves as each epoch finishes.
+
+```bash
+sparrow train --data dataset.yaml --epochs 30 --output runs/train/first
+```
+
+If you stop early, run `sparrow train --data dataset.yaml --output runs/train/first --resume`. Sparrow repeats the unfinished epoch. [Checkpoint guide](https://github.com/Solenvo/sparrow/blob/v1.0.1/CUSTOM_DATA.md#training-progress-and-checkpoints) · [Try training in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/02_custom_dataset_finetuning.ipynb)
+
 ## Optional packages
 
 | Install | Adds |
 | --- | --- |
 | `python -m pip install "sparrow-vision[video]"` | Video capture, tracking inputs and saving annotated clips |
 | `python -m pip install "sparrow-vision[youtube]"` | Stream a public YouTube video for detection or tracking |
-| `python -m pip install "sparrow-vision[coco]"` | Official COCO evaluation on supported platforms |
+| `python -m pip install "sparrow-vision[coco]"` | Official COCO evaluation and mask AP during training on supported platforms |
 | `python -m pip install "sparrow-vision[export]"` | ONNX export and ONNX Runtime |
 | `python -m pip install "sparrow-vision[openvino]"` | OpenVINO runtime on supported platforms |
 

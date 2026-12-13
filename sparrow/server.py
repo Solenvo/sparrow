@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlparse
 
 from PIL import Image, ImageOps
 
+from . import __version__
 from .api import Sparrow
 
 
@@ -105,7 +106,7 @@ def create_fastapi_app(sp: Sparrow) -> Any:
     """Create an ASGI `FastAPI` app around a thread-safe `Sparrow` model instance."""
     from fastapi import FastAPI, Request, Response  # type: ignore
 
-    app = FastAPI(title="Sparrow Vision API", version="1.0.0", license_info={"name": "Apache-2.0"})
+    app = FastAPI(title="Sparrow Vision API", version=__version__, license_info={"name": "Apache-2.0"})
 
     @app.get("/health")
     def health() -> dict[str, Any]:
