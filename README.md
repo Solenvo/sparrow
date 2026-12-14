@@ -7,6 +7,7 @@
 <p align="center">
   <strong><a href="https://sparrow.solenvo.com/">Website</a></strong> ·
   <strong><a href="https://sparrow.solenvo.com/#inspection">Try&nbsp;a&nbsp;photo&nbsp;→</a></strong> ·
+  <strong><a href="https://sparrow.solenvo.com/docs/">Docs</a></strong> ·
   <a href="#guides">Notebooks</a> ·
   <a href="MODEL_CARD.md">Model card</a>
 </p>
@@ -213,7 +214,7 @@ For a 640 × 640 image, Sparrow builds **32 shared mask prototypes** at 160 × 1
   </picture>
 </p>
 
-[Full-size diagram](assets/architecture_light.svg) · [Architecture guide](ARCHITECTURE.md) · [Model code](sparrow/next_model.py) · [Zoom in on a mask edge](https://sparrow.solenvo.com/#precision)
+[Full-size diagram](assets/architecture_light.svg) · [Interactive architecture](https://sparrow.solenvo.com/docs/architecture/) · [Model code](sparrow/next_model.py) · [Zoom in on a mask edge](https://sparrow.solenvo.com/#precision)
 
 <h2 id="cross-domain">Benchmarks</h2>
 

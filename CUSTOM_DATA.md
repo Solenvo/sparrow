@@ -1,5 +1,7 @@
 # Training Sparrow on Your Own Data (Bounding Boxes, Instance Masks & Auto-Labeling)
 
+[Documentation](https://sparrow.solenvo.com/docs/) · [Dataset guide](https://sparrow.solenvo.com/docs/datasets/) · [Fine-tuning](https://sparrow.solenvo.com/docs/training/)
+
 Sparrow natively trains **both** bounding-box detectors (`task="detect"`) and pixel-accurate instance segmenters (`task="segment"`), automatically transferring `99.6%` of weights from `sparrow` (`2.72M`), `sparrow-l` (`13.67M`), or `sparrow-scratch` (`2.79M`) to any custom class count (`1` to `1,000+` classes).
 
 ---

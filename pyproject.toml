@@ -43,7 +43,7 @@ dependencies = [
 [project.urls]
 Homepage = "https://github.com/Solenvo/sparrow"
 Repository = "https://github.com/Solenvo/sparrow"
-Documentation = "https://github.com/Solenvo/sparrow#readme"
+Documentation = "https://sparrow.solenvo.com/docs/"
 Issues = "https://github.com/Solenvo/sparrow/issues"
 Models = "https://huggingface.co/Solenvo/sparrow"
 

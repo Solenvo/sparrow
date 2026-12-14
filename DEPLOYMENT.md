@@ -1,5 +1,7 @@
 # Deployment, Export & Hardware Portability Guide
 
+[Documentation](https://sparrow.solenvo.com/docs/) · [ONNX](https://sparrow.solenvo.com/docs/onnx/) · [CPU](https://sparrow.solenvo.com/docs/cpu/) · [GPU](https://sparrow.solenvo.com/docs/gpu/)
+
 Sparrow (`pip install sparrow-vision`, imported as `import sparrow`) is engineered so that **one model checkpoint** runs everywhere, from an `NVIDIA T4 / L4 / A100 / RTX 5090` server down to an `AMD ROCm` workstation, Apple Silicon MacBook (`M1 to M4`), Intel OpenVINO CPU, or zero-PyTorch edge container, without touching research knobs.
 
 ---

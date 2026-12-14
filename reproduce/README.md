@@ -1,5 +1,7 @@
 # Reproducing Official `COCO 2017` Checkpoints and Provenance
 
+[Documentation](https://sparrow.solenvo.com/docs/) · [Reproduction guide](https://sparrow.solenvo.com/docs/reproduction/) · [COCO results](https://sparrow.solenvo.com/docs/benchmarks/)
+
 To check a published score, start with the [COCO preparation instructions](#2-stage-coco-2017-dataset) and [validation commands](#1-verify-official-checkpoints-with-one-public-command). Training is optional. Run the commands from the repository root.
 
 The SDK downloads presets from [GitHub Releases](https://github.com/Solenvo/sparrow/releases) or [Hugging Face](https://huggingface.co/Solenvo/sparrow). A source checkout includes the [checksums](../weights/SHA256SUMS.txt). For offline use, place the four files in `weights/` and run `(cd weights && sha256sum --check SHA256SUMS.txt)`.

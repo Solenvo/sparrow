@@ -17,6 +17,8 @@ datasets:
 
 # Sparrow Vision
 
+[Documentation](https://sparrow.solenvo.com/docs/) · [Choose a checkpoint](https://sparrow.solenvo.com/docs/models/) · [Evaluation](https://sparrow.solenvo.com/docs/validation/)
+
 Sparrow detects objects in 80 COCO categories and produces a separate mask for each instance. The [code](https://github.com/Solenvo/sparrow) and all four checkpoints use the [Apache-2.0 license](LICENSE).
 
 [Browser demo in the README](https://github.com/Solenvo/sparrow#readme) · [Training and evaluation](https://github.com/Solenvo/sparrow/tree/main/reproduce) · [Checksums](weights/SHA256SUMS.txt)
@@ -85,12 +87,12 @@ Accuracy is **not** identical across all execution backends because real-time de
 
 ## 2. Architecture Summary
 
-Sparrow replaces coarse single-shot anchor heads and uncalibrated linear mask prototypes with four components that fold algebraically at `.deploy()` time:
+The compact model uses a multiscale backbone, a feature pyramid and two refinement stages. [Inspect three examples from the released checkpoint](https://sparrow.solenvo.com/docs/architecture/).
 
-1. **Foveal 2D-RoPE Rep-Hybrid Backbone**: Reallocates deep `20x20` `C5` channels into higher-acuity `80x80` (`C3`) and `40x40` (`C4`) stages, paired with multi-branch `RepDWConv` (`5x5 + 3x3 + 1x5 + 5x1 + Identity`, folded into a single `5x5` depthwise kernel in `float64` at deploy time) and 2D Rotary Position Embedding (`2D-RoPE`) global context.
-2. **Lossless `C2 -> P3` Space-to-Depth Detail BiFPN**: Folds `160x160` stride-4 `C2` edge cues into the `80x80` `P3` feature pyramid without stride-4 feature-map memory overhead.
-3. **2-Pass Iterative `VernierBoxAlign` Caliper**: Samples sub-pixel edge features along all four predicted box boundaries to refine coordinates iteratively.
-4. **Overflow-Proof Gram-Schmidt `BoxProtoSolver`**: Solves per-instance `32`-channel mask prototype coefficients inside each refined ROI using unit-rescaled Gram-Schmidt null-space background suppression, compiling cleanly into standard Opset-17 `ONNX`, `TensorRT FP16`, and `OpenVINO`.
+1. **Backbone.** The 5 × 5 depthwise blocks combine a main kernel with a scaled 3 × 3 kernel. Stride-one blocks also learn an identity scale. Deployment folds batch normalization into the kernel and bias. The three public presets disable the optional strip and dilated branches.
+2. **Shared maps.** The compact model packs each 2 × 2 neighborhood of the projected C2 features into channels on the P3 grid. Multi-scale features and coordinate terms produce 32 shared mask maps.
+3. **Box refinement.** Two passes of `VernierBoxAlign` estimate continuous shifts for all four edges using the shared maps and geometry features.
+4. **Mask refinement.** `BoxProtoSolver` compares a 5 × 5 interior grid with 24 surrounding points and updates each instance’s coefficients.
 
 ---
 
