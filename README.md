@@ -58,12 +58,12 @@ Five seconds in, the pedestrians labeled **11** and **17** cross the orange line
   <a href="assets/tracking_showcase.mp4">
     <picture>
       <source media="(prefers-reduced-motion: reduce)" srcset="assets/tracking_poster.jpg">
-      <img src="assets/tracking_showcase.webp" alt="Sparrow tracks people across a busy concourse. A red marker shows person 11 heading down and a purple marker shows person 17 heading up." width="100%" />
+      <img src="assets/tracking_showcase.webp" alt="Sparrow tracks pedestrians across a concourse. Person 11 crosses down and person 17 crosses up, one frame apart. Their IDs appear almost directly opposite each other on the timeline." width="100%" />
     </picture>
   </a>
 </p>
 
-The blue graph shows how many people are inside the zone. The counters record **two crossings in** and **four out**, with a colored ID for each person.
+The blue graph shows how many people are in the zone. The orange timeline marks each crossing with a track ID. **Four exits** appear above the line and **two entries** below.
 
 [Move the counting line in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/04_video_tracking.ipynb) · [Watch all three demos](https://sparrow.solenvo.com/#film) · [Plaza at 60 fps](docs/media/plaza_tracking_60fps.mp4) · [Highway traffic](docs/media/highway_multiscale.mp4)
 
