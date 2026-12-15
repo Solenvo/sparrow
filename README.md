@@ -16,7 +16,7 @@
   <a href="https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/01_quickstart_and_modes.ipynb"><img alt="Open in Colab" src="https://colab.research.google.com/assets/colab-badge.svg"></a>
   <a href="https://pypi.org/project/sparrow-vision/"><img alt="PyPI version" src="https://img.shields.io/pypi/v/sparrow-vision.svg?label=PyPI&amp;color=326B92"></a>
   <a href="https://huggingface.co/Solenvo/sparrow"><img alt="Weights on Hugging Face" src="https://img.shields.io/badge/Hugging%20Face-weights-C48D2D?logo=huggingface&amp;logoColor=FFD21E"></a>
-  <a href="https://github.com/Solenvo/sparrow/releases/download/v1.0.2/Sparrow-Offline.zip"><img alt="Download Sparrow Offline" src="https://img.shields.io/badge/Offline-download-21746A?logo=files&amp;logoColor=white"></a>
+  <a href="https://github.com/Solenvo/sparrow/releases/download/v1.0.3/Sparrow-Offline.zip"><img alt="Download Sparrow Offline" src="https://img.shields.io/badge/Offline-download-21746A?logo=files&amp;logoColor=white"></a>
   <a href="https://github.com/Solenvo/sparrow/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/Solenvo/sparrow/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="LICENSE"><img alt="Apache 2.0 license" src="https://img.shields.io/badge/License-Apache%202.0-53647A"></a>
 </p>
@@ -139,9 +139,9 @@ Start with **sparrow** for real-time use. Choose **sparrow-l** for higher accura
 
 | Preset | Training | Params <sup>(M)</sup> | File <sup>(MiB)</sup> | Mask AP | Box AP |
 | :--- | :--- | ---: | ---: | ---: | ---: |
-| **[sparrow](https://github.com/Solenvo/sparrow/releases/download/v1.0.2/sparrow.pt)** | Distilled | 2.72 | 12.1 | 34.86 | 40.37 |
-| [sparrow-l](https://github.com/Solenvo/sparrow/releases/download/v1.0.2/sparrow-l.pt) | From scratch | 13.67 | 56.4 | **39.82** | **45.92** |
-| [sparrow-scratch](https://github.com/Solenvo/sparrow/releases/download/v1.0.2/sparrow-scratch.pt) | From scratch | 2.79 | 12.1 | 32.73 | 38.32 |
+| **[sparrow](https://github.com/Solenvo/sparrow/releases/download/v1.0.3/sparrow.pt)** | Distilled | 2.72 | 12.1 | 34.86 | 40.37 |
+| [sparrow-l](https://github.com/Solenvo/sparrow/releases/download/v1.0.3/sparrow-l.pt) | From scratch | 13.67 | 56.4 | **39.82** | **45.92** |
+| [sparrow-scratch](https://github.com/Solenvo/sparrow/releases/download/v1.0.3/sparrow-scratch.pt) | From scratch | 2.79 | 12.1 | 32.73 | 38.32 |
 
 COCO val2017 at 640 × 640. We used PyTorch v5 for `sparrow` and v4 for the other two. The [training recipe](reproduce/README.md) includes the original 16.39M teacher.
 
@@ -149,7 +149,7 @@ COCO val2017 at 640 × 640. We used PyTorch v5 for `sparrow` and v4 for the othe
   <img src="assets/showcase_grid.jpg" alt="Sparrow and Sparrow-L segment highway traffic, pedestrians, a skateboarder and a bird in flight." width="100%" />
 </p>
 
-[Model card](MODEL_CARD.md) · [All release files](https://github.com/Solenvo/sparrow/releases/tag/v1.0.2) · [SHA-256 checksums](weights/SHA256SUMS.txt)
+[Model card](MODEL_CARD.md) · [All release files](https://github.com/Solenvo/sparrow/releases/tag/v1.0.3) · [SHA-256 checksums](weights/SHA256SUMS.txt)
 
 <h2 id="workflows">Train and export</h2>
 
@@ -242,7 +242,7 @@ AP<sub>50–95</sub> averages precision over ten overlap thresholds. At 50% over
   </a>
 </p>
 
-Sparrow scored higher on mask AP in **52 of 80 categories** against YOLO26n-seg with NMS. [Explore the categories](https://sparrow.solenvo.com/#categories) · [Verify in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/05_explore_coco.ipynb) · [Download CSV](https://raw.githubusercontent.com/Solenvo/sparrow/v1.0.2/runs/coco-category-scores.csv)
+Sparrow scored higher on mask AP in **52 of 80 categories** against YOLO26n-seg with NMS. [Explore the categories](https://sparrow.solenvo.com/#categories) · [Verify in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/05_explore_coco.ipynb) · [Download CSV](https://raw.githubusercontent.com/Solenvo/sparrow/v1.0.3/runs/coco-category-scores.csv)
 
 We used val2017 to [select the checkpoint from 24 candidates](runs/sparrow-next-s2-max-ceiling-apache/official_sparrow_s2_apache_champion.selection.json).
 
