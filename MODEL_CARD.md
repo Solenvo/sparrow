@@ -40,9 +40,9 @@ Choose `sparrow-l` for higher accuracy or `sparrow-scratch` to evaluate a compac
 
 ---
 
-## Sparrow 1.0.2
+## Sparrow 1.0.3
 
-The four checkpoints are unchanged. Upgrade the [Python package](https://pypi.org/project/sparrow-vision/1.0.2/) to get live training curves, checkpoint recovery, YouTube tracking and fixes for fine-tuned models on CPU and ONNX.
+Sparrow can prepare the next batch while the GPU trains and reuse decoded images within the RAM cache budget. [Upgrade the Python package](https://pypi.org/project/sparrow-vision/) to use the faster trainer. All four pretrained checkpoints are unchanged.
 
 - **Training.** Open `results.html` in the run folder to inspect the curves. Continue with `resume=True` and the same `output_dir`. [Try fine-tuning in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/02_custom_dataset_finetuning.ipynb).
 - **Export.** If you created a boxes-only ONNX graph with 1.0.0, export it again from the same checkpoint to include score refinement. [Export guide](https://github.com/Solenvo/sparrow/blob/main/DEPLOYMENT.md).

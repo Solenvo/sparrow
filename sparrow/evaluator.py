@@ -1128,20 +1128,25 @@ def _evaluate_reference_scorer_loop(
                         q_t = q_t[ord_m]
 
                 valid_m = (segm_scores_t >= min_score) & (segm_nat_t[:, 2] > segm_nat_t[:, 0]) & (segm_nat_t[:, 3] > segm_nat_t[:, 1])
-                if bool(valid_m.any()):
-                    dec_cpu_u8 = dec_masks_t[valid_m].detach().cpu().to(torch.uint8).numpy()
-                    s_nat_np = segm_nat_t[valid_m].detach().cpu().numpy().astype(np.float32)
-                    s_lb_np = segm_cls_t[valid_m].to(torch.int64).detach().cpu().numpy()
+                n_valid = int(valid_m.sum().item())
+                if n_valid:
+                    # Most batches retain every prediction. Avoid gathering a
+                    # full stack of original-resolution masks just to copy it.
+                    rows = slice(None) if n_valid == len(valid_m) else torch.where(valid_m)[0]
+                    dec_cpu_u8 = dec_masks_t[rows].detach().cpu().to(torch.uint8).numpy()
+                    s_nat_np = segm_nat_t[rows].detach().cpu().numpy().astype(np.float32)
+                    s_lb_np = segm_cls_t[rows].to(torch.int64).detach().cpu().numpy()
                     if q_t is not None:
-                        s_msc_np = (segm_scores_t[valid_m].double() * q_t[valid_m].double()).detach().cpu().numpy()
+                        s_msc_np = (segm_scores_t[rows].double() * q_t[rows].double()).detach().cpu().numpy()
                     else:
-                        s_msc_np = segm_scores_t[valid_m].double().detach().cpu().numpy()
+                        s_msc_np = segm_scores_t[rows].double().detach().cpu().numpy()
 
                     if pred_idx_to_ds_idx is not None and len(s_lb_np) > 0:
                         keep_sm = [i for i, lb in enumerate(s_lb_np.tolist()) if int(lb) in pred_idx_to_ds_idx]
-                        dec_cpu_u8 = dec_cpu_u8[keep_sm]
-                        s_nat_np = s_nat_np[keep_sm]
-                        s_msc_np = s_msc_np[keep_sm]
+                        if len(keep_sm) != n_valid:
+                            dec_cpu_u8 = dec_cpu_u8[keep_sm]
+                            s_nat_np = s_nat_np[keep_sm]
+                            s_msc_np = s_msc_np[keep_sm]
                         s_lb_np = np.asarray([pred_idx_to_ds_idx[int(s_lb_np[i])] for i in keep_sm], dtype=np.int64)
 
                     if len(s_lb_np) > 0:

@@ -41,6 +41,62 @@ def dataset(tmp_path):
     return config
 
 
+@pytest.mark.parametrize("masks", [False, True])
+@pytest.mark.parametrize("batch_size,drop_last,sizes", [(4, False, [4, 2]), (3, True, [3, 3])])
+def test_prefetch_preserves_augmented_batches_and_sampler_state(dataset, masks, batch_size, drop_last, sizes):
+    def loader(decoded):
+        samples = trainer.SafeCocoDataset(
+            dataset.parent, dataset.with_name("train.json"), size=96, seed=237,
+            with_masks=masks, vector_polygons=masks, gpu_photo=True,
+            augment=True, mosaic=1.0, cache="auto", cache_decoded=decoded,
+        )
+        return torch.utils.data.DataLoader(
+            samples, batch_size=batch_size, drop_last=drop_last, shuffle=True, generator=torch.Generator().manual_seed(7),
+            collate_fn=trainer.collate_fast, num_workers=0,
+        )
+
+    reference, pipeline = loader(False), loader(True)
+    for epoch in (1, 2):
+        reference.dataset.epoch = pipeline.dataset.epoch = epoch
+        # Only CPU work is prefetched. Exercise that branch on CPU-only CI.
+        actual = list(trainer._training_batches(pipeline, torch.device("cuda")))
+        assert [len(images) for images, _ in actual] == sizes
+        torch.testing.assert_close(actual, list(reference), rtol=0, atol=0)
+        assert torch.equal(reference.generator.get_state(), pipeline.generator.get_state())
+    assert not reference.dataset._ram_rgb and pipeline.dataset._ram_rgb
+    rgb = pipeline.dataset._open_rgb_cached(0)
+    rgb.putpixel((0, 0), (1, 2, 3))
+    assert pipeline.dataset._open_rgb_cached(0).getpixel((0, 0)) == (0, 20, 40)
+
+
+def test_training_prefetch_delivers_exceptions_in_order():
+    class BrokenLoader:
+        num_workers = 0
+
+        def __len__(self):
+            return 2
+
+        def __iter__(self):
+            yield "first"
+            raise OSError("bad image")
+
+    batches = trainer._training_batches(BrokenLoader(), torch.device("cuda"))
+    assert next(batches) == "first"
+    with pytest.raises(OSError, match="bad image"):
+        next(batches)
+
+
+def test_detection_targets_equal_winners_only_including_collisions():
+    logits = torch.empty(2, 3, 2)
+    indices = torch.tensor([[2, 4, 6], [2, 5, 6], [3, 5, 9]])
+    quality = torch.tensor([[0.7, 0.1, 0.4], [0.8, 0.5, 0.3], [0.5, 0.1, 0.2]])
+    winners = torch.tensor([[True, True, False], [False, False, True], [False, True, False]])
+    for keep in (winners, torch.zeros_like(winners)):
+        expected = torch.zeros_like(logits)
+        expected.view(-1)[indices[keep]] = quality[keep]
+        assert torch.equal(trainer._detection_targets(logits, indices, keep, quality), expected)
+
+
 def test_training_resumes_live_weights_history_and_best(tmp_path, dataset, monkeypatch):
     cfg = dict(data=dataset, model_or_path="sparrow-nano", pretrained=False,
                workers=0, device="cpu", quiet=True)

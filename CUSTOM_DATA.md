@@ -47,14 +47,17 @@ sparrow data split source=my_raw_dataset/ ratios=80,10,10 seed=2026
 sparrow data audit data=my_raw_dataset/sparrow_splits/dataset.yaml
 ```
 
-### Workflow C: Snappy RAM-Cached Fine-Tuning (`task=detect` or `task=segment`)
-By default (`cache="auto"`), Sparrow pre-indexes annotations and caches pre-scaled training JPEGs in RAM for datasets up to `6,000` images (`< 1.5 GB` RAM), eliminating disk I/O bottlenecks on high-resolution `1080p`/`4K` camera datasets (`cache="ram"` forces RAM caching; `cache=False` streams from disk).
+### Workflow C · Fine-tuning on a custom dataset
+
+The `sparrow` checkpoint already contains knowledge learned from a larger model. Ordinary fine-tuning runs the student alone. To run a teacher alongside it during detection training, set `teacher=sparrow-l`.
+
+With `cache="auto"`, Sparrow caches image data up to a 1.5 GB budget on datasets of up to 6,000 images. Use `cache="ram"` for a larger budget or `cache=False` to read images from disk. With `workers=0`, Sparrow can reuse decoded images within that budget and still applies fresh augmentation each epoch. On CUDA it also prepares the next batch during training. Multiple workers already prefetch batches.
 
 ```bash
 # Bounding-box detection (Sharp TAL-BCE + DenoiseFunnel + 1x5/5x1 strip RepDW scaffolds)
 sparrow train model=sparrow data=dataset.yaml task=detect epochs=30 batch=16
 
-# Boost a custom detector even further with GT-Superior Sparrow-L Knowledge Distillation
+# Optional distillation during detection training
 sparrow train model=sparrow teacher=sparrow-l data=dataset.yaml task=detect epochs=30 batch=16
 
 # Instance segmentation (supervises both 160x160 boundary-aware instance masks AND sub-pixel boxes)

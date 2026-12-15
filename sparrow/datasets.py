@@ -54,13 +54,15 @@ class ResolvedDataset:
 class SafeCocoDataset(CocoDataset):
     """CocoDataset with aspect-safe Mosaic clipping, pre-indexed labels, and smart RAM JPEG caching."""
 
-    def __init__(self, *args: Any, cache: str | bool = "auto", **kwargs: Any):
+    def __init__(self, *args: Any, cache: str | bool = "auto", cache_decoded: bool = False, **kwargs: Any):
         super().__init__(*args, **kwargs)
         self._box_preindex: list[tuple[int, int, np.ndarray, np.ndarray] | None] | None = None
         self._ram_jpegs: list[bytes | None] | None = None
+        self._ram_rgb: dict[int, Image.Image] = {}
+        self._rgb_bytes_left = 0
         if not self.with_masks:
             self._build_box_preindex()
-        self._maybe_populate_ram_cache(cache)
+        self._maybe_populate_ram_cache(cache, cache_decoded)
 
     def _build_box_preindex(self) -> None:
         cache_list: list[tuple[int, int, np.ndarray, np.ndarray] | None] = [None] * len(self.images)
@@ -89,7 +91,7 @@ class SafeCocoDataset(CocoDataset):
             )
         self._box_preindex = cache_list
 
-    def _maybe_populate_ram_cache(self, cache: str | bool) -> None:
+    def _maybe_populate_ram_cache(self, cache: str | bool, cache_decoded: bool) -> None:
         mode = str(cache).strip().lower() if not isinstance(cache, bool) else ("ram" if cache else "false")
         if mode in ("false", "0", "no", "none", "disk"):
             return
@@ -165,12 +167,25 @@ class SafeCocoDataset(CocoDataset):
                             new_m.append(_PolyMask(s_polys, nw, nh))
                         self._preindexed_poly[idx] = (nw, nh, bx_s, lb, new_m)
         self._ram_jpegs = ram_list
+        if cache_decoded:
+            # Only the single-process loader uses this space. Worker processes
+            # would each build a private copy. Stay inside the JPEG budget.
+            self._rgb_bytes_left = min(512 * 1024**2, max_ram_bytes - used_bytes)
 
     def _open_rgb_cached(self, index: int) -> Image.Image:
+        if index in self._ram_rgb:
+            return self._ram_rgb[index].copy()
         jb = self._ram_jpegs[index] if self._ram_jpegs is not None else None
         if jb is not None:
             with Image.open(io.BytesIO(jb)) as im:
-                return im.convert("RGB")
+                rgb = im.convert("RGB")
+            # Decode the exact cached bytes, including any earlier rescaling.
+            # Pillow uses four bytes per RGB pixel internally.
+            size = rgb.width * rgb.height * 4
+            if size <= self._rgb_bytes_left:
+                self._ram_rgb[index] = rgb.copy()
+                self._rgb_bytes_left -= size
+            return rgb
         with Image.open(self.root / self.images[index]["file_name"]) as im:
             return im.convert("RGB")
 

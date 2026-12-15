@@ -14,6 +14,7 @@ Highlights:
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import copy
 import csv
 import json
@@ -37,11 +38,58 @@ from .evaluator import evaluate_split
 from .hub import _safe_load_checkpoint, load_sparrow_model
 from .local_assignment import PackedTargets, pack_targets
 from .next_model import NextConfig, SparrowNext
-from .next_training import NextCriterion, _get_assign_op, _get_branch_glue_ops, aligned_ciou
+from .next_training import NextCriterion, _aligned_iou_terms, _get_assign_op, _get_branch_glue_ops, aligned_ciou
 from .progress import ProgressWriter
 from .training_report import write_training_report
 from .ui import AdaptiveProgressBar, TrainingTable
-from .utils import EMA, atomic_save, capture_rng, is_rocm_available, resolve_device, restore_rng, seed_everything, write_json
+from .utils import (
+    EMA, _atomic_replace, atomic_save, capture_rng, is_rocm_available,
+    resolve_device, restore_rng, seed_everything, write_json,
+)
+
+
+def _training_batches(loader: DataLoader, device: torch.device):
+    """Overlap one CPU batch with CUDA when DataLoader has no prefetch workers."""
+    if device.type != "cuda" or loader.num_workers or len(loader) < 2:
+        yield from loader
+        return
+    # A single producer advances the same sampler in order. Augmentation
+    # randomness is local to each sample and the epoch ends before reshuffling.
+    batches = iter(loader)
+    # Pinned allocations should use the same GPU as the caller, including
+    # when the caller trains on a non-default device.
+    setup = torch.cuda.set_device if getattr(loader, "pin_memory", False) else None
+    gpu_index = device.index
+    if setup is not None and gpu_index is None:
+        gpu_index = torch.cuda.current_device()
+    with ThreadPoolExecutor(
+        max_workers=1, thread_name_prefix="sparrow-loader", initializer=setup, initargs=(gpu_index,)
+    ) as pool:
+        # Exhaust the iterator even after a full final batch. RandomSampler
+        # can advance its generator one last time before StopIteration.
+        end = object()
+        pending = pool.submit(next, batches, end)
+        while (batch := pending.result()) is not end:
+            pending = pool.submit(next, batches, end)
+            yield batch
+
+
+def _copy_checkpoint(source: Path, dest: Path) -> None:
+    """Publish an independent copy without serializing the same tensors twice."""
+    tmp = dest.with_suffix(dest.suffix + f".{os.getpid()}.tmp")
+    try:
+        shutil.copyfile(source, tmp)
+        _atomic_replace(tmp, dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _checked_loss(value: float, epoch: int, batch: int) -> float:
+    if not math.isfinite(value):
+        raise FloatingPointError(
+            f"Non-finite training loss at epoch {epoch}, batch {batch}. Check the data and learning rate."
+        )
+    return value
 
 
 def _worker_init_1t(_wid: int) -> None:
@@ -82,10 +130,10 @@ def assign_tal_sharp_gk(prediction: dict, target: PackedTargets, topk: int = 10)
     win_gk = eligible & (owner[cells] == gt)
     ib_gk = batch[:, None].expand_as(selected)
     pred_boxes_gk = prediction["boxes"][ib_gk, selected].float()
-    _, raw_iou_gk = aligned_ciou(
+    raw_iou_gk = _aligned_iou_terms(
         boxes.float()[:, None, :].expand_as(pred_boxes_gk).reshape(-1, 4),
         pred_boxes_gk.reshape(-1, 4),
-    )
+    )[0]
     raw_iou_gk = raw_iou_gk.view(g_cnt, k_sel).clamp(min=0.0, max=1.0)
     ov_gk = overlap.gather(1, selected).clamp(min=0.0, max=1.0)
     chosen_iou_gk = torch.where(win_gk, torch.maximum(raw_iou_gk, ov_gk), 0.0)
@@ -103,6 +151,17 @@ def assign_tal_sharp_gk(prediction: dict, target: PackedTargets, topk: int = 10)
     cls_quality_gk = (align_ratio_gk * eff_iou_gk).clamp(min=0.0, max=1.0) * win_f
     mask_weight_gk = ((0.25 + 0.75 * align_ratio_gk) * best_iou_g.clamp(min=0.2)) * win_f
     return ib_gk, selected, win_gk, cls_quality_gk, mask_weight_gk
+
+
+def _detection_targets(logits, pos_flat_idx, win_gk, cls_q_gk):
+    # Each anchor has at most one owner. Zero-valued losing matches cannot
+    # overwrite it, even for overlapping objects of the same class. Fixed-size
+    # indices avoid CUDA synchronizations for any() and nonzero().
+    scores = torch.zeros_like(logits)
+    scores.view(-1).scatter_reduce_(
+        0, pos_flat_idx.reshape(-1), cls_q_gk.masked_fill(~win_gk, 0).reshape(-1), reduce="amax"
+    )
+    return scores
 
 
 class DetectionTALCriterion(NextCriterion):
@@ -203,8 +262,8 @@ class DetectionTALCriterion(NextCriterion):
             )
             regression = regression + v_add
 
-        coef_gk = prediction["coefficients"][ib_gk, sel_gk].float() * win_f.unsqueeze(-1)
         if topk == 10:
+            coef_gk = prediction["coefficients"][ib_gk, sel_gk].float() * win_f.unsqueeze(-1)
             pos_logits_gk = logits[ib_gk, sel_gk, packed.labels[:, None]].detach()
             regression, _, _, _ = vote_core_fn(
                 pos_logits_gk,
@@ -223,8 +282,8 @@ class DetectionTALCriterion(NextCriterion):
         if topk == 10 and teacher_boxes is not None and bool(win_gk.any()):
             t_boxes_gk = teacher_boxes[ib_gk, sel_gk].detach().float()
             gt_exp = boxes_gt_f[:, None, :].expand_as(pred_boxes_gk)
-            _, iou_t = aligned_ciou(gt_exp[win_gk], t_boxes_gk[win_gk])
-            _, iou_s = aligned_ciou(gt_exp[win_gk], pred_boxes_gk[win_gk].detach())
+            iou_t = _aligned_iou_terms(gt_exp[win_gk], t_boxes_gk[win_gk])[0]
+            iou_s = _aligned_iou_terms(gt_exp[win_gk], pred_boxes_gk[win_gk].detach())[0]
             sup_mask = iou_t > (iou_s + 0.02)
             if bool(sup_mask.any()):
                 ciou_st, _ = aligned_ciou(pred_boxes_gk[win_gk][sup_mask], t_boxes_gk[win_gk][sup_mask])
@@ -233,9 +292,7 @@ class DetectionTALCriterion(NextCriterion):
 
         count, n_cls = logits.shape[1], logits.shape[2]
         pos_flat_idx = (ib_gk * count + sel_gk) * n_cls + packed.labels[:, None]
-        target_scores = torch.zeros_like(logits)
-        if bool(win_gk.any()):
-            target_scores.view(-1).index_put_((pos_flat_idx[win_gk],), cls_q_gk[win_gk])
+        target_scores = _detection_targets(logits, pos_flat_idx, win_gk, cls_q_gk)
         cls_loss = F.binary_cross_entropy_with_logits(logits, target_scores, reduction="sum") / normalizer
 
         return cls_loss, regression, {
@@ -262,6 +319,7 @@ class DetectionTALCriterion(NextCriterion):
         aux_weight: float = 0.25,
         denoise_scale: float = 1.0,
         teacher_out: dict | None = None,
+        sync_terms: bool = True,
     ):
         device = output["one"]["boxes"].device
         pre_packed = targets[0].get("_packed_batch") if targets else None
@@ -310,11 +368,14 @@ class DetectionTALCriterion(NextCriterion):
             dn_loss = self._compute_denoise_funnel_loss(denoise_fn, packed, b1, syn_gate, None, None, None, None)
             total = total + (2.0 * self.denoise_funnel_weight * float(denoise_scale)) * dn_loss
 
-        return total, {
-            "loss": float(total.detach().item()),
-            "classification": float((self.cls_gain * cls_1).detach().item()),
-            "regression": float(reg_1.detach().item()),
+        terms = {
+            "loss": total.detach(),
+            "classification": (self.cls_gain * cls_1).detach(),
+            "regression": reg_1.detach(),
         }
+        if sync_terms:
+            return total, dict(zip(terms, torch.stack(list(terms.values())).cpu().tolist()))
+        return total, terms
 
 
 def build_optimizer_param_groups(model: nn.Module, extra_modules: list[nn.Module], lr: float, weight_decay: float):
@@ -561,6 +622,7 @@ def run_training(
             limit=limit_train,
             seed=seed,
             cache=cache,
+            cache_decoded=workers == 0,
         )
     else:
         train_data = SafeCocoDataset(
@@ -583,6 +645,7 @@ def run_training(
             limit=limit_train,
             seed=seed,
             cache=cache,
+            cache_decoded=workers == 0,
         )
 
     gen = torch.Generator()
@@ -758,6 +821,12 @@ def run_training(
     if not quiet and report_path.is_file():
         print(f"Live report  {report_path}", flush=True)
     global_step = (start_epoch - 1) * len(loader)
+    if dev.type == "cuda":
+        metric_keys = ("loss", "classification", "regression")
+        if not is_detect:
+            metric_keys += ("mask",)
+        metric_cpu = torch.empty(len(metric_keys), dtype=torch.float32, pin_memory=True)
+        metric_ready = torch.cuda.Event()
     pbar = None
     try:
         for epoch in range(start_epoch, epochs + 1):
@@ -782,7 +851,7 @@ def run_training(
             sum_loss, sum_cls, sum_box, sum_mask, n_batches = 0.0, 0.0, 0.0, 0.0, 0
             optimizer.zero_grad(set_to_none=True)
 
-            for b_idx, (images, targets) in enumerate(loader, start=1):
+            for b_idx, (images, targets) in enumerate(_training_batches(loader, dev), start=1):
                 global_step += 1
                 # Warmup + cosine LR schedule
                 if global_step <= warmup_steps and warmup_steps > 0:
@@ -830,19 +899,31 @@ def run_training(
                 else:
                     out = model(imgs_dev)
                 if is_detect:
-                    loss, terms = criterion(out, targets, step_idx=global_step, teacher_out=teacher_out)
+                    loss, terms = criterion(
+                        out, targets, step_idx=global_step, teacher_out=teacher_out, sync_terms=dev.type != "cuda"
+                    )
                 else:
-                    loss, terms = criterion(out, targets)
+                    loss, terms = criterion(out, targets, sync_terms=dev.type != "cuda")
 
-                l_v = float(terms["loss"]) if "loss" in terms else float(loss.detach().item())
-                if not math.isfinite(l_v):
-                    raise FloatingPointError(f"Non-finite training loss at epoch {epoch}, batch {b_idx}. Check the data and learning rate.")
+                if dev.type == "cuda":
+                    # Queue one small transfer and let the CPU enqueue backward
+                    # while the GPU finishes forward. Wait only for this copy.
+                    metric_cpu.copy_(torch.stack([terms[k] for k in metric_keys]), non_blocking=True)
+                    metric_ready.record(torch.cuda.current_stream(dev))
+                else:
+                    l_v = _checked_loss(float(terms["loss"]), epoch, b_idx)
+
                 group_start = ((b_idx - 1) // accumulate) * accumulate
                 scaled_loss = loss / float(min(accumulate, len(loader) - group_start))
                 if scaler.is_enabled():
                     scaler.scale(scaled_loss).backward()
                 else:
                     scaled_loss.backward()
+
+                if dev.type == "cuda":
+                    metric_ready.synchronize()
+                    terms = dict(zip(metric_keys, metric_cpu.tolist()))
+                    l_v = _checked_loss(terms["loss"], epoch, b_idx)
 
                 if (b_idx % accumulate == 0) or (b_idx == len(loader)):
                     if scaler.is_enabled():
@@ -933,7 +1014,7 @@ def run_training(
                     best_metrics = val_res
                     best_epoch = epoch
                     is_best = True
-                    _save_bundle(weights_dir / "best.pt", epoch, is_full_state=False)
+                    _save_bundle(best_pt, epoch)
 
             ep_sec = time.perf_counter() - t_ep
             avg_mask = None if is_detect else sum_mask / max(1, n_batches)
@@ -959,7 +1040,10 @@ def run_training(
                 "val_protocol": val_protocol,
             }
             history.append(row_rec)
-            _save_bundle(weights_dir / "last.pt", epoch, is_full_state=False)
+            if is_best:
+                _copy_checkpoint(best_pt, weights_dir / "last.pt")
+            else:
+                _save_bundle(weights_dir / "last.pt", epoch)
             _save_bundle(state_path, epoch, is_full_state=True)
             _write_history(csv_path, history)
             prog_writer.update(force=True, epoch=epoch, completed_epochs=epoch, status="running",
@@ -972,9 +1056,7 @@ def run_training(
             pbar.close()
         # A partial epoch can contain in-flight gradients and an advanced RNG.
         # Copy the last committed boundary and repeat only the unfinished epoch.
-        tmp = weights_dir / "interrupted.pt.tmp"
-        shutil.copyfile(state_path, tmp)
-        tmp.replace(weights_dir / "interrupted.pt")
+        _copy_checkpoint(state_path, weights_dir / "interrupted.pt")
         prog_writer.update(force=True, status="interrupted")
         _report("interrupted")
         if not quiet:
@@ -988,13 +1070,10 @@ def run_training(
         raise
 
     # Export fused zero-overhead `deployed.pt` from best EMA checkpoint
-    src_for_deploy = ema.model
-    if best_epoch is not None and best_pt.is_file():
-        best_ck = _safe_load_checkpoint(best_pt)
-        src_for_deploy = copy.deepcopy(ema.model).cpu()
-        src_for_deploy.load_state_dict(best_ck["ema"], strict=False)
-
-    dep_clean = copy.deepcopy(src_for_deploy).cpu().float().eval()
+    dep_clean = copy.deepcopy(ema.model).cpu()
+    if best_epoch is not None and best_epoch != epochs and best_pt.is_file():
+        dep_clean.load_state_dict(_safe_load_checkpoint(best_pt)["ema"], strict=False)
+    dep_clean = dep_clean.float().eval()
     if hasattr(dep_clean, "canonicalize_scaffolds"):
         dep_clean.canonicalize_scaffolds()
     deployed = dep_clean.deploy(default_size=imgsz).eval()

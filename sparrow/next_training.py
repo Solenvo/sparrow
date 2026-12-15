@@ -12,8 +12,8 @@ from .local_assignment import pack_targets
 from .local_masks import expand_roi_boxes, sample_instance_rois, sample_rois
 
 
-def aligned_ciou(boxes1: torch.Tensor, boxes2: torch.Tensor, eps: float = 1e-7):
-    """Elementwise Complete IoU (CIoU) and standard IoU for aligned [N, 4] xyxy boxes."""
+def _aligned_iou_terms(boxes1: torch.Tensor, boxes2: torch.Tensor, eps: float = 1e-7):
+    """Compute just the overlap and side lengths needed before CIoU penalties."""
     x1 = torch.maximum(boxes1[:, 0], boxes2[:, 0])
     y1 = torch.maximum(boxes1[:, 1], boxes2[:, 1])
     x2 = torch.minimum(boxes1[:, 2], boxes2[:, 2])
@@ -25,8 +25,12 @@ def aligned_ciou(boxes1: torch.Tensor, boxes2: torch.Tensor, eps: float = 1e-7):
     w2 = (boxes2[:, 2] - boxes2[:, 0]).clamp(min=eps)
     h2 = (boxes2[:, 3] - boxes2[:, 1]).clamp(min=eps)
     union = w1 * h1 + w2 * h2 - inter + eps
-    iou = inter / union
+    return inter / union, w1, h1, w2, h2
 
+
+def aligned_ciou(boxes1: torch.Tensor, boxes2: torch.Tensor, eps: float = 1e-7):
+    """Elementwise Complete IoU (CIoU) and standard IoU for aligned [N, 4] xyxy boxes."""
+    iou, w1, h1, w2, h2 = _aligned_iou_terms(boxes1, boxes2, eps)
     cx1 = 0.5 * (boxes1[:, 0] + boxes1[:, 2])
     cy1 = 0.5 * (boxes1[:, 1] + boxes1[:, 3])
     cx2 = 0.5 * (boxes2[:, 0] + boxes2[:, 2])
@@ -179,7 +183,7 @@ def assign_next(
     ib = flat.div(count, rounding_mode="floor")
 
     chosen_metric = metric[matched, loc]
-    _, chosen_raw_iou = aligned_ciou(boxes[matched].float(), prediction["boxes"][ib, loc].float())
+    chosen_raw_iou = _aligned_iou_terms(boxes[matched].float(), prediction["boxes"][ib, loc].float())[0]
     chosen_iou = torch.maximum(chosen_raw_iou, overlap[matched, loc].clamp(min=0.0, max=1.0))
 
     peak = torch.full((len(boxes),), -float("inf"), device=device)
@@ -246,10 +250,10 @@ def _assign_next_gk(
     ib_gk = batch[:, None].expand_as(selected)
     pred_boxes_gk = prediction["boxes"][ib_gk, selected].float()
     boxes_f = boxes.float()
-    _, raw_iou_gk = aligned_ciou(
+    raw_iou_gk = _aligned_iou_terms(
         boxes_f[:, None, :].expand_as(pred_boxes_gk).reshape(-1, 4),
         pred_boxes_gk.reshape(-1, 4),
-    )
+    )[0]
     raw_iou_gk = raw_iou_gk.view(g_cnt, k_sel)
     ov_gk = overlap.gather(1, selected).clamp(min=0.0, max=1.0)
     chosen_iou_gk = torch.where(win_gk, torch.maximum(raw_iou_gk, ov_gk), 0.0)
