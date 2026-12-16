@@ -151,9 +151,9 @@ COCO val2017 at 640 × 640. We used PyTorch v5 for `sparrow` and v4 for the othe
 
 [Model card](MODEL_CARD.md) · [All release files](https://github.com/Solenvo/sparrow/releases/tag/v1.0.3) · [SHA-256 checksums](weights/SHA256SUMS.txt)
 
-<h2 id="workflows">Train and export</h2>
+<h2 id="workflows">Train Sparrow</h2>
 
-[Fine-tune a model in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/02_custom_dataset_finetuning.ipynb) · [Build a standalone ONNX bundle](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/03_fast_export_cpu_gpu.ipynb)
+[Train on your own images](https://sparrow.solenvo.com/docs/training/) · [Try it in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/02_custom_dataset_finetuning.ipynb) · [Reproduce the COCO models](reproduce/README.md)
 
 Use a [YOLO, COCO, Pascal VOC or LabelMe dataset](CUSTOM_DATA.md). For COCO scoring and ONNX export, run `pip install "sparrow-vision[coco,export]"`.
 
@@ -168,8 +168,11 @@ metrics = model.val(data=data, protocol="coco")
 model.export(format="onnx")
 ```
 
-Training reloads the best checkpoint automatically. Use `task="detect"` to train on boxes alone.
-Open `results.html` during training to inspect the curves. [Checkpoints and resume instructions](CUSTOM_DATA.md#training-progress-and-checkpoints)
+Open `results.html` in the run directory to follow training. Sparrow reloads the best checkpoint when training finishes. Use `task="detect"` for boxes alone or `Sparrow("sparrow", pretrained=False)` to start from random weights.
+
+[Checkpoints and resume instructions](CUSTOM_DATA.md#training-progress-and-checkpoints) · [Export an ONNX bundle in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/03_fast_export_cpu_gpu.ipynb)
+
+**How we trained the release.** The [160-epoch Sparrow recipe](reproduce/README.md#train-sparrow) uses the original 16.39M teacher. [Sparrow-Scratch and Sparrow-L](reproduce/README.md#train-from-scratch) start from random weights and use only human COCO labels.
 
 ### Common tasks
 

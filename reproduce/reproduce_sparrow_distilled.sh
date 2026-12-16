@@ -4,20 +4,34 @@
 #   weights/sparrow-l1-historical.pt (preset key: `sparrow-l1-historical`, also archived at
 #   `runs/sparrow-next-cycle5-family-apache/official_sparrow_large_apache_champion.pt`,
 #   SHA-256: d258d35b177f94191460052c50243fc5be6b528f0943bebb3fff2bc94629ea8f)
-# By default, arg 2 uses the pure-scratch 13.67M `weights/sparrow-l.pt` teacher; pass `sparrow-l1-historical`
-# (or `weights/sparrow-l1-historical.pt`) as arg 2 to run with the exact historical teacher checkpoint.
+# Pass sparrow-l or a local checkpoint as argument 2 to experiment with another teacher.
 set -euo pipefail
 
 COCO_YAML="${1:-data/coco-full/dataset.yaml}"
-TEACHER_PT="${2:-weights/sparrow-l.pt}"
+TEACHER_PT="${2:-sparrow-l1-historical}"
 OUT_ROOT="${3:-runs/reproduce_sparrow_distilled}"
 STAGE1="${OUT_ROOT}/stage1_s2_birth_kd128"
 STAGE2="${OUT_ROOT}/stage2_s2_fliptta_settle12"
 mkdir -p "${STAGE1}" "${STAGE2}"
 
+# Pin the architecture and loader settings recorded in both S2 run manifests.
+COMMON_FLAGS=(
+  --arch-preset s2
+  --resume-stage
+  --vernier-align 48
+  --box-proto-coef 64
+  --proto-p5
+  --gs-bleed
+  --dual-silu-coef
+  --detach-aux-proto
+  --const-proto
+  --workers "${SPARROW_WORKERS:-16}"
+  --threads 16
+)
+
 # Stage 1: 140-epoch homologous knowledge distillation on COCO train2017 (118,287 images)
 python3 -u reproduce/train_coco_full.py \
-  --arch-preset s2 \
+  "${COMMON_FLAGS[@]}" \
   --data "${COCO_YAML}" \
   --output "${STAGE1}" \
   --epochs 140 \
@@ -28,7 +42,6 @@ python3 -u reproduce/train_coco_full.py \
   --lr-floor 0.03 \
   --warmup-epochs 3.0 \
   --amp-dtype fp16 \
-  --workers 16 \
   --seed 20261118 \
   --compile \
   --compile-teachers \
@@ -80,7 +93,7 @@ python3 -u reproduce/train_coco_full.py \
 
 # Stage 2: 20-epoch low-mosaic + clean full-frame Flip-TTA homologous KD settlement
 python3 -u reproduce/train_coco_full.py \
-  --arch-preset s2 \
+  "${COMMON_FLAGS[@]}" \
   --data "${COCO_YAML}" \
   --output "${STAGE2}" \
   --weights "${STAGE1}/best.pt" \
@@ -94,7 +107,6 @@ python3 -u reproduce/train_coco_full.py \
   --lr-floor 0.08 \
   --warmup-epochs 0.0 \
   --amp-dtype fp16 \
-  --workers 16 \
   --seed 20261119 \
   --compile \
   --compile-teachers \
@@ -151,6 +163,7 @@ python3 -u reproduce/select_swa_coco.py \
   --extra-candidate s1_best "${STAGE1}/best.pt" \
   --extra-candidate s1_final "${STAGE1}/final.pt" \
   --val2017-yaml "${COCO_YAML}" \
+  --candidate-plan runs/sparrow-next-s2-max-ceiling-apache/official_sparrow_s2_apache_champion.selection.json \
   --scorer v4 \
   --expected-deployed-params 2717004 \
   --output "${OUT_ROOT}/sparrow_distilled_champion.pt"

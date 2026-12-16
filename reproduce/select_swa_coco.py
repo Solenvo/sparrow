@@ -1,13 +1,4 @@
-"""Lean Multi-Stage Plain Checkpoint + SWA Selector (with unbiased val2017 referee when available).
-
-Follows the Cycle 5 audit optimizations:
-  - Scores ~14-16 clean plain checkpoints, simple tail SWA averages, and 2 Stage1-Stage2 midpoint bridges
-    instead of 100-270 combinatorial simplex/soup blends (saves ~2 hours per selection stage at zero AP cost).
-  - Defaults to single-grid 640 selection (off-grid 576/704 optional via --grid-sizes).
-  - When --val2017-yaml is provided, uses real human val2017 (unseen by both Stage 1 and Stage 2) as an
-    unbiased referee between Stage 1 and Stage 2 instead of pseudo-labeled unseen2k or Stage-1-memorized val2k,
-    followed by official pycocotools v4 + v2 confirmation on both the winner and Stage-1 anchor.
-"""
+"""Select a checkpoint or weight average on the supplied validation split."""
 
 from __future__ import annotations
 
@@ -171,7 +162,7 @@ def _recalibrate_bn_train_letterbox(
     return m_recal.eval().cpu()
 
 
-def main():
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(__doc__)
     ap.add_argument("--stage-dir", "--run-dir", dest="stage_dir", type=Path, required=True)
     ap.add_argument("--val2k-images", type=Path, default=None, help="Primary unseen selection images")
@@ -186,7 +177,11 @@ def main():
         dest="val2017_yaml",
         type=Path,
         default=None,
-        help="COCO val2017 dataset YAML (unbiased human referee when present)",
+        help="COCO dataset YAML whose validation split is used for model selection",
+    )
+    ap.add_argument(
+        "--candidate-plan", type=Path,
+        help="Use only candidate names from a previous selection JSON. All scores are recomputed.",
     )
     ap.add_argument("--extra-candidate", nargs=2, action="append", default=[], metavar=("NAME", "PATH"))
     ap.add_argument("--scorer", default="v4")
@@ -209,6 +204,11 @@ def main():
         action="store_true",
         help="Opt into unrestricted pickle loading (`weights_only=False`) for trusted legacy checkpoints only",
     )
+    return ap
+
+
+def main():
+    ap = build_parser()
     args = ap.parse_args()
     if args.val2017_yaml is None and (args.val2k_images is None or args.val2k_annotations is None):
         ap.error("Provide either --val2017-yaml/--data or both --val2k-images and --val2k-annotations")
@@ -237,10 +237,21 @@ def main():
     if args.expected_deployed_params > 0 and dep_params != args.expected_deployed_params:
         raise ValueError(f"Expected {args.expected_deployed_params} deployed parameters, got {dep_params}")
 
+    planned = None
+    if args.candidate_plan:
+        record = json.loads(args.candidate_plan.read_text(encoding="utf-8"))
+        if record["deployed_parameters"] != dep_params:
+            ap.error("The candidate plan is for a different model size")
+        planned = {row["candidate"] for row in record["candidates"]}
+        if "final_ema" not in planned:
+            ap.error("The candidate plan must include final_ema")
+
     candidates: list[tuple[str, SparrowNext]] = []
     extra_anchor_names: list[str] = []
 
     def _add_candidate(name: str, model_obj: SparrowNext) -> bool:
+        if planned is not None and name not in planned:
+            return False
         model_obj.canonicalize_scaffolds()
         if not _is_duplicate_model(model_obj, candidates):
             candidates.append((name, model_obj))
@@ -296,8 +307,12 @@ def main():
             return snap_cache[sp]
 
         # Keep ep1 anchor + all close-aug EMA snapshots (last 6) + ep1/last-3 slow EMA snapshots
-        keep_ema = list(dict.fromkeys([*ema_snaps[:1], *ema_snaps[-6:]]))
-        keep_slow = list(dict.fromkeys([*slow_snaps[:1], *slow_snaps[-3:]]))
+        if planned is None:
+            keep_ema = list(dict.fromkeys([*ema_snaps[:1], *ema_snaps[-6:]]))
+            keep_slow = list(dict.fromkeys([*slow_snaps[:1], *slow_snaps[-3:]]))
+        else:
+            keep_ema = [sp for sp in ema_snaps if sp.stem in planned]
+            keep_slow = [sp for sp in slow_snaps if sp.stem in planned]
         for sp in keep_ema:
             _add_candidate(sp.stem, copy.deepcopy(_load_snap_canonical(sp)))
         for sp in keep_slow:
@@ -367,7 +382,7 @@ def main():
         if train_img_dir is not None and train_img_dir.exists():
             cand_lookup = dict(candidates)
             for swa_src in ("swa_last_6_ema", "swa_last_4_ema", "swa_2ema_1slow"):
-                if swa_src in cand_lookup:
+                if swa_src in cand_lookup and (planned is None or f"{swa_src}_bnrecal" in planned):
                     m_rec = _recalibrate_bn_train_letterbox(cand_lookup[swa_src], train_img_dir, device)
                     if m_rec is not None:
                         _add_candidate(f"{swa_src}_bnrecal", m_rec)
@@ -389,7 +404,11 @@ def main():
                     workers=args.workers,
                 )
 
-    print(f"Evaluating {len(candidates)} lean candidates (skipped 100+ combinatorial soup search)...", flush=True)
+    if planned is not None:
+        missing = sorted(planned.difference(name for name, _ in candidates))
+        if missing:
+            print(f"Unavailable or duplicate candidates: {', '.join(missing)}", flush=True)
+    print(f"Evaluating {len(candidates)} candidates", flush=True)
 
     results_by_name: dict[str, dict] = {}
     models_by_name: dict[str, SparrowNext] = {}
@@ -568,6 +587,8 @@ def main():
         "deployed_parameters": dep_params,
         "candidates": all_rows,
     }
+    if planned is not None:
+        report["unavailable_or_duplicate_candidates"] = missing
 
     if use_val2017_referee and val2017_loader is not None:
         t_v = time.perf_counter()

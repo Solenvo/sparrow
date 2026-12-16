@@ -691,6 +691,7 @@ def test_flagship_selector_accepts_2717004_params_and_historical_teacher_staged(
         encoding="utf-8",
     )
     out_pt = tmp_path / "selected_s2.pt"
+    plan = repo_root / "runs/sparrow-next-s2-max-ceiling-apache/official_sparrow_s2_apache_champion.selection.json"
     proc = subprocess.run(
         [
             sys.executable,
@@ -705,6 +706,8 @@ def test_flagship_selector_accepts_2717004_params_and_historical_teacher_staged(
             "0",
             "--expected-deployed-params",
             "2717004",
+            "--candidate-plan",
+            str(plan),
             "--output",
             str(out_pt),
         ],
@@ -715,6 +718,8 @@ def test_flagship_selector_accepts_2717004_params_and_historical_teacher_staged(
     assert out_pt.is_file()
     sel_json = json.loads(out_pt.with_suffix(".selection.json").read_text(encoding="utf-8"))
     assert sel_json["deployed_parameters"] == 2717004
+    assert sel_json["winner"] == "final_ema"
+    assert len(sel_json["unavailable_or_duplicate_candidates"]) == 23
 
 
 def test_split_dataset_rerun_with_new_seed_eliminates_yolo_leakage(tmp_path: Path) -> None:

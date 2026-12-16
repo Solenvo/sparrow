@@ -10,7 +10,7 @@ mkdir -p "${STAGE1}" "${STAGE2}"
 
 # Phase 1: 160-Epoch Pure From-Scratch Training (seed=20261116, batch=128)
 python3 -u reproduce/train_coco_full.py \
-  --arch-preset small \
+  --resume-stage --arch-preset small \
   --weights "" \
   --data "${COCO_YAML}" \
   --output "${STAGE1}" \
@@ -21,7 +21,7 @@ python3 -u reproduce/train_coco_full.py \
   --lr 0.0016 \
   --lr-floor 0.015 \
   --warmup-epochs 3.0 \
-  --workers 16 \
+  --workers "${SPARROW_WORKERS:-16}" \
   --seed 20261116 \
   --compile \
   --val-every 2 \
@@ -64,7 +64,7 @@ python3 -u reproduce/train_coco_full.py \
 
 # Phase 2: 12-Epoch Full-Frame Clean Settlement (M=0.00, lr: 9.5e-5 -> 1.0e-5)
 python3 -u reproduce/train_coco_full.py \
-  --arch-preset small \
+  --resume-stage --arch-preset small \
   --weights "${STAGE1}/best.pt" \
   --data "${COCO_YAML}" \
   --output "${STAGE2}" \
@@ -75,7 +75,7 @@ python3 -u reproduce/train_coco_full.py \
   --lr 0.000095 \
   --lr-floor 0.105 \
   --warmup-epochs 0.5 \
-  --workers 16 \
+  --workers "${SPARROW_WORKERS:-16}" \
   --seed 20261117 \
   --compile \
   --val-every 1 \

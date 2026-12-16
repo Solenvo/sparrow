@@ -145,12 +145,15 @@ def _worker_init_single_thread(_wid: int) -> None:
     torch.set_num_threads(1)
 
 
-def main():
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(__doc__)
     parser.add_argument("--data", default="/dev/shm/coco-full/dataset.yaml")
     parser.add_argument("--output", required=True)
     parser.add_argument("--weights", default="", help="Optional initial Sparrow-Next checkpoint (e.g. pilot-8k best.pt)")
-    parser.add_argument("--resume", default="", help="Optional full state checkpoint (last_state.pt) to resume")
+    resume = parser.add_mutually_exclusive_group()
+    resume.add_argument("--resume", default="", help="Optional full state checkpoint (last_state.pt) to resume")
+    resume.add_argument("--resume-stage", action="store_true",
+                        help="Continue a matching recipe stage in --output or skip it if already complete")
     parser.add_argument("--epochs", type=int, default=60)
     parser.add_argument("--size", type=int, default=640)
     parser.add_argument("--batch", type=int, default=64)
@@ -383,9 +386,45 @@ def main():
                         help="Cleanly exit after completing this epoch while preserving the full --epochs cosine LR schedule (0 = run all epochs)")
     parser.add_argument("--no-early-every-val", action="store_true",
                         help="Use --val-every cadence during epochs 1..10 instead of validating every early epoch")
+    return parser
+
+
+def _resume_stage(args: argparse.Namespace) -> bool:
+    """Return True for a completed stage, otherwise set the checkpoint to continue."""
+    output = Path(args.output)
+    state = output / "last_state.pt"
+    final = output / "final.pt"
+    if not (state.exists() or final.exists()):
+        return False
+
+    # A changed teacher or schedule must never silently reuse a different run.
+    saved = json.loads((output / "run.json").read_text(encoding="utf-8"))["args"]
+    runtime = {"resume", "resume_stage", "workers", "threads", "log_interval", "stop_after_epoch"}
+    changed = sorted(k for k in saved.keys() - runtime if saved[k] != vars(args).get(k))
+    if changed:
+        raise ValueError(f"{output}: changed {', '.join(changed)}. Choose a new output directory.")
+    if final.is_file():
+        return True
+    args.resume = str(state)
+    return False
+
+
+def main():
+    parser = build_parser()
     args = parser.parse_args()
     if args.multi_scale and (args.multi_scale[0] % 32 or args.multi_scale[1] % 32 or args.multi_scale[0] > args.multi_scale[1]):
         parser.error("--multi-scale needs two multiples of 32 with LOW <= HIGH")
+    if args.resume and not Path(args.resume).is_file():
+        parser.error(f"Cannot resume from missing checkpoint: {args.resume}")
+    if args.resume_stage and _resume_stage(args):
+        print(f"Skipping completed stage {args.output}", flush=True)
+        return
+    if not args.resume:
+        for path in (args.init_criterion, args.init_slow_ema):
+            if path and not Path(path).is_file():
+                parser.error(f"Missing initialization checkpoint: {path}")
+    if not torch.cuda.is_available():
+        parser.error("The full COCO recipes require CUDA. For CPU fine-tuning, use 'sparrow train'.")
 
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
@@ -399,6 +438,14 @@ def main():
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+
+    _async_save_thread: threading.Thread | None = None
+
+    def _wait_async_save() -> None:
+        nonlocal _async_save_thread
+        if _async_save_thread is not None:
+            _async_save_thread.join()
+            _async_save_thread = None
 
     try:
         torch.set_num_threads(args.threads)
@@ -1018,14 +1065,6 @@ def main():
             gpu_name=torch.cuda.get_device_name(device), vram_total_mib=round(vram_gib * 1024, 1)
         )
 
-        _async_save_thread: threading.Thread | None = None
-
-        def _wait_async_save() -> None:
-            nonlocal _async_save_thread
-            if _async_save_thread is not None:
-                _async_save_thread.join()
-                _async_save_thread = None
-
         def _cpu_snapshot_tree(obj):
             if isinstance(obj, torch.Tensor):
                 return obj.detach().to(device="cpu", copy=True)
@@ -1189,7 +1228,8 @@ def main():
                         save_full_state(epoch - 1, force_sync=True)
                     _wait_async_save()
                     progress.update(force=True, phase="stopped", step=step)
-                    return
+                    # A recipe must not proceed to the next stage on a partial run.
+                    raise SystemExit(130)
                 order_hash.update(np.asarray([t["image_id"] for t in targets], dtype=np.int64).tobytes())
 
                 side = None
@@ -1198,7 +1238,7 @@ def main():
                     # box-relative mask targets need no change.
                     choices = range(args.multi_scale[0], args.multi_scale[1] + 1, 32)
                     side = choices[(args.seed * 7919 + step * 104729) % len(choices)]
-                images, targets = gpu_prepare_batch(images, targets, device, side=side)
+                images, targets = gpu_prepare_batch(images, targets, device, side=side, compile_photo=args.compile)
 
                 # Warmup for 1000 steps on warm weights, or 3 epochs / >=2000 steps from scratch (equilibrates AdamW beta2=0.999)
                 if args.weights or args.morph_from_small:
