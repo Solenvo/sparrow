@@ -17,6 +17,10 @@ import json
 import math
 import os
 from pathlib import Path
+import re
+import shutil
+import tempfile
+import urllib.error
 import urllib.request
 from typing import Any
 import warnings
@@ -150,7 +154,7 @@ HISTORICAL_MODEL_ALIASES: dict[str, str] = {
     "official_sparrow_large_apache_champion.pt": "sparrow-l1-historical",
 }
 
-DEFAULT_GITHUB_RELEASE_BASE = "https://github.com/Solenvo/sparrow/releases/download/v1.0.3"
+DEFAULT_GITHUB_RELEASE_BASE = "https://github.com/Solenvo/sparrow/releases/download/v1.0.4"
 DEFAULT_HF_RESOLVE_BASE = "https://huggingface.co/Solenvo/sparrow/resolve/main"
 
 
@@ -268,6 +272,54 @@ def _download_with_fallback(spec: ModelSpec, dest: Path, quiet: bool = False) ->
     )
 
 
+def pretrained_filenames(repo_name: str) -> tuple[str, ...]:
+    """Prefer standard exports, then a checkpoint named after the repository."""
+    names = ("model.safetensors", "sparrow.safetensors", f"{repo_name}.safetensors", "sparrow.pt", f"{repo_name}.pt")
+    return tuple(dict.fromkeys(names))
+
+
+def validate_checkpoint_filename(filename: str) -> None:
+    if not re.fullmatch(r"[\w.-]+\.(?:pt|safetensors)", filename, re.IGNORECASE):
+        raise ValueError("filename must be a .pt or .safetensors filename without a directory")
+
+
+def download_hub_checkpoint(repo_id: str, filename: str | None = None) -> Path:
+    """Resolve a single checkpoint, using the optional Hub client when installed."""
+    if not re.fullmatch(r"[\w][\w.-]*/[\w][\w.-]*", repo_id):
+        raise ValueError(f"Expected a Hugging Face repository ID like 'Solenvo/sparrow', got {repo_id!r}")
+    if filename is not None:
+        validate_checkpoint_filename(filename)
+    names = (filename,) if filename else pretrained_filenames(repo_id.split("/")[1])
+    try:
+        from huggingface_hub import hf_hub_download
+        from huggingface_hub.utils import EntryNotFoundError
+    except ImportError:
+        # The base install can fetch public checkpoints without a Hub client.
+        cache = default_cache_dir("hf_hub", repo_id.replace("/", "__"))
+        for name in names:
+            if (cache / name).is_file():
+                return cache / name
+        for name in names:
+            url = f"https://huggingface.co/{repo_id}/resolve/main/{name}"
+            req = urllib.request.Request(url, headers={"User-Agent": "sparrow-vision/1.0"})
+            try:
+                with urllib.request.urlopen(req, timeout=30) as resp, tempfile.TemporaryDirectory(dir=cache) as tmp:
+                    path = Path(tmp) / name
+                    with path.open("wb") as out:
+                        shutil.copyfileobj(resp, out)
+                    return path.replace(cache / name)
+            except urllib.error.HTTPError as exc:
+                if exc.code != 404:
+                    raise
+    else:
+        for name in names:
+            try:
+                return Path(hf_hub_download(repo_id=repo_id, filename=name))
+            except (EntryNotFoundError, FileNotFoundError):
+                continue
+    raise FileNotFoundError(f"No Sparrow checkpoint found in '{repo_id}'. Tried {', '.join(names)}.")
+
+
 def resolve_weights_path(
     model_or_path: str | Path,
     *,
@@ -312,6 +364,10 @@ def resolve_weights_path(
                                 f"SHA-256 checksum mismatch for cached official preset '{spec_cand.key}' at '{resolved}'. "
                                 "Delete the corrupted file to re-download, or pass `verify_hash=False` if intentional."
                             )
+            # Hub snapshots link to extensionless blobs. Keep the filename
+            # for format dispatch after checking the actual file above.
+            if p.suffix.lower() == ".safetensors":
+                return p.absolute()
             return resolved
         if p.suffix.lower() in (".pt", ".safetensors"):
             raise FileNotFoundError(f"Checkpoint file not found: {model_or_path}")

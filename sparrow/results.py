@@ -381,6 +381,45 @@ def _get_pill_sprite_bgr(
     return sprite_bgr, sprite_mask
 
 
+def _fiftyone_span(
+    start: float, length: float, size: int, offset: int, occupied: np.ndarray
+) -> tuple[float, float, int, int]:
+    """Return a normalized interval and the pixel bounds FiftyOne will render."""
+    end = start + length
+    if occupied.size:
+        start = min(start, (offset + int(occupied[0])) / size)
+        end = max(end, (offset + int(occupied[-1]) + 1) / size)
+    start = max(0.0, start)
+    length = min(1.0, end) - start
+    # FiftyOne truncates each endpoint. Keep a pixel boundary such as
+    # (29 / 100) * 100 from rounding down to 28 at the far edge.
+    if occupied.size and int((start + length) * size) <= offset + int(occupied[-1]):
+        length = min(1.0 - start, length + math.ulp(1.0))
+    return start, length, int(start * size), int((start + length) * size)
+
+
+def _fiftyone_mask(
+    crop: tuple[np.ndarray, int, int], box: list[float], w: int, h: int
+) -> tuple[list[float], np.ndarray | None]:
+    """Fit the visible foreground without expanding the box for empty ROI padding."""
+    mask, ox, oy = crop
+    mask = mask[max(0, -oy) : h - oy, max(0, -ox) : w - ox]
+    ox, oy = max(0, ox), max(0, oy)
+    xs = np.flatnonzero(mask.any(axis=0))
+    ys = np.flatnonzero(mask.any(axis=1))
+    x, width, left, right = _fiftyone_span(box[0], box[2], w, ox, xs)
+    y, height, top, bottom = _fiftyone_span(box[1], box[3], h, oy, ys)
+    if right <= left or bottom <= top:
+        return box, None
+    out = np.zeros((bottom - top, right - left), dtype=bool)
+    if xs.size:
+        x0, x1 = int(xs[0]), int(xs[-1]) + 1
+        y0, y1 = int(ys[0]), int(ys[-1]) + 1
+        dx, dy = ox - left, oy - top
+        out[dy + y0 : dy + y1, dx + x0 : dx + x1] = mask[y0:y1, x0:x1]
+    return [x, y, width, height], out
+
+
 def prediction_filename(source: str | None, index: int, used_stems: set[str]) -> str:
     """Reserve a distinct basename for each image, its JSON and its crops in a batch."""
     path = Path(source) if source and "://" not in source else Path(f"pred_{index:04d}.jpg")
@@ -617,24 +656,10 @@ class PredictionResult:
         for i in range(n):
             cid = int(self.boxes.cls[i])
             x1, y1, x2, y2 = [float(v) for v in self.boxes.xyxy[i]]
-            bx0 = max(0, min(w, int(round(x1))))
-            by0 = max(0, min(h, int(round(y1))))
-            bx1 = max(bx0, min(w, int(round(x2))))
-            by1 = max(by0, min(h, int(round(y2))))
             rel_box = [x1 / w, y1 / h, max(0.0, x2 - x1) / w, max(0.0, y2 - y1) / h]
             fo_mask = None
-            if crops is not None and bx1 > bx0 and by1 > by0:
-                m_sub, ox, oy = crops[i]
-                fo_mask = np.zeros((by1 - by0, bx1 - bx0), dtype=bool)
-                if m_sub.size > 0:
-                    ix0 = max(bx0, int(ox))
-                    iy0 = max(by0, int(oy))
-                    ix1 = min(bx1, int(ox) + m_sub.shape[1])
-                    iy1 = min(by1, int(oy) + m_sub.shape[0])
-                    if ix1 > ix0 and iy1 > iy0:
-                        fo_mask[iy0 - by0 : iy1 - by0, ix0 - bx0 : ix1 - bx0] = m_sub[
-                            iy0 - int(oy) : iy1 - int(oy), ix0 - int(ox) : ix1 - int(ox)
-                        ]
+            if crops is not None:
+                rel_box, fo_mask = _fiftyone_mask(crops[i], rel_box, w, h)
             kw: dict[str, Any] = {
                 "label": self.names.get(cid, f"class_{cid}"),
                 "bounding_box": rel_box,

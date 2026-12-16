@@ -82,7 +82,7 @@ def test_yolo_ergonomics_crops_anonymize_and_hub_exports(tmp_path: Path) -> None
     b_a, _, l_a, _ = filter_raw_detections(raw_b, raw_s, raw_l, None, allowed_classes={0, 2}, agnostic_nms=True, iou=0.50)
     assert len(b_a) == 1 and int(l_a[0]) == 0
 
-    # 4. CSV, DataFrame, Label Studio, CVAT XML & Mocked FiftyOne
+    # 4. CSV, DataFrame, Label Studio & CVAT XML
     csv_text = res.to_csv()
     assert "class,name,confidence" in csv_text and "person" in csv_text and "car" in csv_text
     try:
@@ -97,39 +97,6 @@ def test_yolo_ergonomics_crops_anonymize_and_hub_exports(tmp_path: Path) -> None
     assert isinstance(ls, dict) and len(ls["result"]) >= 3
     cvat = res.to_cvat_xml()
     assert "<image " in cvat and 'label="person"' in cvat and "<polygon " in cvat
-
-    fake_fo = types.ModuleType("fiftyone")
-    fake_fo.__path__ = []  # type: ignore[attr-defined]
-    fake_fo_core = types.ModuleType("fiftyone.core")
-    fake_fo_core.__path__ = []  # type: ignore[attr-defined]
-    fake_fo_labels = types.ModuleType("fiftyone.core.labels")
-
-    class _FakeDetection:
-        def __init__(self, **kw):
-            self.kw = kw
-
-    class _FakeDetections:
-        def __init__(self, detections):
-            self.detections = detections
-
-    fake_fo_labels.Detection = _FakeDetection  # type: ignore[attr-defined]
-    fake_fo_labels.Detections = _FakeDetections  # type: ignore[attr-defined]
-    fake_fo.core = fake_fo_core  # type: ignore[attr-defined]
-    fake_fo_core.labels = fake_fo_labels  # type: ignore[attr-defined]
-    old_mods = {k: sys.modules.get(k) for k in ("fiftyone", "fiftyone.core", "fiftyone.core.labels")}
-    sys.modules["fiftyone"] = fake_fo
-    sys.modules["fiftyone.core"] = fake_fo_core
-    sys.modules["fiftyone.core.labels"] = fake_fo_labels
-    try:
-        fo_dets = res.to_fiftyone()
-        assert len(fo_dets.detections) == 3
-        assert fo_dets.detections[0].kw["label"] == "person"
-    finally:
-        for k, prev in old_mods.items():
-            if prev is None:
-                sys.modules.pop(k, None)
-            else:
-                sys.modules[k] = prev
 
     # 5. RGBA mask cutouts & save_dir crops
     crop_dir = tmp_path / "crops"
@@ -152,6 +119,52 @@ def test_yolo_ergonomics_crops_anonymize_and_hub_exports(tmp_path: Path) -> None
     assert np.array_equal(blurred[0:20, 0:20], checker[0:20, 0:20])
     pix = np.asarray(res.anonymize(mode="pixelate"))
     assert not np.array_equal(pix[45:115, 55:125], checker[45:115, 55:125])
+
+
+@pytest.mark.parametrize("dense", [False, True])
+def test_fiftyone_pixel_alignment(monkeypatch, dense):
+    labels = types.SimpleNamespace(Detection=types.SimpleNamespace, Detections=types.SimpleNamespace)
+    core = types.SimpleNamespace(labels=labels)
+    monkeypatch.setitem(sys.modules, "fiftyone", types.SimpleNamespace(core=core))
+    monkeypatch.setitem(sys.modules, "fiftyone.core", core)
+    monkeypatch.setitem(sys.modules, "fiftyone.core.labels", labels)
+
+    h, w = 61, 100
+    boxes = Boxes(
+        [[8.9, 7.8, 24.2, 20.1], [4.8, 3.9, 31.7, 24.5], [90, 51, 100, 61]],
+        [0.9, 0.8, 0.7], [0, 0, 0], (h, w), id=[10, 20, 30],
+    )
+    expected = np.zeros((3, h, w), dtype=bool)
+    expected[0, 6:23, 3:29] = True  # 29 / 100 * 100 rounds just below 29
+    expected[0, 10:17, 7:21] = False
+    expected[1, 5, 6] = expected[1, 23, 28] = True
+    crops = [
+        RoiMask(-2, -1, np.pad(expected[0, :30, :36], ((1, 0), (2, 0))), (w, h)),
+        RoiMask(2, 2, expected[1, 2:30, 2:37], (w, h)),
+        RoiMask(90, 51, np.zeros((15, 15), dtype=bool), (w, h)),
+    ]
+    masks = Masks(expected if dense else crops, (h, w))
+    res = PredictionResult(boxes, masks, {0: "person"}, (h, w))
+    dets = res.to_fiftyone().detections
+    assert len(dets) == 3
+    if not dense:
+        assert masks._dense is None
+    for i, det in enumerate(dets):
+        assert det.label == "person" and det.index == int(boxes.id[i])
+        assert det.confidence == pytest.approx(boxes.conf[i])
+        # FiftyOne renders a crop by truncating the two endpoints independently.
+        x, y, bw, bh = det.bounding_box
+        x1, y1, x2, y2 = int(x * w), int(y * h), int((x + bw) * w), int((y + bh) * h)
+        assert det.mask.shape == (y2 - y1, x2 - x1)
+        frame = np.zeros((h, w), dtype=bool)
+        frame[y1:y2, x1:x2] = det.mask
+        np.testing.assert_array_equal(frame, expected[i])
+    assert dets[0].bounding_box == pytest.approx([3 / w, 6 / h, 26 / w, 17 / h])
+    assert dets[1].bounding_box == pytest.approx([4.8 / w, 3.9 / h, 26.9 / w, 20.6 / h])
+    res.masks = None
+    box_only = res.to_fiftyone().detections[0]
+    assert not hasattr(box_only, "mask")
+    assert box_only.bounding_box == pytest.approx([8.9 / w, 7.8 / h, 15.3 / w, 12.3 / h])
 
 
 def test_hubconf_and_huggingface_pretrained_roundtrip(tmp_path: Path) -> None:

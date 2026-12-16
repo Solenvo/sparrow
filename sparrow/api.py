@@ -22,7 +22,15 @@ from ._video_urls import youtube_video_id
 from .backends import AdaptiveInferenceEngine, align_imgsz, doctor_report
 from .datasets import IMAGE_EXTS, audit_dataset, resolve_dataset, split_dataset
 from .evaluator import evaluate_split, infer_pil_advanced
-from .hub import COCO80_CATEGORY_IDS, COCO80_NAMES, MODEL_REGISTRY, load_sparrow_model
+from .hub import (
+    COCO80_CATEGORY_IDS,
+    COCO80_NAMES,
+    MODEL_REGISTRY,
+    download_hub_checkpoint,
+    load_sparrow_model,
+    pretrained_filenames,
+    validate_checkpoint_filename,
+)
 from .onnx_hyper_export import SparrowFlipOnnxModel, SparrowHyperOnnxModel, SparrowNpuOnnxModel
 from .onnx_runtime import (
     OnnxInferenceBackend,
@@ -148,7 +156,7 @@ class Sparrow:
         suffix = p_cand.suffix.lower()
         is_ov_dir = p_cand.is_dir() and any(p_cand.glob("*.xml"))
         if p_cand.is_dir() and not is_ov_dir:
-            for hf_name in ("model.safetensors", "sparrow.safetensors", "sparrow.pt", "best.pt"):
+            for hf_name in (*pretrained_filenames(p_cand.name), "best.pt"):
                 cand_f = p_cand / hf_name
                 if cand_f.is_file():
                     model = cand_f
@@ -1285,46 +1293,27 @@ class Sparrow:
         return out_dir.resolve()
 
     @classmethod
-    def from_pretrained(cls, pretrained_model_name_or_path: str | Path, **kwargs: Any) -> "Sparrow":
-        """Load a Sparrow model from a local `save_pretrained` directory, preset name, or Hugging Face Hub repo ID."""
-        from .utils import default_cache_dir
+    def from_pretrained(
+        cls, pretrained_model_name_or_path: str | Path, *, filename: str | None = None, **kwargs: Any
+    ) -> "Sparrow":
+        """Load a preset, local checkpoint, saved directory, or Hugging Face Hub repository.
 
+        Use `filename` to select a specific .pt or .safetensors file in a directory or repository.
+        """
         p = Path(pretrained_model_name_or_path).expanduser()
-        if p.exists():
-            return cls(p, **kwargs)
         spec_s = str(pretrained_model_name_or_path).strip()
-        if "/" not in spec_s or spec_s.lower() in MODEL_REGISTRY:
-            return cls(spec_s, **kwargs)
+        if p.exists() or "/" not in spec_s or spec_s.lower() in MODEL_REGISTRY:
+            if filename is not None:
+                validate_checkpoint_filename(filename)
+                if not p.is_dir():
+                    raise ValueError("filename requires a local directory or a Hugging Face repository ID")
+                p = p / filename
+                if not p.is_file():
+                    raise FileNotFoundError(p)
+            return cls(p if p.exists() else spec_s, **kwargs)
 
-        # Remote Hugging Face Hub repo ID (`org/repo`)
-        try:
-            from huggingface_hub import hf_hub_download  # type: ignore
-
-            for fname in ("model.safetensors", "sparrow.safetensors", "sparrow.pt"):
-                try:
-                    local_f = hf_hub_download(repo_id=spec_s, filename=fname)
-                    return cls(local_f, **kwargs)
-                except Exception:
-                    continue
-        except ImportError:
-            pass
-
-        cache_dir = default_cache_dir("hf_hub", spec_s.replace("/", "__"))
-        for fname in ("model.safetensors", "sparrow.pt"):
-            url = f"https://huggingface.co/{spec_s.strip('/')}/resolve/main/{fname}"
-            dest = cache_dir / fname
-            if dest.is_file():
-                return cls(dest, **kwargs)
-            try:
-                req = urllib.request.Request(url, headers={"User-Agent": "sparrow-vision/1.0"})
-                with urllib.request.urlopen(req, timeout=30) as resp:
-                    dest.write_bytes(resp.read())
-                return cls(dest, **kwargs)
-            except Exception:
-                dest.unlink(missing_ok=True)
-        raise FileNotFoundError(
-            f"Could not resolve Hugging Face repository or local directory '{pretrained_model_name_or_path}'."
-        )
+        checkpoint = download_hub_checkpoint(spec_s, filename)
+        return cls(checkpoint, **kwargs)
 
     @staticmethod
     def split_data(source: str | Path, output_dir: str | Path | None = None, **kwargs) -> Path:

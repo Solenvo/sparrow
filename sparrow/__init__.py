@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-__version__ = "1.0.3"
+__version__ = "1.0.4"
 __all__ = [
     "Sparrow",
     "SparrowTracker",

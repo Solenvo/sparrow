@@ -28,6 +28,19 @@ for item in result.crops(mask_cutout=True, save_dir="cutouts"):
 
 The default model has 2.72 million parameters and recognizes 80 COCO classes. Use `Sparrow("sparrow-l")` for the larger model or `Sparrow("sparrow-scratch")` for the compact model trained without distillation. See the [model card](https://github.com/Solenvo/sparrow/blob/main/MODEL_CARD.md) for accuracy, deployment settings and limitations.
 
+## Load a model from Hugging Face
+
+The [COCO model](https://huggingface.co/Solenvo/sparrow) returns boxes and masks. The [road damage detector](https://huggingface.co/Solenvo/sparrow-rdd2022) draws boxes around cracks and potholes.
+
+```python
+from sparrow import Sparrow
+
+roads = Sparrow.from_pretrained("Solenvo/sparrow-rdd2022")
+roads("road.jpg")[0].save("detections.jpg")
+```
+
+With FiftyOne installed, use `result.to_fiftyone()` to export detections. If a mask extends beyond its predicted box, Sparrow expands the exported box to keep the full outline.
+
 ## Train and resume
 
 Use a dataset with training and validation splits. The terminal prints the path to `results.html` when training starts. Open it in your browser to follow the loss and validation curves as each epoch finishes.
@@ -36,7 +49,7 @@ Use a dataset with training and validation splits. The terminal prints the path 
 sparrow train --data dataset.yaml --epochs 30 --output runs/train/first
 ```
 
-If you stop early, run `sparrow train --data dataset.yaml --output runs/train/first --resume`. Sparrow repeats the unfinished epoch. [Checkpoint guide](https://github.com/Solenvo/sparrow/blob/v1.0.3/CUSTOM_DATA.md#training-progress-and-checkpoints) · [Try training in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/02_custom_dataset_finetuning.ipynb)
+If you stop early, run `sparrow train --data dataset.yaml --output runs/train/first --resume`. Sparrow repeats the unfinished epoch. [Checkpoint guide](https://github.com/Solenvo/sparrow/blob/v1.0.4/CUSTOM_DATA.md#training-progress-and-checkpoints) · [Try training in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/02_custom_dataset_finetuning.ipynb)
 
 ## Optional packages
 

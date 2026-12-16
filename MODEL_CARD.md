@@ -40,9 +40,11 @@ Choose `sparrow-l` for higher accuracy or `sparrow-scratch` to evaluate a compac
 
 ---
 
-## Sparrow 1.0.3
+## Sparrow 1.0.4
 
-Sparrow can prepare the next batch while the GPU trains and reuse decoded images within the RAM cache budget. [Upgrade the Python package](https://pypi.org/project/sparrow-vision/) to use the faster trainer. All four pretrained checkpoints are unchanged.
+You can now load the [road damage detector](https://huggingface.co/Solenvo/sparrow-rdd2022) with `Sparrow.from_pretrained("Solenvo/sparrow-rdd2022")`. When several checkpoints share a repository, use `filename` to choose one. For example, `Sparrow.from_pretrained("Solenvo/sparrow", filename="sparrow-l.pt")` loads Sparrow-L.
+
+The FiftyOne export now keeps mask pixels that extend beyond the predicted box. The fix is in the [Python package](https://pypi.org/project/sparrow-vision/). All four pretrained checkpoints are unchanged.
 
 - **Training.** Open `results.html` in the run folder to inspect the curves. Continue with `resume=True` and the same `output_dir`. [Try fine-tuning in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/02_custom_dataset_finetuning.ipynb).
 - **Export.** If you created a boxes-only ONNX graph with 1.0.0, export it again from the same checkpoint to include score refinement. [Export guide](https://github.com/Solenvo/sparrow/blob/main/DEPLOYMENT.md).
