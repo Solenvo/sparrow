@@ -24,7 +24,7 @@ jobs:
             python-version: "3.12"
           - os: ubuntu-latest
             python-version: "3.13"
-          - os: macos-latest
+          - os: macos-15
             python-version: "3.12"
           - os: windows-latest
             python-version: "3.11"
