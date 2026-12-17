@@ -58,22 +58,40 @@ def verify(model, path, shape, dense):
         peak = float(scores.max(initial=0))
         ml_peak = float(probabilities.max(initial=0))
         check = {"torch": peak, "coreml": ml_peak}
-        if abs(peak - ml_peak) > 0.06:
-            raise ValueError(f"{path.stem} on {scene} differs in peak person confidence {check}")
+
         if peak >= 0.25:
             # Ties can change anchor order with half precision.
             similar = actual[probabilities >= peak - 0.06]
             check["best_iou"] = float(iou(similar, expected[scores.argmax()]).max(initial=0))
-            if check["best_iou"] < 0.90:
-                raise ValueError(f"{path.stem} on {scene} misplaced the leading person {check}")
+
         if dense:
-            check["max_score_error"] = float(np.abs(probabilities - scores).max())
-            if check["max_score_error"] > 0.08:
-                raise ValueError(f"{path.stem} on {scene} has an unexpected score error {check}")
+            error = np.abs(probabilities - scores)
+            check["mean_score_error"] = float(error.mean())
+            check["p99_score_error"] = float(np.quantile(error, 0.99))
+            check["max_score_error"] = float(error.max())
+            check["largest_change"] = [
+                int(error.argmax()),
+                float(scores[error.argmax()]),
+                float(probabilities[error.argmax()]),
+            ]
         checks[scene] = check
-    if "best_iou" not in checks["skate"]:
-        raise ValueError("Expected a visible skater in the reference image")
+        print(path.stem, scene, check, flush=True)
     return checks
+
+
+def check_results(results):
+    failures = []
+    for model, scenes in results.items():
+        for scene, check in scenes.items():
+            if (
+                abs(check["torch"] - check["coreml"]) > 0.06
+                or check.get("best_iou", 1) < 0.90
+                or (scene == "skate" and "best_iou" not in check)
+                or check.get("max_score_error", 0) > 0.08
+            ):
+                failures.append(f"{model} on {scene}")
+    if failures:
+        raise ValueError("Check parity.json for " + ", ".join(failures))
 
 
 def main():
@@ -82,6 +100,7 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("apple/Models"))
     parser.add_argument("--verify", action="store_true", help="Run the exported models on macOS")
     parser.add_argument("--shapes", choices=list(SHAPES), nargs="+", default=list(SHAPES))
+    parser.add_argument("--fp32", action="store_true", help="Export reference graphs with float32 compute")
     args = parser.parse_args()
     sp = Sparrow(args.weights, backend="pytorch", device="cpu")
     if sp.names[0] != "person" or sp.category_ids[0] != 1:
@@ -96,7 +115,7 @@ def main():
                 format="coreml",
                 output=args.output / f"{name}.mlpackage",
                 imgsz=shape,
-                half=True,
+                half=not args.fp32,
                 masks=False,
                 coreml_input="image",
                 npu=dense,
@@ -104,8 +123,9 @@ def main():
             )
             if args.verify:
                 results[name] = verify(sp.engine.raw_deployed_cpu, package, shape, dense)
-                print(name, results[name], flush=True)
                 (args.output / "parity.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+
+    check_results(results)
 
 
 if __name__ == "__main__":
