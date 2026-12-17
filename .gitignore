@@ -103,3 +103,10 @@ weights/*
 build/
 dist/
 :memory:.ses
+
+# Apple builds
+apple/.build/
+apple/Models/
+apple/*.xcodeproj/
+apple/DerivedData/
+apple/Resources/

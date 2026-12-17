@@ -832,6 +832,8 @@ class Sparrow:
         dynamic: bool = False,
         npu: bool = False,
         tta: bool = False,
+        coreml_input: str = "tensor",
+        coreml_class: str | None = None,
         vernier_per_level: int | tuple[int, int, int] | list[int] | None = None,
         solver_top_k: int | None = None,
         data: str | Path | None = None,
@@ -850,6 +852,13 @@ class Sparrow:
         inc_masks = (self.task == "segment") if masks is None else bool(masks)
         eff_task = "segment" if inc_masks else "detect"
         fmt = format.strip().lower()
+        if fmt in ("coreml", "mlpackage"):
+            if coreml_input not in ("tensor", "image"):
+                raise ValueError("coreml_input must be 'tensor' or 'image'.")
+            if dynamic:
+                raise ValueError("Core ML uses a fixed input size and a batch of one.")
+        elif coreml_input != "tensor" or coreml_class is not None:
+            raise ValueError("coreml_input and coreml_class require format='coreml'.")
         if output is not None and Path(output).is_file():
             src = Path(str(self.metadata.get("source", "")))
             if src.is_file() and Path(output).samefile(src):
@@ -869,7 +878,7 @@ class Sparrow:
         if use_npu:
             warnings.warn(
                 "The pure-convolution NPU graph skips box and score refinement. Validate confidence thresholds "
-                "on your own validation split. For the refined predictions use format='onnx'.",
+                "on your own validation split. For refined predictions use the default ONNX or Core ML graph.",
                 stacklevel=2,
             )
         eff_max_det = (max(int(max_det), 1000) if int(max_det) == 640 else int(max_det)) if use_tta else int(max_det)
@@ -1038,41 +1047,16 @@ class Sparrow:
             return out_p.resolve()
 
         if fmt in ("coreml", "mlpackage"):
-            try:
-                import coremltools as ct  # type: ignore
-            except ImportError as exc:
-                raise ImportError("CoreML export requires `coremltools`. Install via: `pip install coremltools`") from exc
-            out_p = Path(output) if output else Path(f"{base_stem}.mlpackage")
-            out_p.parent.mkdir(parents=True, exist_ok=True)
-            wrapper = (
-                SparrowFlipOnnxModel(
-                    self.engine.raw_deployed_cpu,
-                    size=(in_h, in_w),
-                    max_detections=eff_max_det,
-                    include_masks=inc_masks,
-                ).eval()
-                if use_tta
-                else SparrowHyperOnnxModel(
-                    self.engine.raw_deployed_cpu,
-                    size=(in_h, in_w),
-                    max_detections=eff_max_det,
-                    vernier_per_level=vernier_per_level,
-                    solver_top_k=solver_top_k,
-                    include_masks=inc_masks,
-                ).eval()
+            from .coreml import export_coreml
+
+            return export_coreml(
+                self.engine.raw_deployed_cpu,
+                Path(output) if output else Path(f"{base_stem}.mlpackage"),
+                size=(in_h, in_w), metadata=export_meta,
+                image_input=coreml_input == "image", class_name=coreml_class,
+                half=half, dense=use_npu, flip=use_tta,
+                vernier_per_level=vernier_per_level, solver_top_k=solver_top_k,
             )
-            with warnings.catch_warnings():
-                warnings.filterwarnings("ignore", category=torch.jit.TracerWarning)
-                traced = torch.jit.trace(wrapper, torch.zeros((1, 3, in_h, in_w), dtype=torch.float32))
-            prec = ct.precision.FLOAT16 if half else ct.precision.FLOAT32
-            mlmodel = ct.convert(
-                traced,
-                inputs=[ct.TensorType(name="images", shape=(1, 3, in_h, in_w))],
-                compute_precision=prec,
-            )
-            mlmodel.save(str(out_p))
-            write_json(export_meta, out_p.parent / "sparrow_metadata.json")
-            return out_p.resolve()
 
         if fmt in ("deployed", "pt", "deployed-pt"):
             out_p = Path(output) if output else Path(f"{base_stem}_deployed.pt")

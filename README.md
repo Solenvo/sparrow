@@ -50,6 +50,8 @@ cutouts = result.crops(
 
 The [browser demo](https://sparrow.solenvo.com/#inspection) and [Sparrow Offline](offline/README.md) process photos on your device without Python.
 
+On iPhone, [try the live camera example in Xcode](apple/README.md) or [add person detection to your Swift app](apple/README.md#add-to-a-streaming-app).
+
 <h2 id="showcase">Tracking and counting</h2>
 
 Five seconds in, the pedestrians labeled **11** and **17** cross the orange line in opposite directions. Sparrow registers the two crossings **one frame apart** (40 ms).
@@ -352,7 +354,7 @@ We measured median FP16 graph replay time after warmup. The streaming graph retu
 
 For Sparrow on TensorRT, the first number limits box refinement candidates and the second limits mask refinement candidates.
 
-[Timing details and export results](runs/README.md#runtime-measurements) · [Deployment guide](DEPLOYMENT.md)
+[Timing details and export results](runs/README.md#runtime-measurements) · [Deployment guide](DEPLOYMENT.md) · [iPhone camera benchmark](apple/README.md#live-camera-on-iphone-16-pro)
 
 <h2 id="guides">Notebooks and guides</h2>
 
