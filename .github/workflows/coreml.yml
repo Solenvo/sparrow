@@ -14,7 +14,7 @@ permissions:
 jobs:
   apple:
     name: Core ML parity and iPhone build
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 42
     env:
       OMP_NUM_THREADS: "3"
