@@ -36,6 +36,22 @@ print("The offline run completed and exported a 100-frame report.")
 PY
         sleep 1
         xcrun simctl io "$device" screenshot "$dest/preview.png"
+        # Successful inference does not guarantee that the viewfinder is visible.
+        python3 - "$dest/preview.png" <<'PYTEST'
+import sys
+import numpy as np
+from PIL import Image
+
+image = Image.open(sys.argv[1]).convert("RGB")
+if image.width < image.height:
+    # simctl may capture in the hardware orientation. The app uses landscape right.
+    image = image.transpose(Image.Transpose.ROTATE_90)
+    image.save(sys.argv[1])
+w, h = image.size
+viewfinder = np.asarray(image)[h // 4:3 * h // 4, w // 6:w // 2]
+color = np.ptp(viewfinder, axis=2)
+assert (color > 15).mean() > 0.1, "The sample photograph is missing from the viewfinder"
+PYTEST
         exit 0
     fi
     sleep 1

@@ -91,6 +91,28 @@ private struct Viewfinder: UIViewRepresentable {
     }
 }
 
+/// The sample and the mark are bundled files, outside the asset catalog.
+/// Decode once when the view is created, independent of frame updates.
+private struct BundledImage: UIViewRepresentable {
+    let name: String
+    let fileExtension: String
+
+    func makeUIView(context: Context) -> UIImageView {
+        let view = UIImageView()
+        view.contentMode = .scaleAspectFit
+        if let url = Bundle.main.url(forResource: name, withExtension: fileExtension) {
+            view.image = UIImage(contentsOfFile: url.path)
+        }
+        return view
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIImageView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func updateUIView(_ uiView: UIImageView, context: Context) {}
+}
+
 private struct Boxes: View {
     let snapshot: Readout
     var body: some View {
@@ -137,7 +159,7 @@ private struct FieldView: View {
             HStack(spacing: 20) {
                 VStack(spacing: 12) {
                     HStack(spacing: 8) {
-                        Image("sparrow_mark").resizable().scaledToFit().frame(width: 26, height: 26)
+                        BundledImage(name: "sparrow_mark", fileExtension: "png").frame(width: 26, height: 26)
                         Text("Sparrow").font(.headline)
                         Spacer()
                         Text(model.phase).foregroundStyle(accent)
@@ -159,7 +181,7 @@ private struct FieldView: View {
                                 }
                             }
                         } else {
-                            Image("scene_skate_raw.jpg").resizable().scaledToFit()
+                            BundledImage(name: "scene_skate_raw", fileExtension: "jpg")
                             Boxes(snapshot: reading)
                         }
                     }.clipShape(RoundedRectangle(cornerRadius: 12))
@@ -244,7 +266,7 @@ private struct FieldView: View {
             } label: {
                 Label(active ? "Stop" : (model.settings.camera ? "Start camera" : "Run 100 frames"),
                       systemImage: active ? "stop.fill" : "play.fill")
-                    .font(.headline).frame(maxWidth: .infinity, minHeight: 34)
+                      .font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity, minHeight: 34)
             }.buttonStyle(.borderedProminent).tint(active ? .white : accent)
                 .disabled(model.phase == "Saving")
             if let url = model.result {
