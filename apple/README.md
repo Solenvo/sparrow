@@ -4,12 +4,13 @@ Find people in a live camera feed with `PersonDetector.detect(_:confidence:)`. P
 
 ## Run on your iPhone (iOS 16 or later)
 
-Sign in to GitHub to download either archive from the [camera build](https://github.com/Solenvo/sparrow/actions/runs/50047029943). Both include the models, so you can skip the Python export step.
+Sign in to GitHub and download the **[Xcode project](https://github.com/Solenvo/sparrow/actions/runs/50047029943/artifacts/17112678256)** on your Mac. The archive includes the Swift source and eight FP16 Core ML models in `apple/Models`. You can skip the Python export step.
 
-- The [**Xcode project**](https://github.com/Solenvo/sparrow/actions/runs/50047029943/artifacts/17112678256) includes Swift source and eight FP16 model packages in `apple/Models`. Open `apple/SparrowField.xcodeproj`, select your team under Signing & Capabilities, set a unique bundle identifier and [run on your connected iPhone](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices).
-- The [**unsigned iPhone app**](https://github.com/Solenvo/sparrow/actions/runs/50047029943/artifacts/17113375758) contains a Release build for a physical device. Sign the IPA before installation. It includes a sample photo and works offline.
+1. Unzip the archive and open `apple/SparrowField.xcodeproj`.
+2. Select your team under **Signing & Capabilities** and set a unique bundle identifier.
+3. [Run the app on your connected iPhone](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices).
 
-GitHub build downloads expire. If a link has expired, try a [newer camera build](https://github.com/Solenvo/sparrow/actions?query=branch%3Aios%2Fcoreml-camera) or [build from source](#build-and-test-from-source).
+The [camera build](https://github.com/Solenvo/sparrow/actions/runs/50047029943) also includes an [unsigned iPhone app](https://github.com/Solenvo/sparrow/actions/runs/50047029943/artifacts/17113375758). Sign the IPA before installation. GitHub build downloads expire. If a link has expired, check [recent builds](https://github.com/Solenvo/sparrow/actions/workflows/coreml.yml) or [build from source](#build-and-test-from-source).
 
 Hold the phone in landscape. Start with **Sample → Refined → 512 → Auto**. Tap **Run 100 frames** to analyze the same skater repeatedly. The first ten warmup frames are excluded. Compare Dense with Refined on the same input before trying the rear camera. The two versions use the same checkpoint.
 
@@ -19,7 +20,7 @@ The screen shows p50 and p95 for the last 120 measured frames. The finished repo
 
 ## Add to a streaming app
 
-Use `apple` as a local Swift package in Xcode and add one `.mlpackage` file from `apple/Models` to the app target. Build the detector once, off the main thread. The example uses an upright, unmirrored rear camera frame.
+From the [Xcode download](#run-on-your-iphone-ios-16-or-later), add `apple` as a local Swift package in Xcode and link the `SparrowCamera` library. Add one model, such as `apple/Models/Refined512.mlpackage`, to your app target. Build the detector once, off the main thread. The example uses an upright, unmirrored rear camera frame.
 
 ```swift
 import AVFoundation
@@ -55,7 +56,7 @@ Core ML can choose among CPU, GPU and Neural Engine. Selecting CPU + NE still al
 
 ## Export a model
 
-From the repository root on this branch, use Python 3.12 on macOS or Linux.
+To export your own models, use Python 3.12 on macOS or Linux. Run these commands from the root of a full repository checkout. Sparrow 1.0.5 on PyPI predates the camera export options.
 
 ```sh
 python -m pip install -e '.[coreml]'
