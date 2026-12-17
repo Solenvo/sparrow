@@ -1,2 +1,2 @@
-sparrow-vision>=1.0.4
+sparrow-vision>=1.0.5
 gradio>=5.0
