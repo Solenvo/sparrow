@@ -2,12 +2,14 @@
 
 Find people in a live camera feed with `PersonDetector.detect(_:confidence:)`. Pass a `CVPixelBuffer` from AVFoundation and get boxes in the original frame's coordinates. The Swift package handles resizing, padding and duplicate suppression. Each Core ML model accepts an 8-bit image and applies normalization once.
 
-## Run on your iPhone
+## Run on your iPhone (iOS 16 or later)
 
-Open a [successful camera build](https://github.com/Solenvo/sparrow/actions?query=branch%3Aios%2Fcoreml-camera) while signed in to GitHub. Under **Artifacts**, choose the download that fits your setup. Both include the models, so you can skip the Python export step.
+Sign in to GitHub to download either archive from the [camera build](https://github.com/Solenvo/sparrow/actions/runs/50047029943). Both include the models, so you can skip the Python export step.
 
-- **Sparrow-Field-Xcode** includes eight FP16 model packages, Swift source and a generated project. Open `apple/SparrowField.xcodeproj`, select your team under Signing & Capabilities, set a unique bundle identifier and [run on your connected iPhone](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices).
-- **Sparrow-Field-unsigned** contains a Release build for a physical iPhone. The IPA needs signing before installation. It includes the models and sample photo. No API key, account inside the app or network connection is required.
+- The [**Xcode project**](https://github.com/Solenvo/sparrow/actions/runs/50047029943/artifacts/17112678256) includes Swift source and eight FP16 model packages in `apple/Models`. Open `apple/SparrowField.xcodeproj`, select your team under Signing & Capabilities, set a unique bundle identifier and [run on your connected iPhone](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices).
+- The [**unsigned iPhone app**](https://github.com/Solenvo/sparrow/actions/runs/50047029943/artifacts/17113375758) contains a Release build for a physical device. Sign the IPA before installation. It includes a sample photo and works offline.
+
+GitHub build downloads expire. If a link has expired, try a [newer camera build](https://github.com/Solenvo/sparrow/actions?query=branch%3Aios%2Fcoreml-camera) or [build from source](#build-and-test-from-source).
 
 Hold the phone in landscape. Start with **Sample → Refined → 512 → Auto**. Tap **Run 100 frames** to analyze the same skater repeatedly. The first ten warmup frames are excluded. Compare Dense with Refined on the same input before trying the rear camera. The two versions use the same checkpoint.
 
@@ -45,7 +47,9 @@ final class Analysis: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 }
 ```
 
-Pass the compiled model URL from `Bundle.main.url(forResource: "Refined512", withExtension: "mlmodelc")`. Keep the delegate alive and use a dedicated serial analysis queue with `alwaysDiscardsLateVideoFrames = true`. If the encoder shares your capture callback, hand off at most one frame to a separate analysis queue and keep encoding. Return results with their timestamps so a stale detection cannot steer the camera. [Apple’s frame drop guide](https://developer.apple.com/library/archive/technotes/tn2445/_index.html) explains how to distinguish late frames from capture interruptions.
+Pass the compiled model URL from `Bundle.main.url(forResource: "Refined512", withExtension: "mlmodelc")`. Keep the delegate alive and use a dedicated serial analysis queue with `alwaysDiscardsLateVideoFrames = true`. If the encoder shares your capture callback, hand off at most one frame to a separate analysis queue and keep encoding. [Apple’s frame drop guide](https://developer.apple.com/library/archive/technotes/tn2445/_index.html) explains how to distinguish late frames from capture interruptions.
+
+Discard stale results using the presentation timestamp before steering the camera. The sample app displays the entire frame with `.resizeAspect`. If your preview uses `.resizeAspectFill`, account for the preview crop when drawing boxes. Keep the steering calculation in frame coordinates.
 
 Core ML can choose among CPU, GPU and Neural Engine. Selecting CPU + NE still allows CPU fallback. On iOS 18 and later, after timing ends, the app requests a compute plan. When available, the results and JSON report show how many operations prefer each device. These counts say nothing about the time spent on each chip. To inspect placement, use [Xcode’s Core ML performance report](https://developer.apple.com/documentation/coreml/analyzing-a-core-ml-model-s-performance-in-xcode) on the target device.
 
@@ -77,37 +81,54 @@ Feed the `images` input a BGRA pixel buffer at the chosen dimensions. Preserve a
 
 ## Choosing an input size
 
-For a first camera test, compare Refined 512 with Dense 640. Refined 512 had higher overall AP. Dense 640 recovered more of the smallest people at the same confidence setting.
+For automatic framing, start with **Refined 512**. Try **Dense 640** if you miss players at the far end of the field. In the sports subset, Dense 640 found 50 more small people but produced 113 more false detections. If the phone has the headroom, **Refined 640** found the most small people.
 
-These are **person boxes from the PyTorch FP32 source graphs** on the released checkpoint. AP averages IoU thresholds 0.50 through 0.95. Small-person recall uses IoU 0.50 and confidence 0.45. Small means an annotated area below 32² pixels in the original image.
+### Sports scenes on Core ML
 
-| Input | Graph | COCO AP | COCO small AP | COCO small recall | Sports small recall |
+We ran the eight FP16 packages on a Mac using 429 COCO val2017 photos with sports equipment. The 1,989 person annotations include spectators. AP averages box IoU thresholds 0.50 through 0.95. Counts and precision use confidence 0.45 and IoU 0.50. The 598 small people each have an annotated area below 32² pixels in the original image.
+
+| Input | Graph | Person AP | Small people found | Precision | False detections |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 416 | Dense | 41.18 | 14.41 | 27.1% | 31.1% |
-| 416 | Refined | 47.52 | 21.95 | 32.1% | 33.8% |
-| 512 | Dense | 45.17 | 19.05 | 35.6% | 37.1% |
-| 512 | Refined | 51.89 | 28.24 | 41.7% | 42.6% |
-| 640 | Dense | 48.37 | 24.03 | 44.3% | 51.2% |
-| 640 | Refined | 54.95 | 32.79 | 49.1% | 57.9% |
-| 512 × 288 | Dense | 39.45 | 13.16 | 23.5% | 26.8% |
-| 512 × 288 | Refined | 45.20 | 19.33 | 27.7% | 29.1% |
+| 416 | Dense | 52.11 | 188 / 598 | 83.4% | 283 |
+| 416 | Refined | 58.31 | 203 / 598 | 86.4% | 229 |
+| 512 | Dense | 55.53 | 223 / 598 | 83.2% | 301 |
+| 512 | Refined | 62.21 | 255 / 598 | 85.7% | 258 |
+| 640 | Dense | 58.49 | 305 / 598 | 81.1% | 371 |
+| 640 | Refined | 64.61 | 343 / 598 | 81.6% | 368 |
+| 512 × 288 | Dense | 50.24 | 160 / 598 | 80.3% | 335 |
+| 512 × 288 | Refined | 55.83 | 174 / 598 | 87.4% | 198 |
 
-The [full set](benchmarks/coco-people-fp32.json) has 5,000 images. The [sports subset](benchmarks/sports-people-fp32.json) includes 598 small people. Wide inputs keep the whole photograph, so tall photos receive more padding.
+In the [Mac evaluation](https://github.com/Solenvo/sparrow/actions/runs/50042206276), the largest person AP difference between [Core ML](benchmarks/sports-people-coreml.json) and the [FP32 source models](benchmarks/sports-people-fp32.json) was 0.17 points. This test uses the same resized photographs for both runtimes. Camera color conversion and resizing can change a prediction.
 
-**For a 16:9 camera**, compare Wide and square 512 on the same feed. In [125 COCO photos close to 16:9](benchmarks/landscape-people-fp32.json), Refined Wide found 68 of 147 small people and Refined 512 found 64. Overall person AP favored the square input, 47.92 to 45.44. Only seven of those photos belong to the sports subset.
+### All 5,000 COCO val2017 images
+
+The [full evaluation](benchmarks/coco-people-fp32.json) uses the PyTorch FP32 source models. Recall uses the same confidence and IoU settings as above.
+
+| Input | Graph | Person AP | Small AP | Small recall |
+| --- | --- | ---: | ---: | ---: |
+| 416 | Dense | 41.18 | 14.41 | 27.1% |
+| 416 | Refined | 47.52 | 21.95 | 32.1% |
+| 512 | Dense | 45.17 | 19.05 | 35.6% |
+| 512 | Refined | 51.89 | 28.24 | 41.7% |
+| 640 | Dense | 48.37 | 24.03 | 44.3% |
+| 640 | Refined | 54.95 | 32.79 | 49.1% |
+| 512 × 288 | Dense | 39.45 | 13.16 | 23.5% |
+| 512 × 288 | Refined | 45.20 | 19.33 | 27.7% |
+
+Wide inputs keep the whole photograph, so tall photos receive more padding. **For a 16:9 camera**, compare Wide and square 512 on the same feed. In [125 COCO photos close to 16:9](benchmarks/landscape-people-fp32.json), Refined Wide found 68 of 147 small people and Refined 512 found 64. Overall person AP favored the square input, 47.92 to 45.44. Only seven of those photos belong to the sports subset.
 
 ## Reproduce the person evaluation
 
-Install `pycocotools` and supply the official COCO val2017 images and instance annotations.
+Install `pycocotools` alongside Sparrow and supply the official COCO val2017 images and instance annotations.
 
 ```sh
 python apple/tools/evaluate_people.py --images /path/to/val2017 \
   --annotations /path/to/annotations/instances_val2017.json
 ```
 
-The default measures the FP32 source graphs with person-only NMS at 0.65 IoU. Add `--packages apple/Models` on macOS to evaluate converted models. Add `--sports` to select the 429 images with a sports ball, baseball bat, baseball glove, tennis racket or frisbee. The 1,989 labeled people include spectators. The evaluation counts every non-crowd person.
+The default measures the FP32 source graphs with person-only NMS at 0.65 IoU. Add `--packages apple/Models` on macOS to evaluate converted models. Add `--sports` to select the 429 images with a sports ball, baseball bat, baseball glove, tennis racket or frisbee. The evaluation counts every non-crowd person.
 
-For the landscape check, filter the original annotations to images satisfying `abs(width / height - 16 / 9) < 0.05` and their annotations. Run the default evaluation with that JSON. Core ML conversion and camera preprocessing can change results. Evaluating distant players and occlusions requires labeled game footage.
+For the landscape check, keep images satisfying `abs(width / height - 16 / 9) < 0.05` and their corresponding annotations. Run the default evaluation with that JSON. Evaluating distant players and occlusions requires labeled game footage.
 
 ## Build and test from source
 
