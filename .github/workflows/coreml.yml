@@ -15,7 +15,7 @@ jobs:
   apple:
     name: Core ML parity and iPhone build
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 42
     env:
       OMP_NUM_THREADS: "3"
       SPARROW_CPU_THREADS: "3"
@@ -88,7 +88,7 @@ jobs:
             ${{ runner.temp }}/Sparrow-iOS/SHA256SUMS.txt
           if-no-files-found: error
       - name: Run 100 frames in an iPhone Simulator
-        timeout-minutes: 8
+        timeout-minutes: 12
         run: bash apple/tools/test_simulator.sh
       - uses: actions/upload-artifact@v4
         if: always()
@@ -98,7 +98,7 @@ jobs:
           if-no-files-found: ignore
       - name: Measure person recall on 429 COCO scenes with sports equipment
         if: success() || (failure() && hashFiles('apple/timings.json') != '')
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: bash apple/tools/test_sports.sh
       - uses: actions/upload-artifact@v4
         if: always() && hashFiles('apple/sports-coreml.json') != ''

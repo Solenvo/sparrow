@@ -13,6 +13,10 @@ print(next((p for p in phones if p["state"] == "Booted"), phones[0])["udid"])
 ')
 xcodebuild -project SparrowField.xcodeproj -scheme SparrowField -configuration Release \
     -destination "id=$device" -derivedDataPath "$dest" -quiet build
+# Release the hosted runner's memory before the full sports evaluation.
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    trap 'xcrun simctl shutdown "$device" || true' EXIT
+fi
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$dest/Build/Products/Release-iphonesimulator/SparrowField.app"
 bundle=com.solenvo.sparrow.field
