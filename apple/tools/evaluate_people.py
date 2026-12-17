@@ -105,7 +105,7 @@ def main():
     parser.add_argument("--annotations", type=Path, required=True)
     parser.add_argument("--weights", default="sparrow")
     parser.add_argument("--batch", type=int, default=16)
-    parser.add_argument("--confidence", type=float, default=0.15)
+    parser.add_argument("--confidence", type=float, default=0.45)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--output", type=Path, default=Path("people.json"))
     args = parser.parse_args()

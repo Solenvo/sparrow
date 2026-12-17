@@ -11,7 +11,7 @@ permissions:
 jobs:
   apple:
     name: Core ML parity on macOS
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 30
     env:
       OMP_NUM_THREADS: "3"
@@ -21,6 +21,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Test Swift geometry, strides and suppression
+        working-directory: apple
+        run: swift test -c release
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -43,11 +46,18 @@ jobs:
       - name: Compare eight Core ML packages against PyTorch on four photographs
         if: success() || (failure() && steps.reference.outcome == 'failure')
         run: python apple/tools/export_models.py --weights weights/sparrow.pt --verify
+      - name: Time the Swift pixel buffer pipeline on the Mac
+        if: success() || (failure() && hashFiles('apple/Models/parity.json') != '')
+        working-directory: apple
+        run: |
+          sysctl -n machdep.cpu.brand_string
+          swift run -c release sparrow-bench Models ../docs/media/scene_skate_raw.jpg ../docs/media/scene_sparrow_raw.jpg timings.json
       - uses: actions/upload-artifact@v4
         with:
           name: Sparrow-CoreML
           path: |
             apple/Models/
+            apple/timings.json
             LICENSE
             NOTICE
           if-no-files-found: error
