@@ -1,4 +1,4 @@
-"""Measure person detection on COCO with the FP32 source graphs, before Core ML conversion."""
+"""Evaluate person boxes on COCO with PyTorch FP32 or converted Core ML image models."""
 
 from __future__ import annotations
 
@@ -21,11 +21,12 @@ from sparrow.data import letterbox
 from sparrow.onnx_hyper_export import SparrowHyperOnnxModel
 
 
-def measure(coco, records, threshold):
+def measure(coco, samples, records, threshold):
     """Use COCO's own crowd and area handling for recall at a fixed confidence."""
     results = coco.loadRes(copy.deepcopy(records))
     scoring = COCOeval(coco, results, "bbox")
     scoring.params.catIds = [1]
+    scoring.params.imgIds = [image["id"] for image in samples]
     scoring.evaluate()
     scoring.accumulate()
     scoring.summarize()
@@ -69,11 +70,29 @@ def decode(boxes, scores, transform, image):
 
 
 @torch.inference_mode()
-def evaluate(model, coco, args, size, refined):
+def evaluate(model, samples, args, name, size, refined):
     def load(image):
         with Image.open(args.images / image["file_name"]) as photo:
             canvas, transform = letterbox(photo.convert("RGB"), size)
-        return np.asarray(canvas), transform
+        return canvas, transform
+
+    records = []
+    if args.packages:
+        import coremltools as ct
+
+        runtime = ct.models.MLModel(str(args.packages / f"{name}.mlpackage"))
+        for image in samples:
+            canvas, transform = load(image)
+            result = runtime.predict({"images": canvas})
+            if refined:
+                y = result["detections"][0]
+                boxes, scores = y[:, :4], y[:, 4] * (y[:, 5] == 0)
+            else:
+                boxes, scores = result["boxes"][0], result["scores"][0, :, 0]
+            if not np.isfinite(boxes).all() or not np.isfinite(scores).all():
+                raise ValueError(f"{name} returned a non-finite value on {image['file_name']}")
+            records.extend(decode(boxes, scores, transform, image))
+        return records
 
     graph = (
         SparrowHyperOnnxModel(model, size=size, max_detections=640, include_masks=False)
@@ -81,8 +100,6 @@ def evaluate(model, coco, args, size, refined):
         else _dense_detector(model, size, 0)
     )
     graph.eval().to(args.device)
-    samples = list(coco.imgs.values())
-    records = []
     with ThreadPoolExecutor(max_workers=8) as pool:
         for i in range(0, len(samples), args.batch):
             batch = samples[i : i + args.batch]
@@ -96,7 +113,7 @@ def evaluate(model, coco, args, size, refined):
                 scores = probs[..., 0]
             for image, box, score, transform in zip(batch, boxes.cpu().numpy(), scores.cpu().numpy(), transforms):
                 records.extend(decode(box, score, transform, image))
-    return measure(coco, records, args.confidence)
+    return records
 
 
 def main():
@@ -104,6 +121,8 @@ def main():
     parser.add_argument("--images", type=Path, required=True)
     parser.add_argument("--annotations", type=Path, required=True)
     parser.add_argument("--weights", default="sparrow")
+    parser.add_argument("--packages", type=Path, help="Run the exported packages on macOS instead of PyTorch")
+    parser.add_argument("--sports", action="store_true", help="Restrict evaluation to the sports equipment subset")
     parser.add_argument("--batch", type=int, default=16)
     parser.add_argument("--confidence", type=float, default=0.45)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
@@ -112,15 +131,36 @@ def main():
     torch.backends.cudnn.allow_tf32 = False
     torch.backends.cuda.matmul.allow_tf32 = False
     coco = COCO(str(args.annotations))
-    sp = Sparrow(args.weights, device="cpu", backend="pytorch")
-    if sp.names[0] != "person" or sp.category_ids[0] != 1:
-        raise ValueError("This benchmark requires the COCO checkpoint.")
-    results = {"images": len(coco.imgs), "confidence": args.confidence, "models": {}}
+    samples = list(coco.imgs.values())
+    if args.sports:
+        categories = coco.getCatIds(
+            catNms=["sports ball", "baseball bat", "baseball glove", "tennis racket", "frisbee"]
+        )
+        subset = {
+            ann["image_id"]
+            for ann in coco.anns.values()
+            if ann["category_id"] in categories and not ann["iscrowd"]
+        }
+        samples = [img for img in samples if img["id"] in subset]
+    model = None
+    if not args.packages:
+        sp = Sparrow(args.weights, device="cpu", backend="pytorch")
+        if sp.names[0] != "person" or sp.category_ids[0] != 1:
+            raise ValueError("This benchmark requires the COCO checkpoint.")
+        model = sp.engine.raw_deployed_cpu
+    results = {
+        "runtime": "Core ML" if args.packages else "PyTorch FP32",
+        "images": len(samples),
+        "sports": args.sports,
+        "confidence": args.confidence,
+        "models": {},
+    }
     for size in [(416, 416), (512, 512), (640, 640), (288, 512)]:
         for refined in [False, True]:
             name = ("Refined" if refined else "Person") + (str(size[0]) if size[0] == size[1] else "Wide512")
             print("Scoring", name, flush=True)
-            metrics = evaluate(copy.deepcopy(sp.engine.raw_deployed_cpu), coco, args, size, refined)
+            records = evaluate(copy.deepcopy(model), samples, args, name, size, refined)
+            metrics = measure(coco, samples, records, args.confidence)
             results["models"][name] = metrics
             print(name, metrics, flush=True)
             args.output.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")

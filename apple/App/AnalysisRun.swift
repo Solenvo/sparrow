@@ -185,7 +185,7 @@ final class AnalysisRun: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
                 connection.videoOrientation = .landscapeRight
             }
             for event in [AVCaptureSession.runtimeErrorNotification, AVCaptureSession.wasInterruptedNotification] {
-                NotificationCenter.default.addObserver(self, selector: #selector(interrupted), name: event, object: session)
+                NotificationCenter.default.addObserver(self, selector: #selector(interrupted(_:)), name: event, object: session)
             }
             session.startRunning()
             guard session.isRunning else { throw RunError.camera }
@@ -193,7 +193,7 @@ final class AnalysisRun: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
         } catch { frames.async { self.finish(error) } }
     }
 
-    @objc private func interrupted() { frames.async { self.finish(RunError.interrupted) } }
+    @objc private func interrupted(_ note: Notification) { frames.async { self.finish(RunError.interrupted) } }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let frame = CMSampleBufferGetImageBuffer(sample) else { return }

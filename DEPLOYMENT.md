@@ -89,6 +89,8 @@ model.export(format="safetensors", output="sparrow.safetensors")
 model.export(format="deployed", output="sparrow_deployed.pt")
 ```
 
+For iPhone video, see the [Swift camera example and benchmark](apple/README.md). Use `coreml_input="image"` for a native pixel buffer and `masks=False` for boxes. The default Core ML input remains a normalized RGB tensor.
+
 **Choosing a graph.** Start with standard ONNX. The smaller set of operations in `onnx-npu` skips box and score refinement. The same object can receive a much lower score, especially after fine-tuning. Check precision and recall at a range of confidence thresholds on the validation split before using that graph on a device.
 
 **Calibrating INT8.** Supply a folder of representative training images or a dataset YAML. Sparrow follows the training manifest even when all splits share a directory. It uses the validation split only if training is absent. Omitting `data` uses synthetic inputs suitable for checking the export process.

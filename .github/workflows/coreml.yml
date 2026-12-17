@@ -21,6 +21,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Type-check the iPhone app
+        run: |
+          xcrun --sdk iphoneos swiftc -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
+            -target arm64-apple-ios16.0 -parse-as-library -typecheck apple/Sources/SparrowCamera/*.swift apple/App/*.swift
       - name: Test Swift geometry, strides and suppression
         working-directory: apple
         run: swift test -c release
@@ -32,7 +36,7 @@ jobs:
         run: |
           uname -m
           xcodebuild -version
-          python -m pip install torch==2.9.0 torchvision==0.24.0 numpy==2.3.5 coremltools==9.0 pytest -e .
+          python -m pip install torch==2.9.0 torchvision==0.24.0 numpy==2.3.5 coremltools==9.0 pycocotools pytest -e .
       - name: Verify the release checkpoint
         working-directory: weights
         run: |
@@ -41,20 +45,16 @@ jobs:
       - name: Test export contracts
         run: python -m pytest -q tests/test_coreml.py
       - name: Check single precision at 416
-        id: reference
         run: python apple/tools/export_models.py --weights weights/sparrow.pt --output reference --verify --fp32 --shapes 416
       - name: Compare eight Core ML packages against PyTorch on four photographs
-        if: success() || (failure() && steps.reference.outcome == 'failure')
         run: python apple/tools/export_models.py --weights weights/sparrow.pt --verify
       - name: Build an unsigned iPhone app with all eight compiled models
-        if: success() || (failure() && hashFiles('apple/Models/parity.json') != '')
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
           command -v xcodegen || brew install xcodegen
           bash apple/tools/build_iphone.sh
       - name: Time the Swift pixel buffer pipeline on the Mac
-        if: success() || (failure() && hashFiles('apple/Models/parity.json') != '')
         working-directory: apple
         run: |
           sysctl -n machdep.cpu.brand_string
@@ -69,6 +69,7 @@ jobs:
             apple/Sources/
             apple/Tests/
             apple/Package.swift
+            apple/tools/
             apple/Models/
             apple/README.md
             apple/timings.json
@@ -82,3 +83,21 @@ jobs:
             ${{ runner.temp }}/Sparrow-iOS/SparrowField-unsigned.ipa
             ${{ runner.temp }}/Sparrow-iOS/SHA256SUMS.txt
           if-no-files-found: error
+      - name: Run 100 frames in an iPhone Simulator
+        timeout-minutes: 8
+        run: bash apple/tools/test_simulator.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Sparrow-Field-Preview
+          path: ${{ runner.temp }}/Sparrow-Simulator/preview.png
+          if-no-files-found: ignore
+      - name: Measure person recall on 429 COCO scenes with sports equipment
+        if: success() || (failure() && hashFiles('apple/timings.json') != '')
+        timeout-minutes: 10
+        run: bash apple/tools/test_sports.sh
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('apple/sports-coreml.json') != ''
+        with:
+          name: Sparrow-Field-Sports
+          path: apple/sports-coreml.json

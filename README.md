@@ -352,7 +352,7 @@ We measured median FP16 graph replay time after warmup. The streaming graph retu
 
 For Sparrow on TensorRT, the first number limits box refinement candidates and the second limits mask refinement candidates.
 
-[Timing details and export results](runs/README.md#runtime-measurements) · [Deployment guide](DEPLOYMENT.md)
+[Timing details and export results](runs/README.md#runtime-measurements) · [Deployment guide](DEPLOYMENT.md) · [iPhone camera benchmark](apple/README.md)
 
 <h2 id="guides">Notebooks and guides</h2>
 

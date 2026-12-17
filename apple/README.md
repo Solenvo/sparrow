@@ -2,6 +2,53 @@
 
 Use a video pixel buffer to find people in a frame. The camera models take an 8-bit image, apply normalization once and return boxes in input pixels. All models use the same Sparrow checkpoint.
 
+## Run on your iPhone
+
+Open a [successful camera build](https://github.com/Solenvo/sparrow/actions/workflows/coreml.yml?query=branch%3Aios%2Fcoreml-camera) while signed in to GitHub. Under **Artifacts**, choose the download that fits your setup.
+
+- **Sparrow-Field-Xcode** includes eight FP16 model packages, Swift source and a generated project. Open `apple/SparrowField.xcodeproj`, select your team under Signing & Capabilities, set a unique bundle identifier and [run on your connected iPhone](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices).
+- **Sparrow-Field-unsigned** contains a Release build for a physical iPhone. The IPA needs signing before installation. It includes the models and sample photo. No API key, account inside the app or network connection is required.
+
+Hold the phone in landscape. Start with **Sample → Refined → 512 → Auto**. Tap **Run 100 frames** to analyze the same skater repeatedly. The first ten warmup frames are excluded. Compare Dense with Refined on the same input before trying the rear camera.
+
+In **Camera**, press **Start camera** and allow access. Leave the phone pointed at the same scene for several minutes. **Stop** ends the run. The share button saves a JSON report. Switching settings clears the previous result, so save it first. Camera frames stay in memory and the report contains no images.
+
+The screen shows p50 and p95 for the last 120 measured frames. The finished report covers the whole run and ten-second intervals. Total latency runs from a camera buffer through preparation, prediction, box decoding and suppression. It excludes camera acquisition, drawing and video encoding. **Drops** counts capture buffers discarded during analysis. Test alongside your own encoder to measure the effect on a stream.
+
+## Add to a streaming app
+
+Use `apple` as a local Swift package in Xcode and add a single .mlpackage file to the app target. Build the detector once, off the main thread. The example uses an upright, unmirrored rear camera frame.
+
+```swift
+import AVFoundation
+import SparrowCamera
+
+final class Analysis: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+    private let detector: PersonDetector
+    private let receive: (FrameResult, CMTime) -> Void
+
+    init(model: URL, receive: @escaping (FrameResult, CMTime) -> Void) throws {
+        detector = try PersonDetector(compiledModelAt: model, units: .all)
+        self.receive = receive
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer,
+                       from connection: AVCaptureConnection) {
+        guard let buffer = CMSampleBufferGetImageBuffer(sample) else { return }
+        do {
+            let frame = try detector.detect(buffer, confidence: 0.45)
+            receive(frame, CMSampleBufferGetPresentationTimeStamp(sample))
+        } catch {
+            print(error.localizedDescription)
+        }
+    }
+}
+```
+
+Pass the compiled model URL from `Bundle.main.url(forResource: "Refined512", withExtension: "mlmodelc")`. Keep the delegate alive and use a dedicated serial analysis queue with `alwaysDiscardsLateVideoFrames = true`. If the encoder shares your capture callback, hand off at most one frame to a separate analysis queue and keep encoding. Return results with their timestamps so a stale detection cannot steer the camera. [Apple’s frame drop guide](https://developer.apple.com/library/archive/technotes/tn2445/_index.html) explains how to distinguish late frames from capture interruptions.
+
+Core ML can choose among CPU, GPU and Neural Engine. Selecting CPU + NE still allows CPU fallback. To inspect placement, use [Xcode’s Core ML performance report](https://developer.apple.com/documentation/coreml/analyzing-a-core-ml-model-s-performance-in-xcode) on the target device.
+
 ## Export a model
 
 From the repository root on this branch, use Python 3.12 on macOS or Linux.
@@ -24,7 +71,7 @@ Both paths omit mask outputs. The dense Person graph removes unused class projec
 
 Square inputs are 416, 512 and 640. Wide512 is 512 × 288 for a landscape 16:9 camera. It preserves the scale of a player in a 512 × 512 letterboxed frame while processing 44% fewer pixels. Padding and context change, so measure both on the same game.
 
-Feed the `images` input a BGRA pixel buffer at the chosen dimensions. Preserve aspect ratio, round the scaled width and height independently to the nearest even tie and center the image on RGB (114, 114, 114). Divide any odd padding with the extra pixel at the right or bottom. Boxes use a top-left origin. Subtract the padding, undo each axis scale and clip to the original frame.
+Feed the `images` input a BGRA pixel buffer at the chosen dimensions. Preserve aspect ratio, round each scaled dimension to the nearest integer (ties to even) and center the image on RGB (114, 114, 114). Divide any odd padding with the extra pixel at the right or bottom. Boxes use a top-left origin. Subtract the padding, undo each axis scale and clip to the original frame.
 
 ## Reproduce the person evaluation
 
@@ -35,4 +82,21 @@ python apple/tools/evaluate_people.py --images /path/to/val2017 \
   --annotations /path/to/annotations/instances_val2017.json
 ```
 
-This measures the FP32 source graphs, with person-only NMS at 0.65 IoU. Core ML conversion and camera preprocessing can change results. Small people on COCO are a useful check, but evaluating distant players and occlusions requires labeled game footage.
+The default measures the FP32 source graphs with person-only NMS at 0.65 IoU. Add `--packages apple/Models` on macOS to evaluate converted models. Add `--sports` to select the 429 images with a sports ball, baseball bat, baseball glove, tennis racket or frisbee. The 1,989 labeled people include spectators. The evaluation counts every non-crowd person.
+
+Core ML conversion and camera preprocessing can change results. Small people on COCO are a useful check, but evaluating distant players and occlusions requires labeled game footage.
+
+
+## Build and test from source
+
+On a Mac with Xcode and XcodeGen, run these commands from the repository root after installing the Python dependencies.
+
+```sh
+python apple/tools/export_models.py --verify
+bash apple/tools/prepare.sh
+cd apple
+swift test -c release
+swift run -c release sparrow-bench Models ../docs/media/scene_skate_raw.jpg ../docs/media/scene_sparrow_raw.jpg timings.json
+```
+
+The Mac benchmark starts with a decoded pixel buffer and uses the same Swift code as the app. It measures the Mac running it. Only a physical phone can tell you how that phone behaves under sustained load.
