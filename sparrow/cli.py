@@ -76,6 +76,7 @@ def _normalize_argv(argv: list[str]) -> list[str]:
         "agnostic-nms",
         "save-crop",
         "npu",
+        "no-masks",
         "yolo-json",
     }
 
@@ -85,6 +86,12 @@ def _normalize_argv(argv: list[str]) -> list[str]:
             k_raw, v_raw = tok.split("=", 1)
             k_clean = key_aliases.get(k_raw.strip().lower(), k_raw.strip().lower()).replace("_", "-")
             v_low = v_raw.strip().lower()
+            if k_clean == "masks" and v_low in ("false", "0", "no"):
+                out.append("--no-masks")
+                continue
+            if k_clean == "masks" and v_low in ("true", "1", "yes"):
+                out.append("--masks")
+                continue
             if k_clean == "pretrained" and v_low in ("false", "0", "no"):
                 out.append("--no-pretrained")
                 continue
@@ -297,7 +304,10 @@ def main(argv: list[str] | None = None) -> int:
     p_exp.add_argument("--int8", action="store_true", help="Quantize exported ONNX / OpenVINO graph to INT8")
     p_exp.add_argument("--dynamic", action="store_true", help="Enable dynamic batch axis on exported graph")
     p_exp.add_argument("--tta", action="store_true", help="Export self-contained 2-view horizontal-flip ensemble ONNX graph")
-    p_exp.add_argument("--npu", action="store_true", help="Export pure-Conv ONNX graph (0 GridSample/TopK) for Hailo, RKNN, QNN, TFLite & WebGPU")
+    p_exp.add_argument("--npu", action="store_true", help="Use the dense ONNX or Core ML graph without GridSample or TopK")
+    p_exp.add_argument("--masks", action=argparse.BooleanOptionalAction, default=None, help="Include mask outputs or use --no-masks for detection")
+    p_exp.add_argument("--coreml-input", choices=("tensor", "image"), default="tensor", help="Use image for CVPixelBuffer input")
+    p_exp.add_argument("--coreml-class", help="Keep one class by name in a dense Core ML detector (--npu --no-masks)")
     p_exp.add_argument("--no-simplify", action="store_true", help="Skip onnxslim graph simplification")
     p_exp.add_argument("--data", default=None, help="Optional dataset YAML or image folder for static INT8 calibration")
     p_exp.add_argument("--no-pretrained", action="store_true")
@@ -574,6 +584,9 @@ def main(argv: list[str] | None = None) -> int:
             simplify=not args.no_simplify,
             dynamic=args.dynamic,
             npu=bool(getattr(args, "npu", False)),
+            masks=args.masks,
+            coreml_input=args.coreml_input,
+            coreml_class=args.coreml_class,
             tta=bool(getattr(args, "tta", False)),
             data=args.data,
         )

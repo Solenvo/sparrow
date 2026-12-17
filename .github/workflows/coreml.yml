@@ -1,0 +1,49 @@
+name: Core ML camera
+
+on:
+  push:
+    branches: [ios/coreml-camera]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apple:
+    name: Core ML parity on macOS
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      OMP_NUM_THREADS: "3"
+      SPARROW_CPU_THREADS: "3"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install conversion tools
+        run: |
+          uname -m
+          xcodebuild -version
+          python -m pip install torch==2.9.0 torchvision==0.24.0 numpy==2.3.5 coremltools==9.0 pytest -e .
+      - name: Verify the release checkpoint
+        working-directory: weights
+        run: |
+          curl -fsSL --retry 3 https://github.com/Solenvo/sparrow/releases/download/v1.0.5/sparrow.pt -o sparrow.pt
+          grep '  sparrow\.pt$' SHA256SUMS.txt | shasum -a 256 -c -
+      - name: Test export contracts
+        run: python -m pytest -q tests/test_coreml.py
+      - name: Compare eight Core ML packages against PyTorch on four photographs
+        run: python apple/tools/export_models.py --weights weights/sparrow.pt --verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sparrow-CoreML
+          path: |
+            apple/Models/
+            LICENSE
+            NOTICE
+          if-no-files-found: error

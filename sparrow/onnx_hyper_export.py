@@ -595,7 +595,8 @@ class SparrowHyperOnnxModel(nn.Module):
             ctr_k = getattr(self, f"center_{lvl}").unsqueeze(0).expand(b, -1, -1).gather(1, idx_l[:, :, None].expand(-1, -1, 2))
 
             dfl_prob = dfl_k.reshape(-1, kv, 4, self.reg_max).softmax(dim=-1)
-            dist = torch.matmul(dfl_prob, self.dfl_proj) * scale.view(1, 1, 4)
+            # Core ML's matmul needs an explicit column vector on the right.
+            dist = torch.matmul(dfl_prob, self.dfl_proj[:, None]).squeeze(-1) * scale.view(1, 1, 4)
             fine = torch.tanh(ref_k)
             distance = (dist + fine) * float(stride)
             box_k = torch.cat((ctr_k - distance[..., :2], ctr_k + distance[..., 2:]), dim=-1)
@@ -644,7 +645,8 @@ class SparrowHyperOnnxModel(nn.Module):
                     ny_b = (y2[..., None, None] + nu_b * sy[..., None, None]).expand(-1, -1, 3, -1)
                     px = torch.stack((nx_l, tx, nx_r, tx), dim=2) * inv_w2 - 1.0
                     py = torch.stack((ty, ny_t, ty, ny_b), dim=2) * inv_h2 - 1.0
-                    v_grids.append(torch.stack((px, py), dim=-1).reshape(b, kv_l, 60, 2))
+                    # Preserve side/tangent/normal order without a rank-six intermediate.
+                    v_grids.append(torch.stack((px.reshape(b, kv_l, 60), py.reshape(b, kv_l, 60)), dim=-1))
 
                 v_grid_cat = torch.cat(v_grids, dim=1)  # [B, n_v_tot, 60, 2]
                 sp_samp = F.grid_sample(protos, v_grid_cat, mode="bilinear", padding_mode="border", align_corners=False)
@@ -665,10 +667,10 @@ class SparrowHyperOnnxModel(nn.Module):
                     m_logit_l = (sp_l * coef_l_cf).sum(dim=1, keepdim=True)
                     e_tap_l = torch.cat(
                         (m_logit_l.sigmoid(), torch.tanh(0.25 * m_logit_l), p_vis_l), dim=1
-                    ).reshape(b, 10, kv_l, 4, 3, 5)
+                    ).reshape(b, 10, kv_l * 4, 3, 5)
                     em20_l = (
-                        torch.cat((e_tap_l.amax(dim=4), e_tap_l.mean(dim=4)), dim=1)
-                        .permute(0, 2, 3, 4, 1)
+                        torch.cat((e_tap_l.amax(dim=3), e_tap_l.mean(dim=3)), dim=1)
+                        .permute(0, 2, 3, 1)
                         .reshape(-1, 100)
                     )
                     e_h_l = F.silu(torch.addmm(self.v_b_e0[lvl].reshape(-1), em20_l, self.v_w_e0[lvl]))
@@ -699,7 +701,8 @@ class SparrowHyperOnnxModel(nn.Module):
                     vdfl_l = torch.addmm(self.v_b_vd[lvl].reshape(-1), h_vec_l, self.v_w_vd[lvl]).reshape(
                         -1, kv_l, 4, self.v_bins
                     )
-                    delta_px_l = torch.matmul(vdfl_l.softmax(dim=-1), self.v_dfl_grid) * steps_ltrb[lvl]
+                    offset = torch.matmul(vdfl_l.softmax(dim=-1), self.v_dfl_grid[:, None]).squeeze(-1)
+                    delta_px_l = offset * steps_ltrb[lvl]
                     cur_boxes[lvl] = torch.cat(
                         (cur_boxes[lvl][..., :2] - delta_px_l[..., :2], cur_boxes[lvl][..., 2:] + delta_px_l[..., 2:]),
                         dim=-1,
@@ -885,7 +888,7 @@ class SparrowHyperOnnxModel(nn.Module):
             flat_logits = cls_v_final_pool.reshape(-1, n_pool * k_cls)
             flat_labels = cls_i_final_pool.reshape(-1, n_pool * k_cls)
             sel_logits, flat_idx = torch.topk(flat_logits, k=k_out, dim=1)
-            out_idx = torch.div(flat_idx, k_cls, rounding_mode="floor")
+            out_idx = torch.div(flat_idx, k_cls, rounding_mode="floor").long()
             labels = flat_labels.gather(1, flat_idx)
 
         scores = sel_logits.sigmoid()
@@ -1178,7 +1181,7 @@ class SparrowFlipOnnxModel(nn.Module):
             flat_probs = top_probs.reshape(-1, n_anch * k_cls)
             flat_labels = top_labels.reshape(-1, n_anch * k_cls)
             scores, flat_idx = torch.topk(flat_probs, k=k_out, dim=1)
-            out_idx = torch.div(flat_idx, k_cls, rounding_mode="floor")
+            out_idx = torch.div(flat_idx, k_cls, rounding_mode="floor").long()
             labels = flat_labels.gather(1, flat_idx)
 
         boxes_out = box_all.gather(1, out_idx[:, :, None].expand(-1, -1, 4))
