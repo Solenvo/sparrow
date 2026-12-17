@@ -17,7 +17,7 @@ import torchvision
 
 from .backends import AdaptiveInferenceEngine, decode_raw_output
 from .cpu_masks import RoiMask
-from .data import image_tensor, letterbox, restore_boxes
+from .data import image_tensor, letterbox, orient_image, restore_boxes
 from .datasets import SplitSpec, resolve_dataset
 from .masks import fast_roi_masks
 from .sparse_rle import encode_rowmajor_masks_sparse
@@ -957,7 +957,7 @@ def _evaluate_reference_scorer_loop(
         for im in chunk:
             iid = int(im["id"])
             with Image.open(images_dir / im["file_name"]) as pil_im:
-                rgb = pil_im.convert("RGB")
+                rgb = orient_image(pil_im, im).convert("RGB")
                 orig_wh = rgb.size
                 canvas, tfm = letterbox(rgb, imgsz)
                 tensors_b.append(image_tensor(canvas))
@@ -1387,7 +1387,7 @@ def evaluate_split(
             with Image.open(img_path) as pil_im:
                 inf_out = infer_pil_advanced(
                     engine,
-                    pil_im,
+                    orient_image(pil_im, im),
                     imgsz=imgsz,
                     conf=conf,
                     iou=eff_iou,

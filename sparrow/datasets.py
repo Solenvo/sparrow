@@ -13,6 +13,7 @@ from __future__ import annotations
 import collections
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import errno
 import hashlib
 import io
 import json
@@ -20,6 +21,7 @@ import math
 import os
 from pathlib import Path
 import random
+import tempfile
 from typing import Any
 import xml.etree.ElementTree as ET
 
@@ -27,7 +29,8 @@ import numpy as np
 from PIL import Image
 import yaml
 
-from .data import CocoDataset, _PolyMask, transform_boxes
+from .data import CocoDataset, _PolyMask, exif_orientation, orient_image, transform_boxes
+from .utils import default_cache_dir
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
 
@@ -117,19 +120,24 @@ class SafeCocoDataset(CocoDataset):
             try:
                 raw_bytes = fp.read_bytes()
                 with Image.open(io.BytesIO(raw_bytes)) as im:
+                    # Preserve compressed bytes unless a resize/re-encode is needed.
+                    record = self.images[idx]
                     w0, h0 = im.size
                     if allow_downscale and max(w0, h0) > max_side:
+                        upright = orient_image(im, record)
+                        w0, h0 = upright.size
                         r = float(max_side) / float(max(w0, h0))
                         nw, nh = max(1, int(round(w0 * r))), max(1, int(round(h0 * r)))
-                        im_r = im.convert("RGB").resize((nw, nh), Image.Resampling.BILINEAR)
+                        im_r = upright.convert("RGB").resize((nw, nh), Image.Resampling.BILINEAR)
                         buf = io.BytesIO()
                         im_r.save(buf, format="JPEG", quality=94)
                         return idx, buf.getvalue(), nw, nh, float(nw) / float(w0), float(nh) / float(h0)
                     if fp.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
                         return idx, raw_bytes, w0, h0, 1.0, 1.0
                     buf = io.BytesIO()
-                    im.convert("RGB").save(buf, format="JPEG", quality=95)
-                    return idx, buf.getvalue(), w0, h0, 1.0, 1.0
+                    upright = orient_image(im, record).convert("RGB")
+                    upright.save(buf, format="JPEG", quality=95)
+                    return idx, buf.getvalue(), upright.width, upright.height, 1.0, 1.0
             except Exception:
                 return idx, None, 0, 0, 1.0, 1.0
 
@@ -178,7 +186,7 @@ class SafeCocoDataset(CocoDataset):
         jb = self._ram_jpegs[index] if self._ram_jpegs is not None else None
         if jb is not None:
             with Image.open(io.BytesIO(jb)) as im:
-                rgb = im.convert("RGB")
+                rgb = orient_image(im, self.images[index]).convert("RGB")
             # Decode the exact cached bytes, including any earlier rescaling.
             # Pillow uses four bytes per RGB pixel internally.
             size = rgb.width * rgb.height * 4
@@ -187,7 +195,7 @@ class SafeCocoDataset(CocoDataset):
                 self._rgb_bytes_left -= size
             return rgb
         with Image.open(self.root / self.images[index]["file_name"]) as im:
-            return im.convert("RGB")
+            return orient_image(im, self.images[index]).convert("RGB")
 
     def raw(self, index: int):
         if not self.with_masks and self._box_preindex is not None:
@@ -285,18 +293,59 @@ def _infer_yolo_label_path(img_path: Path) -> Path:
     return img_path.with_suffix(".txt")
 
 
+def _user_dataset_cache(local_dir: Path) -> Path:
+    """Keep converted labels from different mounts and projects separate."""
+    key = hashlib.sha256(os.fsencode(local_dir.resolve())).hexdigest()[:24]
+    return default_cache_dir("datasets", key, create=False)
+
+
+def _pixel_annotation_size(image: Image.Image, width: Any, height: Any) -> tuple[int, int]:
+    """Use displayed dimensions only when a pixel-based annotation declares them."""
+    w, h = image.size
+    if w != h and (str(width), str(height)) == (str(h), str(w)) and exif_orientation(image) in (5, 6, 7, 8):
+        return h, w
+    return w, h
+
+
+def _write_annotation_cache(local_path: Path, payload: dict) -> Path:
+    """Publish complete JSON files, including on concurrent first use."""
+    def write(path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8")
+        try:
+            with tmp:
+                json.dump(payload, tmp)
+            os.replace(tmp.name, path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+
+    if not os.environ.get("SPARROW_CACHE_DIR"):
+        try:
+            write(local_path)
+            return local_path
+        except OSError as exc:
+            if exc.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
+                raise
+    fallback = _user_dataset_cache(local_path.parent) / local_path.name
+    write(fallback)
+    return fallback
+
+
 def _build_coco_from_yolo_split(
     split_name: str,
-    img_source: Path,
+    img_source: Path | list[Path],
     class_names: list[str],
     cache_dir: Path,
+    *,
+    exif_transpose: bool = True,
 ) -> SplitSpec:
-    imgs = _list_images(img_source)
+    sources = img_source if isinstance(img_source, list) else [img_source]
+    imgs = list(dict.fromkeys(ip for source in sources for ip in _list_images(source)))
     if not imgs:
         raise FileNotFoundError(f"No images found for split '{split_name}' at {img_source}")
 
     # Cache fingerprint across full image membership + label files (exact bytes up to 5,000 images)
-    h_sig = hashlib.sha1()
+    h_sig = hashlib.sha1(b"yolo-displayed-coordinates-v2" if exif_transpose else b"yolo-stored-coordinates-v2")
     h_sig.update(json.dumps({"n": len(imgs), "names": class_names}, sort_keys=True).encode("utf-8"))
     read_label_bytes = len(imgs) <= 5000
     for ip in imgs:
@@ -313,25 +362,29 @@ def _build_coco_from_yolo_split(
         else:
             h_sig.update(b"|L:NONE")
     digest = h_sig.hexdigest()[:12]
-    cache_dir.mkdir(parents=True, exist_ok=True)
     ann_json = cache_dir / f"{split_name}_yolo_{digest}.json"
 
-    # Determine common root for relative file_name
-    common_root = Path(img_source).resolve() if img_source.is_dir() else imgs[0].parent
+    # Use the same base directory on a cache hit as on a fresh conversion.
     try:
         common_root = Path(os.path.commonpath([str(p.parent) for p in imgs]))
-    except Exception:
-        pass
+    except ValueError as exc:
+        raise ValueError(f"Image directories for split '{split_name}' must share a filesystem root.") from exc
 
-    if ann_json.is_file():
-        meta = json.loads(ann_json.read_text(encoding="utf-8"))
-        has_m = any(bool(a.get("segmentation")) for a in meta.get("annotations", [])[:200])
-        return SplitSpec(common_root, ann_json, len(meta["images"]), len(meta["annotations"]), has_m)
+    cached = ann_json
+    if os.environ.get("SPARROW_CACHE_DIR") or not cached.is_file():
+        cached = _user_dataset_cache(cache_dir) / ann_json.name
+    if cached.is_file():
+        spec, names, _ = _inspect_coco_json(common_root, cached)
+        class_names.extend(names[len(class_names):])
+        return spec
 
     def _read_one(idx_and_p: tuple[int, Path]):
         idx, ip = idx_and_p
         with Image.open(ip) as im:
             w, h = im.size
+            orientation = exif_orientation(im) if exif_transpose else 1
+        if orientation in (5, 6, 7, 8):
+            w, h = h, w
         rel = ip.relative_to(common_root).as_posix()
         lp = _infer_yolo_label_path(ip)
         anns = []
@@ -362,13 +415,13 @@ def _build_coco_from_yolo_split(
                             poly.extend([round(px, 2), round(py, 2)])
                         anns.append((cid, [round(x0, 2), round(y0, 2), round(x1 - x0, 2), round(y1 - y0, 2)], [poly]))
                         has_poly = True
-        return idx + 1, rel, w, h, anns, has_poly
+        return idx + 1, rel, w, h, anns, has_poly, orientation
 
     with ThreadPoolExecutor(max_workers=min(16, max(2, os.cpu_count() or 4))) as ex:
         parsed = list(ex.map(_read_one, enumerate(imgs)))
 
     max_cid = len(class_names) - 1
-    for _, _, _, _, anns, _ in parsed:
+    for _, _, _, _, anns, _, _ in parsed:
         for cid, _, _ in anns:
             if cid > max_cid:
                 max_cid = cid
@@ -379,8 +432,10 @@ def _build_coco_from_yolo_split(
     coco_anns = []
     ann_id = 1
     any_poly = False
-    for img_id, rel, w, h, anns, has_poly in parsed:
+    for img_id, rel, w, h, anns, has_poly, orientation in parsed:
         coco_imgs.append({"id": img_id, "file_name": rel, "width": w, "height": h})
+        if 2 <= orientation <= 8:
+            coco_imgs[-1]["sparrow_exif_transpose"] = True
         any_poly = any_poly or has_poly
         for cid, bbox, seg in anns:
             coco_anns.append(
@@ -401,7 +456,7 @@ def _build_coco_from_yolo_split(
         "annotations": coco_anns,
         "categories": [{"id": i, "name": nm} for i, nm in enumerate(class_names)],
     }
-    ann_json.write_text(json.dumps(payload), encoding="utf-8")
+    ann_json = _write_annotation_cache(ann_json, payload)
     return SplitSpec(common_root, ann_json, len(coco_imgs), len(coco_anns), any_poly)
 
 
@@ -429,11 +484,11 @@ def _build_coco_from_voc_dir(
         ip = by_stem.get(xp.stem)
         if ip is None:
             continue
+        root = ET.parse(xp).getroot()
         with Image.open(ip) as im:
-            w, h = im.size
+            w, h = _pixel_annotation_size(im, root.findtext("size/width"), root.findtext("size/height"))
         rel = ip.relative_to(root_dir).as_posix()
         coco_imgs.append({"id": img_id, "file_name": rel, "width": w, "height": h})
-        root = ET.parse(xp).getroot()
         for obj in root.findall("object"):
             cname = (obj.findtext("name") or "").strip()
             if not cname:
@@ -468,14 +523,13 @@ def _build_coco_from_voc_dir(
                 ann_id += 1
         img_id += 1
 
-    cache_dir.mkdir(parents=True, exist_ok=True)
     ann_json = cache_dir / f"{split_name}_voc.json"
     payload = {
         "images": coco_imgs,
         "annotations": coco_anns,
         "categories": [{"id": i, "name": nm} for i, nm in enumerate(discovered_names)],
     }
-    ann_json.write_text(json.dumps(payload), encoding="utf-8")
+    ann_json = _write_annotation_cache(ann_json, payload)
     return SplitSpec(root_dir, ann_json, len(coco_imgs), len(coco_anns), False), discovered_names
 
 
@@ -496,14 +550,12 @@ def _build_coco_from_labelme_dir(
     any_poly = False
 
     for img_id, ip in enumerate(imgs, start=1):
+        jp = ip.with_suffix(".json")
+        doc = json.loads(jp.read_text(encoding="utf-8")) if jp.is_file() else {}
         with Image.open(ip) as im:
-            w, h = im.size
+            w, h = _pixel_annotation_size(im, doc.get("imageWidth"), doc.get("imageHeight"))
         rel = ip.relative_to(root_dir).as_posix()
         coco_imgs.append({"id": img_id, "file_name": rel, "width": w, "height": h})
-        jp = ip.with_suffix(".json")
-        if not jp.is_file():
-            continue
-        doc = json.loads(jp.read_text(encoding="utf-8"))
         for sh in doc.get("shapes", []):
             cname = str(sh.get("label", "")).strip()
             pts = sh.get("points") or []
@@ -544,14 +596,13 @@ def _build_coco_from_labelme_dir(
             )
             ann_id += 1
 
-    cache_dir.mkdir(parents=True, exist_ok=True)
     ann_json = cache_dir / f"{split_name}_labelme.json"
     payload = {
         "images": coco_imgs,
         "annotations": coco_anns,
         "categories": [{"id": i, "name": nm} for i, nm in enumerate(discovered)],
     }
-    ann_json.write_text(json.dumps(payload), encoding="utf-8")
+    ann_json = _write_annotation_cache(ann_json, payload)
     return SplitSpec(root_dir, ann_json, len(coco_imgs), len(coco_anns), any_poly), discovered, any_poly
 
 
@@ -566,18 +617,17 @@ def _inspect_coco_json(images_dir: Path, ann_json: Path) -> tuple[SplitSpec, lis
 
 
 def _resolve_yolo_split_path(yaml_dir: Path, root: Path, rel_str: str) -> Path:
-    p = Path(rel_str)
-    if p.is_absolute() and p.exists():
-        return p
-    for cand in (root / p, yaml_dir / p, (yaml_dir / p.name), root / "images" / p.name):
+    p = Path(rel_str).expanduser()
+    candidates = [root / p, yaml_dir / p]
+    if p.parts and p.parts[0] == "..":
+        # Roboflow exports can contain ../train/images when the YAML
+        # and train/ actually sit next to each other.
+        candidates.append(yaml_dir.joinpath(*p.parts[1:]))
+    if not p.is_absolute() and (len(p.parts) == 1 or p.parent.name == "images"):
+        candidates.extend([yaml_dir / p.name, root / "images" / p.name])
+    for cand in candidates:
         if cand.exists():
             return cand.resolve()
-    # Handle Roboflow `../train/images` when data.yaml sits inside root directly
-    stripped = str(rel_str).lstrip("./\\")
-    if stripped.startswith(".."):
-        cand2 = yaml_dir / stripped.split("/", 1)[-1] if "/" in stripped else yaml_dir / stripped
-        if cand2.exists():
-            return cand2.resolve()
     raise FileNotFoundError(f"Could not locate dataset split path '{rel_str}' relative to {root}")
 
 
@@ -627,13 +677,17 @@ def resolve_dataset(data: str | Path, *, classes: list[str] | None = None) -> Re
 
         # Subcase 1B: Ultralytics YOLO `data.yaml` (`train: images/train`, `val: images/val`, `names: ...`)
         names = _parse_names_field(cfg.get("names"), cfg.get("nc"))
+        exif_transpose = cfg.get("exif_transpose", True)
+        if not isinstance(exif_transpose, bool):
+            raise ValueError("exif_transpose must be true or false in the dataset YAML.")
         splits = {}
         has_masks = False
         for sp_key, norm_key in (("train", "train"), ("val", "val"), ("valid", "val"), ("test", "test")):
             if sp_key not in cfg or not cfg[sp_key]:
                 continue
-            sp_src = _resolve_yolo_split_path(p.parent, root, str(cfg[sp_key]))
-            spec = _build_coco_from_yolo_split(norm_key, sp_src, names, cache_dir)
+            raw_paths = cfg[sp_key] if isinstance(cfg[sp_key], list) else [cfg[sp_key]]
+            sp_src = [_resolve_yolo_split_path(p.parent, root, str(item)) for item in raw_paths]
+            spec = _build_coco_from_yolo_split(norm_key, sp_src, names, cache_dir, exif_transpose=exif_transpose)
             splits[norm_key] = spec
             has_masks = has_masks or spec.has_masks
         return ResolvedDataset(p.stem, root, splits, names, list(range(len(names))), has_masks)
@@ -1036,6 +1090,8 @@ def split_dataset(
                 except Exception:
                     pass
             im_entry = {"id": next_img_id, "_abs": abs_img, "width": im["width"], "height": im["height"]}
+            if im.get("sparrow_exif_transpose"):
+                im_entry["sparrow_exif_transpose"] = True
             all_images.append(im_entry)
             anns_by_img[next_img_id] = local_anns[int(im["id"])]
             next_img_id += 1
@@ -1236,6 +1292,8 @@ def split_dataset(
                 for new_iid, im in enumerate(ims, start=1):
                     rel = im["_abs"].relative_to(base_images_root).as_posix()
                     out_imgs.append({"id": new_iid, "file_name": rel, "width": im["width"], "height": im["height"]})
+                    if im.get("sparrow_exif_transpose"):
+                        out_imgs[-1]["sparrow_exif_transpose"] = True
                     for a in anns_by_img[im["id"]]:
                         ac = dict(a)
                         ac["id"] = aid
@@ -1270,11 +1328,26 @@ def split_dataset(
                 for idx_im, im in enumerate(ims, start=1):
                     abs_src: Path = im["_abs"]
                     rel_no_ext = abs_src.relative_to(base_images_root).with_suffix("").as_posix().replace("/", "__")
-                    stem = rel_no_ext if rel_no_ext not in seen_stems else f"{rel_no_ext}_{idx_im:05d}"
-                    seen_stems.add(stem)
+                    stem = rel_no_ext
+                    suffix = idx_im
+                    while stem.casefold() in seen_stems:
+                        stem = f"{rel_no_ext}_{suffix:05d}"
+                        suffix += 1
+                    seen_stems.add(stem.casefold())
                     dst_img = sp_img_dir / f"{stem}{abs_src.suffix}"
                     dst_lbl = sp_lbl_dir / f"{stem}.txt"
-                    _link_or_copy_file(abs_src, dst_img)
+                    # YOLO labels have no metadata to disambiguate raw versus
+                    # displayed pixels. Bake orientation into tagged photos only.
+                    with Image.open(abs_src) as source_image:
+                        tagged = 2 <= exif_orientation(source_image) <= 8
+                        if tagged:
+                            upright = orient_image(source_image, im).convert("RGB")
+                            upright.info.pop("exif", None)
+                            dst_img = dst_img.with_suffix(".png")
+                            with dst_img.open("xb") as target:
+                                upright.save(target, format="PNG")
+                    if not tagged:
+                        _link_or_copy_file(abs_src, dst_img)
                     generated_rels.append(dst_img.relative_to(stage_dir).as_posix())
 
                     iw = max(1.0, float(im["width"]))

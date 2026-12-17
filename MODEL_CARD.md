@@ -40,6 +40,12 @@ Choose `sparrow-l` for higher accuracy or `sparrow-scratch` to evaluate a compac
 
 ---
 
+## Sparrow 1.0.5
+
+The four pretrained checkpoints are unchanged. You can now [train from several image folders](https://github.com/Solenvo/sparrow/blob/main/CUSTOM_DATA.md) in one YOLO split, including on read-only storage. For phone photos, Sparrow uses the displayed orientation for YOLO labels by default. Set `exif_transpose: false` if you annotated the stored pixels.
+
+ONNX models follow `model.to("cuda:1")` and `model.to("cpu")`. After the first prediction, `model.info()` reports the active backend and the reason for an accelerator fallback.
+
 ## Sparrow 1.0.4
 
 You can now load the [road damage detector](https://huggingface.co/Solenvo/sparrow-rdd2022) with `Sparrow.from_pretrained("Solenvo/sparrow-rdd2022")`. When several checkpoints share a repository, use `filename` to choose one. For example, `Sparrow.from_pretrained("Solenvo/sparrow", filename="sparrow-l.pt")` loads Sparrow-L.

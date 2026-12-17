@@ -229,10 +229,12 @@ class AdaptiveInferenceEngine:
             self.device.type != "cuda"
             or (HAS_TRITON and cc_maj >= 8 and self.requested_backend not in ("cuda-graph", "pytorch", "eager"))
         )
+        self.fallback_reason: str | None = None
         if use_triton_fast:
             try:
                 fast_mod = upgrade_deployed_next(copy.deepcopy(self.raw_deployed_cpu), fuse_dense_head=True)
-            except Exception:
+            except Exception as exc:
+                self._record_fallback("Optimized graph", exc)
                 fast_mod = copy.deepcopy(self.raw_deployed_cpu)
         else:
             fast_mod = copy.deepcopy(self.raw_deployed_cpu)
@@ -248,7 +250,8 @@ class AdaptiveInferenceEngine:
                     with torch.inference_mode():
                         _ = test_m(torch.zeros((1, 3, 128, 128), device=self.device, dtype=torch.float16))
                     fast_mod = test_m
-                except Exception:
+                except Exception as exc:
+                    self._record_fallback("MPS FP16", exc)
                     self.fp16 = False
         self.fast_model = fast_mod.eval()
 
@@ -274,6 +277,15 @@ class AdaptiveInferenceEngine:
             else float(getattr(cfg_obj, "nms_iou", 0.60) or 0.60)
         )
         self.active_tier = self._probe_initial_tier()
+
+    def _record_fallback(self, tier: str, reason: Exception | str) -> None:
+        """Report unavailable acceleration without logging on every frame."""
+        detail = str(reason).splitlines()[0][:240] if str(reason) else type(reason).__name__
+        message = f"{tier} unavailable ({detail})"
+        if self.fallback_reason is None:
+            self.fallback_reason = message
+        if self.requested_backend != "auto":
+            warnings.warn(f"{message}. Trying the next backend.", RuntimeWarning, stacklevel=3)
 
     def _cache_get(self, cache: OrderedDict, key: Any) -> Any | None:
         if key in cache:
@@ -318,6 +330,7 @@ class AdaptiveInferenceEngine:
         key = (b, sz)
         cached = self._cache_get(self._turbo_runners, key)
         if cached is not None:
+            self.active_tier = "cuda-turbo (Silicon-Turbo v6.5 CUDAGraph)"
             return cached
         if not self._is_turbo_eligible(b, sz):
             return None
@@ -327,6 +340,7 @@ class AdaptiveInferenceEngine:
             dev_idx = self.device.index if self.device.index is not None else 0
             if load_cuda_turbo_v6(dev_idx) is None:
                 self._turbo_failed = True
+                self._record_fallback("CUDA Turbo", "native CUDA extension could not be loaded")
                 return None
             t_mod = TurboSparrowModel(copy.deepcopy(self.fast_model), img_size=sz)
             runner = TurboGraphRunner(t_mod, batch_size=b, decode_e2e_masks=False)
@@ -336,6 +350,7 @@ class AdaptiveInferenceEngine:
         except Exception as exc:
             self._turbo_error = repr(exc)
             self._turbo_failed = True
+            self._record_fallback("CUDA Turbo", exc)
             return None
 
     def _get_graph_runner(self, b: int, shape: int | tuple[int, int]) -> CUDAGraphRunner | None:
@@ -347,8 +362,14 @@ class AdaptiveInferenceEngine:
         if b not in (1, 2, 4, 8, 16, 32) or h % 32 != 0 or w % 32 != 0:
             return None
         key = (b, h, w)
+        tag = (
+            "rocm-graph"
+            if is_rocm_available()
+            else ("cuda-triton-graph" if (HAS_TRITON and getattr(self, "_cuda_cc_maj", 0) >= 8) else "cuda-graph")
+        )
         cached = self._cache_get(self._graph_runners, key)
         if cached is not None:
+            self.active_tier = tag
             return cached
         try:
             runner = CUDAGraphRunner(
@@ -361,15 +382,11 @@ class AdaptiveInferenceEngine:
                 pin_l2=not is_rocm_available(),
             )
             self._cache_put(self._graph_runners, key, runner)
-            tag = (
-                "rocm-graph"
-                if is_rocm_available()
-                else ("cuda-triton-graph" if (HAS_TRITON and getattr(self, "_cuda_cc_maj", 0) >= 8) else "cuda-graph")
-            )
             self.active_tier = tag
             return runner
-        except Exception:
+        except Exception as exc:
             self._graph_failed = True
+            self._record_fallback(tag, exc)
             return None
 
     @staticmethod
@@ -423,6 +440,7 @@ class AdaptiveInferenceEngine:
         cache = self._cpu_dyn_int8_engines if use_dyn_i8 else self._cpu_float_engines
         cached = self._cache_get(cache, key)
         if cached is not None:
+            self.active_tier = self._native_cpu_tier
             return cached
         try:
             from .cpu_int8_engine import SparrowCpuDynamicInt8Engine, SparrowCpuFloatEngine
@@ -433,14 +451,16 @@ class AdaptiveInferenceEngine:
             eng = eng_cls(self.raw_deployed_cpu, n_threads=n_th, in_hw=key)
             if first_compile:
                 _ = eng.infer_u8_canvas(np.zeros((h, w, 3), dtype=np.uint8), confidence=0.5, decode_masks=False)
+            self._native_cpu_tier = _format_cpu_native_tier(detect_cpu_isa(), dyn_int8=use_dyn_i8)
             self._cache_put(cache, key, eng)
-            self.active_tier = _format_cpu_native_tier(detect_cpu_isa(), dyn_int8=use_dyn_i8)
+            self.active_tier = self._native_cpu_tier
             return eng
-        except Exception:
+        except Exception as exc:
             if use_dyn_i8:
                 self._cpu_dyn_int8_failed = True
             else:
                 self._cpu_float_failed = True
+            self._record_fallback("Native CPU", exc)
             return None
 
     def get_reference_eval_model(self) -> tuple[nn.Module, torch.device, bool]:
@@ -462,6 +482,7 @@ class AdaptiveInferenceEngine:
         key = (in_h, in_w, bool(high_recall))
         cached = self._cache_get(self._ort_engines, key)
         if cached is not None:
+            self.active_tier = cached.active_tier
             return cached
         try:
             import inspect
@@ -487,15 +508,19 @@ class AdaptiveInferenceEngine:
             ort_eng = OnnxInferenceBackend(
                 buf.getvalue(),
                 device_type=self.device.type,
+                device_id=self.device.index,
                 backend=self.requested_backend,
                 imgsz=(in_h, in_w),
                 num_classes=self.num_classes,
             )
             self._cache_put(self._ort_engines, key, ort_eng)
             self.active_tier = ort_eng.active_tier
+            if ort_eng.fallback_reason:
+                self.fallback_reason = ort_eng.fallback_reason
             return ort_eng
-        except Exception:
+        except Exception as exc:
             self._ort_failed = True
+            self._record_fallback("ONNX Runtime", exc)
             return None
 
     def _probe_initial_tier(self) -> str:

@@ -212,7 +212,7 @@ def physical_cpu_count(max_threads: int = 16) -> int:
     return max(1, min(cap, int(n_phys)))
 
 
-def default_cache_dir(*parts: str) -> Path:
+def default_cache_dir(*parts: str, create: bool = True) -> Path:
     """User-writable cross-platform cache directory (`SPARROW_CACHE_DIR` override)."""
     override = os.environ.get("SPARROW_CACHE_DIR")
     if override:
@@ -226,7 +226,8 @@ def default_cache_dir(*parts: str) -> Path:
         xdg = os.environ.get("XDG_CACHE_HOME")
         base = (Path(xdg) if xdg else (Path.home() / ".cache")) / "sparrow"
     out = base.joinpath(*parts)
-    out.mkdir(parents=True, exist_ok=True)
+    if create:
+        out.mkdir(parents=True, exist_ok=True)
     return out
 
 

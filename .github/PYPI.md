@@ -49,7 +49,7 @@ Use a dataset with training and validation splits. The terminal prints the path 
 sparrow train --data dataset.yaml --epochs 30 --output runs/train/first
 ```
 
-If you stop early, run `sparrow train --data dataset.yaml --output runs/train/first --resume`. Sparrow repeats the unfinished epoch. [Checkpoint guide](https://github.com/Solenvo/sparrow/blob/v1.0.4/CUSTOM_DATA.md#training-progress-and-checkpoints) · [Try training in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/02_custom_dataset_finetuning.ipynb)
+If you stop early, run `sparrow train --data dataset.yaml --output runs/train/first --resume`. Sparrow repeats the unfinished epoch. [Checkpoint guide](https://github.com/Solenvo/sparrow/blob/v1.0.5/CUSTOM_DATA.md#training-progress-and-checkpoints) · [Try training in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/02_custom_dataset_finetuning.ipynb)
 
 ## Optional packages
 

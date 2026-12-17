@@ -154,7 +154,7 @@ HISTORICAL_MODEL_ALIASES: dict[str, str] = {
     "official_sparrow_large_apache_champion.pt": "sparrow-l1-historical",
 }
 
-DEFAULT_GITHUB_RELEASE_BASE = "https://github.com/Solenvo/sparrow/releases/download/v1.0.4"
+DEFAULT_GITHUB_RELEASE_BASE = "https://github.com/Solenvo/sparrow/releases/download/v1.0.5"
 DEFAULT_HF_RESOLVE_BASE = "https://huggingface.co/Solenvo/sparrow/resolve/main"
 
 
@@ -356,7 +356,7 @@ def resolve_weights_path(
         if p.is_file():
             resolved = p.resolve()
             if verify_hash:
-                cache_weights_dir = default_cache_dir("weights").resolve()
+                cache_weights_dir = default_cache_dir("weights", create=False).resolve()
                 if resolved.parent == cache_weights_dir:
                     for spec_cand in all_specs.values():
                         if resolved.name == spec_cand.filename and not _verify_sha256(resolved, spec_cand.sha256):
@@ -384,7 +384,7 @@ def resolve_weights_path(
             Path.cwd() / spec.filename,
             Path.cwd() / "weights" / spec.filename,
             repo_root / "weights" / spec.filename,
-            default_cache_dir("weights") / spec.filename,
+            default_cache_dir("weights", create=False) / spec.filename,
             repo_root / spec.local_vault_relpath,
         ]
     )

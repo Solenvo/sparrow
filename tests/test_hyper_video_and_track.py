@@ -352,7 +352,9 @@ def test_qnn_provider_and_ep_fallback(monkeypatch):
             return real_sess(src, sess_options=sess_options, providers=["CPUExecutionProvider"], **kw)
 
         monkeypatch.setattr(ort, "InferenceSession", _flaky_sess)
-        eng = OnnxInferenceBackend(m_p, device_type="cpu", backend="qnn", imgsz=64)
+        with pytest.warns(RuntimeWarning, match="Simulated missing NPU driver"):
+            eng = OnnxInferenceBackend(m_p, device_type="cpu", backend="qnn", imgsz=64)
+        assert "Simulated missing NPU driver" in eng.fallback_reason
         assert len(calls) == 2
         assert eng.active_tier == "onnxruntime (CPUExecutionProvider)"
 

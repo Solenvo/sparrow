@@ -18,6 +18,7 @@ from pathlib import Path
 import platform
 import shutil
 from typing import Any
+import warnings
 
 import numpy as np
 from PIL import Image
@@ -77,21 +78,25 @@ def _resolve_qnn_provider(ort: Any) -> Any:
     return "QNNExecutionProvider"
 
 
-def select_ort_providers(device_type: str = "cpu", requested_backend: str = "auto") -> list[Any]:
+def select_ort_providers(
+    device_type: str = "cpu", requested_backend: str = "auto", *, device_id: int | None = None
+) -> list[Any]:
     """Return ordered ONNX Runtime execution providers matching the target device."""
     import onnxruntime as ort
 
     avail = set(ort.get_available_providers())
     req = requested_backend.strip().lower()
     providers: list[Any] = []
+    # GPU 0 is ORT's default. An explicit zero can trigger a spurious plugin
+    # warning with the built-in CUDA provider in ONNX Runtime 1.31.
+    device_options = {"device_id": device_id} if device_type == "cuda" and device_id not in (0, None) else {}
 
     if req in ("trt", "tensorrt", "onnx-trt") and "TensorrtExecutionProvider" in avail:
-        providers.append(("TensorrtExecutionProvider", {"trt_fp16_enable": True}))
+        providers.append(("TensorrtExecutionProvider", {"trt_fp16_enable": True, **device_options}))
     if device_type == "cuda" or req in ("cuda", "trt", "tensorrt", "onnx-cuda", "onnx-trt"):
-        if "CUDAExecutionProvider" in avail:
-            providers.append("CUDAExecutionProvider")
-        if "ROCMExecutionProvider" in avail:
-            providers.append("ROCMExecutionProvider")
+        for name in ("CUDAExecutionProvider", "ROCMExecutionProvider"):
+            if name in avail:
+                providers.append((name, device_options.copy()) if device_options else name)
     elif device_type == "mps" or req in ("mps", "coreml", "onnx-coreml"):
         if "CoreMLExecutionProvider" in avail:
             providers.append("CoreMLExecutionProvider")
@@ -106,9 +111,8 @@ def select_ort_providers(device_type: str = "cpu", requested_backend: str = "aut
     ):
         providers.append(_resolve_qnn_provider(ort))
 
-    if req in ("dml", "directml", "onnx-dml") or (device_type == "cpu" and req == "auto" and "DmlExecutionProvider" in avail and os.name == "nt"):
-        if "DmlExecutionProvider" in avail and req in ("dml", "directml", "onnx-dml"):
-            providers.append("DmlExecutionProvider")
+    if "DmlExecutionProvider" in avail and req in ("dml", "directml", "onnx-dml"):
+        providers.append("DmlExecutionProvider")
     if req in ("openvino", "onnx-openvino") and "OpenVINOExecutionProvider" in avail:
         providers.append("OpenVINOExecutionProvider")
     elif device_type == "cpu" and req == "auto" and "OpenVINOExecutionProvider" in avail:
@@ -686,6 +690,7 @@ class OnnxInferenceBackend:
         model_bytes_or_path: bytes | str | Path,
         *,
         device_type: str = "cpu",
+        device_id: int | None = None,
         backend: str = "auto",
         imgsz: int | tuple[int, int] = 640,
         n_threads: int | None = None,
@@ -701,13 +706,16 @@ class OnnxInferenceBackend:
             so.intra_op_num_threads = nth
             so.inter_op_num_threads = 1
 
-        providers = select_ort_providers(device_type=device_type, requested_backend=backend)
+        providers = select_ort_providers(device_type=device_type, requested_backend=backend, device_id=device_id)
+        self.fallback_reason: str | None = None
         src = model_bytes_or_path if isinstance(model_bytes_or_path, bytes) else str(model_bytes_or_path)
         try:
             self.session = ort.InferenceSession(src, sess_options=so, providers=providers)
-        except Exception:
+        except Exception as exc:
             if providers != ["CPUExecutionProvider"]:
                 self.session = ort.InferenceSession(src, sess_options=so, providers=["CPUExecutionProvider"])
+                detail = str(exc).splitlines()[0][:240] if str(exc) else type(exc).__name__
+                self.fallback_reason = f"Accelerator initialization failed ({detail})"
             else:
                 raise
         in_meta = self.session.get_inputs()[0]
@@ -724,6 +732,21 @@ class OnnxInferenceBackend:
         self.output_names = [o.name for o in self.session.get_outputs()]
         active_ep = self.session.get_providers()[0] if self.session.get_providers() else "CPUExecutionProvider"
         self.active_tier = f"onnxruntime ({active_ep})"
+        requested = providers[0][0] if isinstance(providers[0], tuple) else providers[0]
+        preference = backend.strip().lower()
+        if preference in ("trt", "tensorrt", "onnx-trt"):
+            requested = "TensorrtExecutionProvider"
+        wants_accelerator = device_type in ("cuda", "mps") or preference in (
+            "cuda", "onnx-cuda", "mps", "coreml", "onnx-coreml", "qnn", "qualcomm",
+            "onnx-qnn", "dml", "directml", "onnx-dml", "openvino", "onnx-openvino",
+        )
+        if self.fallback_reason is None and requested != active_ep:
+            self.fallback_reason = f"ONNX Runtime could not activate {requested}"
+        elif self.fallback_reason is None and active_ep == "CPUExecutionProvider" and wants_accelerator:
+            target = device_type if preference in ("auto", "onnx", "onnxruntime") else preference
+            self.fallback_reason = f"No ONNX Runtime accelerator is available for {target}"
+        if self.fallback_reason:
+            warnings.warn(f"{self.fallback_reason}. Using {active_ep}.", RuntimeWarning, stacklevel=2)
         custom_meta = (self.session.get_modelmeta().custom_metadata_map or {}) if hasattr(self.session, "get_modelmeta") else {}
         try:
             self.default_val_iou: float = float(custom_meta["nms_iou"]) if "nms_iou" in custom_meta else 0.65

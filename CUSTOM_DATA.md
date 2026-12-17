@@ -8,7 +8,7 @@ Sparrow natively trains **both** bounding-box detectors (`task="detect"`) and pi
 
 ---
 
-## 1. Zero-Conversion Dataset Formats Supported Out of the Box
+## 1. Supported dataset formats
 
 Point `data=` directly at any of the following layouts, with no conversion scripts required:
 
@@ -21,6 +21,23 @@ Point `data=` directly at any of the following layouts, with no conversion scrip
    - Per-image `.json` files with `"shapes"` (`"shape_type": "polygon"` trains masks + boxes; `"rectangle"` trains boxes).
 4. **Pascal VOC (`images/*.jpg` + `annotations/*.xml`)**:
    - `<object><name>...</name><bndbox>...</bndbox></object>`, with optional class whitelist filtering (`classes="D00,D10,D20,D40"`).
+
+### Multiple folders and read-only datasets
+
+A YOLO split can combine directories and text files listing image paths. Paths in a text file are relative to that file. Within a split, Sparrow counts the same path once and keeps distinct photos with the same filename.
+
+```yaml
+path: /data/warehouse
+train: [north/images, south/images, extras.txt]
+val: validation/images
+names: [pallet, crate]
+```
+
+If the dataset is read-only, Sparrow saves converted annotations in your user cache. On shared machines, set `SPARROW_CACHE_DIR` to a writable folder before training. This setting also controls downloaded weights. The training option `cache=False` turns off image caching in RAM.
+
+### Photos with rotation metadata
+
+For YOLO, draw labels on the photo as displayed. If your annotation tool used the original stored pixels, set `exif_transpose: false` in the YOLO YAML. For COCO, Sparrow follows the dimensions declared in the annotations. A square image or a 180° rotation can be ambiguous, so use stored pixel coordinates in those cases. The splitter saves EXIF-oriented photos as lossless PNGs for YOLO so that other readers see the same pixels as the labels.
 
 ---
 

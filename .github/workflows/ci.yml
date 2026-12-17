@@ -22,6 +22,8 @@ jobs:
             python-version: "3.10"
           - os: ubuntu-latest
             python-version: "3.12"
+          - os: ubuntu-latest
+            python-version: "3.13"
           - os: macos-latest
             python-version: "3.12"
           - os: windows-latest
@@ -57,7 +59,11 @@ jobs:
         run: |
           python -m venv /tmp/sparrow_base_venv
           /tmp/sparrow_base_venv/bin/pip install --upgrade pip
-          /tmp/sparrow_base_venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          if [[ "${{ matrix.python-version }}" == "3.10" ]]; then
+            /tmp/sparrow_base_venv/bin/pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
+          else
+            /tmp/sparrow_base_venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          fi
           /tmp/sparrow_base_venv/bin/pip install dist_ci/*.whl
           cd /tmp
           /tmp/sparrow_base_venv/bin/python -c "

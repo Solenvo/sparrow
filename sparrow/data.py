@@ -11,6 +11,31 @@ import torch
 from PIL import Image, ImageDraw, ImageEnhance, ImageOps
 from torch.utils.data import Dataset
 
+
+def exif_orientation(image: Image.Image) -> int:
+    """Return the orientation tag without decoding the image pixels."""
+    try:
+        return int(image.getexif().get(274, 1))
+    except (OSError, ValueError, TypeError, SyntaxError):
+        return 1
+
+
+def orient_image(image: Image.Image, record: dict | None = None) -> Image.Image:
+    """Match the coordinate system of the annotations, or the displayed photo for prediction."""
+    if record is not None and not record.get("sparrow_exif_transpose"):
+        # Pixel annotations are assumed to describe stored pixels unless the
+        # declared dimensions unambiguously describe a rotated photo.
+        declared = (record.get("width"), record.get("height"))
+        if declared == image.size or declared != image.size[::-1]:
+            return image
+        if exif_orientation(image) not in (5, 6, 7, 8):
+            return image
+    try:
+        return ImageOps.exif_transpose(image)
+    except (OSError, ValueError, TypeError, SyntaxError):
+        return image
+
+
 try:
     from pycocotools import mask as mask_utils
 except ImportError:
@@ -631,7 +656,7 @@ class CocoDataset(Dataset):
     def raw(self, index):
         info = self.images[index]
         with Image.open(self.root / info["file_name"]) as source:
-            image = source.convert("RGB")
+            image = orient_image(source, info).convert("RGB")
         boxes, labels, masks = [], [], []
         width, height = image.size
         for annotation in self.annotations.get(info["id"], []):
@@ -665,7 +690,7 @@ class CocoDataset(Dataset):
             return self.raw(index)
         info = self.images[index]
         with Image.open(self.root / info["file_name"]) as source:
-            image = source.convert("RGB")
+            image = orient_image(source, info).convert("RGB")
         width, height = image.size
         if self._preindexed_poly is not None:
             cached = self._preindexed_poly[index]

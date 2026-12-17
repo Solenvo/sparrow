@@ -176,6 +176,7 @@ def autolabel_folder(
                     "file_name": dst_img.name,
                     "width": res.orig_shape[1],
                     "height": res.orig_shape[0],
+                    "sparrow_exif_transpose": True,
                 }
             )
             anns = res.to_coco_annotations(image_id=idx, start_ann_id=next_ann_id)

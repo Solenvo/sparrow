@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import concurrent.futures
+from contextlib import ExitStack
 import json
+import math
 import os
 from pathlib import Path
 import queue
@@ -23,6 +25,20 @@ from .ui import AdaptiveProgressBar
 from .utils import physical_cpu_count
 
 VIDEO_EXTS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v", ".mpeg", ".mpg"}
+
+
+def _capture_metadata(cap: Any, cv2: Any, is_live: bool) -> tuple[float, int]:
+    """Some capture drivers return NaN or negative values for unknown properties."""
+    def positive(prop: int, default: float) -> float:
+        try:
+            value = float(cap.get(prop))
+        except (TypeError, ValueError, OverflowError, RuntimeError, cv2.error):
+            return default
+        return value if math.isfinite(value) and value > 0 else default
+
+    fps = positive(cv2.CAP_PROP_FPS, 30.0)
+    count = 0 if is_live else int(positive(cv2.CAP_PROP_FRAME_COUNT, 0.0))
+    return fps, count
 
 
 def is_video_or_stream_source(source: Any) -> bool:
@@ -734,10 +750,7 @@ def iter_hyper_video(
                 cap.release()
                 raise FileNotFoundError(f"Could not open video/stream source: {display_source}")
         use_drop_stale = is_live if drop_stale is None else bool(drop_stale)
-        fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
-        total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-        if is_live:
-            total_f = 0
+        fps, total_f = _capture_metadata(cap, cv2, is_live)
         if max_frames is not None and total_f > 0:
             total_f = min(total_f, max_frames * step_stride)
         show_bar = total_f > 0 and not quiet
@@ -966,17 +979,19 @@ def iter_hyper_video(
             completed_cleanly = True
         finally:
             stop_event.set()
-            if json_stream is not None:
-                json_stream.close()
-            if grabber is not None:
-                grabber.stop()
-            if prefetcher is not None:
-                prefetcher.stop()
-            if async_writer is not None:
-                async_writer.finish(flush=completed_cleanly)
-            cap.release()
-            if show_bar:
-                pbar.close()
+            # Run every cleanup even if a writer reports an error while draining.
+            with ExitStack() as cleanup:
+                if show_bar:
+                    cleanup.callback(pbar.close)
+                cleanup.callback(cap.release)
+                if async_writer is not None:
+                    cleanup.callback(async_writer.finish, flush=completed_cleanly)
+                if prefetcher is not None:
+                    cleanup.callback(prefetcher.stop)
+                if grabber is not None:
+                    cleanup.callback(grabber.stop)
+                if json_stream is not None:
+                    cleanup.callback(json_stream.close)
         return
 
     # Pure imageio fallback when OpenCV is not installed

@@ -15,11 +15,12 @@ from typing import Any, Iterator
 import warnings
 
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image
 import torch
 
 from ._video_urls import youtube_video_id
 from .backends import AdaptiveInferenceEngine, align_imgsz, doctor_report
+from .data import orient_image
 from .datasets import IMAGE_EXTS, audit_dataset, resolve_dataset, split_dataset
 from .evaluator import evaluate_split, infer_pil_advanced
 from .hub import (
@@ -58,11 +59,7 @@ from .workflows import autolabel_folder
 
 def _exif_rgb(im: Image.Image) -> Image.Image:
     """Apply smartphone EXIF orientation transpose if present before converting to RGB."""
-    try:
-        im = ImageOps.exif_transpose(im)
-    except Exception:
-        pass
-    return im.convert("RGB")
+    return orient_image(im).convert("RGB")
 
 
 def _save_image_outputs(
@@ -194,6 +191,7 @@ class Sparrow:
                 self._engine = OnnxInferenceBackend(
                     p_cand,
                     device_type=self.device.type,
+                    device_id=self.device.index,
                     backend=self.backend_pref,
                     imgsz=def_sz,
                     num_classes=len(c_names),
@@ -242,10 +240,23 @@ class Sparrow:
         return self._engine
 
     def to(self, device: str | torch.device) -> "Sparrow":
-        self.device = resolve_device(device)
-        if self.model is not None:
-            self.model = self.model.to(self.device)
-            self._engine = None
+        target = resolve_device(device)
+        with self._predict_lock:
+            if self.model is not None:
+                self.model = self.model.to(target)
+                self._engine = None
+            elif isinstance(self._engine, OnnxInferenceBackend) and target != self.device:
+                # Provider selection is fixed at session creation. Commit the
+                # new session and device together only if initialization succeeds.
+                self._engine = OnnxInferenceBackend(
+                    self.metadata["source"],
+                    device_type=target.type,
+                    device_id=target.index,
+                    backend="cpu" if target.type == "cpu" else self.backend_pref,
+                    imgsz=self.metadata["imgsz"],
+                    num_classes=len(self.names),
+                )
+            self.device = target
             self._fast_preproc = None
         return self
 
@@ -1237,6 +1248,7 @@ class Sparrow:
             "deployed_parameters": int(dep_p),
             "device": str(self.device),
             "active_backend": self.engine.active_tier,
+            "fallback_reason": getattr(self.engine, "fallback_reason", None),
             "available_presets": {
                 k: {
                     "status": v.status,

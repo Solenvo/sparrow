@@ -33,6 +33,21 @@ sparrow doctor
 sparrow benchmark model=sparrow imgsz=640 batch=1
 ```
 
+Run one prediction before checking the backend. Some engines compile or choose a provider on first use.
+
+```python
+from sparrow import Sparrow
+
+model = Sparrow("sparrow.onnx", device="auto")
+result = model("photo.jpg")[0]
+info = model.info()
+print(info["active_backend"])
+if info["fallback_reason"]:
+    print(info["fallback_reason"])
+```
+
+On a machine with two visible GPUs, `model.to("cuda:1")` opens a new ONNX Runtime session on the second GPU. This requires an accelerator-enabled ONNX Runtime installation. If the provider cannot start, Sparrow reports the fallback and tries the CPU. Call `model.to("cpu")` to switch back.
+
 > **What the timer covers.** `model.benchmark()` times `forward_tensor` after warmup. Native CUDA and MPS inputs start on the device. The timer includes any static graph input copy and excludes image preprocessing and later `predict()` steps. See `harness`, `input_device`, `input_dtype` and `input_layout` in the result. The [RTX 4090 mask benchmark](runs/README.md#nvidia-geforce-rtx-4090) uses a separate graph that also decodes masks.
 >
 > ```bash
