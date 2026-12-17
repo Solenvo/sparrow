@@ -14,5 +14,6 @@ test -f "$app/scene_skate_raw.jpg"
 test -x "$app/SparrowField"
 mkdir -p "$output/Payload"
 ditto "$app" "$output/Payload/SparrowField.app"
-ditto -c -k --keepParent "$output/Payload" "$output/SparrowField-unsigned.ipa"
+# Extended attributes in AppleDouble files can invalidate downstream signatures.
+ditto -c -k --norsrc --noextattr --keepParent "$output/Payload" "$output/SparrowField-unsigned.ipa"
 (cd "$output" && shasum -a 256 SparrowField-unsigned.ipa > SHA256SUMS.txt)

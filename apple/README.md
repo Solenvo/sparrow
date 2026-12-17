@@ -47,7 +47,7 @@ final class Analysis: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 
 Pass the compiled model URL from `Bundle.main.url(forResource: "Refined512", withExtension: "mlmodelc")`. Keep the delegate alive and use a dedicated serial analysis queue with `alwaysDiscardsLateVideoFrames = true`. If the encoder shares your capture callback, hand off at most one frame to a separate analysis queue and keep encoding. Return results with their timestamps so a stale detection cannot steer the camera. [Apple’s frame drop guide](https://developer.apple.com/library/archive/technotes/tn2445/_index.html) explains how to distinguish late frames from capture interruptions.
 
-Core ML can choose among CPU, GPU and Neural Engine. Selecting CPU + NE still allows CPU fallback. To inspect placement, use [Xcode’s Core ML performance report](https://developer.apple.com/documentation/coreml/analyzing-a-core-ml-model-s-performance-in-xcode) on the target device.
+Core ML can choose among CPU, GPU and Neural Engine. Selecting CPU + NE still allows CPU fallback. On iOS 18 and later, after timing ends, the app requests a compute plan. When available, the results and JSON report show how many operations prefer each device. These counts say nothing about the time spent on each chip. To inspect placement, use [Xcode’s Core ML performance report](https://developer.apple.com/documentation/coreml/analyzing-a-core-ml-model-s-performance-in-xcode) on the target device.
 
 ## Export a model
 
@@ -72,6 +72,25 @@ Both paths omit mask outputs. The dense Person graph removes unused class projec
 Square inputs are 416, 512 and 640. Wide512 is 512 × 288 for a landscape 16:9 camera. It preserves the scale of a player in a 512 × 512 letterboxed frame while processing 44% fewer pixels. Padding and context change, so measure both on the same game.
 
 Feed the `images` input a BGRA pixel buffer at the chosen dimensions. Preserve aspect ratio, round each scaled dimension to the nearest integer (ties to even) and center the image on RGB (114, 114, 114). Divide any odd padding with the extra pixel at the right or bottom. Boxes use a top-left origin. Subtract the padding, undo each axis scale and clip to the original frame.
+
+## Choosing an input size
+
+For a first camera test, compare Refined 512 with Dense 640. Refined 512 had higher overall AP. Dense 640 recovered more of the smallest people at the same confidence setting.
+
+These are **person boxes from the PyTorch FP32 source graphs** on the released checkpoint. AP averages IoU thresholds 0.50 through 0.95. Small-person recall uses IoU 0.50 and confidence 0.45. Small means an annotated area below 32² pixels in the original image.
+
+| Input | Graph | COCO AP | COCO small AP | COCO small recall | Sports small recall |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 416 | Dense | 41.18 | 14.41 | 27.1% | 31.1% |
+| 416 | Refined | 47.52 | 21.95 | 32.1% | 33.8% |
+| 512 | Dense | 45.17 | 19.05 | 35.6% | 37.1% |
+| 512 | Refined | 51.89 | 28.24 | 41.7% | 42.6% |
+| 640 | Dense | 48.37 | 24.03 | 44.3% | 51.2% |
+| 640 | Refined | 54.95 | 32.79 | 49.1% | 57.9% |
+| 512 × 288 | Dense | 39.45 | 13.16 | 23.5% | 26.8% |
+| 512 × 288 | Refined | 45.20 | 19.33 | 27.7% | 29.1% |
+
+The [full set](benchmarks/coco-people-fp32.json) has 5,000 images. The [sports subset](benchmarks/sports-people-fp32.json) includes 598 small people. Wide inputs keep the whole photograph, so tall photos receive more padding. Use your camera's aspect ratio when comparing sizes.
 
 ## Reproduce the person evaluation
 

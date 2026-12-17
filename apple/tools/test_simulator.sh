@@ -31,6 +31,7 @@ assert report["warmupFrames"] == 10
 assert report["timing"]["totalMS"]["p95"] >= report["timing"]["totalMS"]["p50"] > 0
 assert report["sourceWidth"] == 1280 and report["sourceHeight"] == 715
 assert report["settings"]["camera"] is False
+assert report["lastFramePeople"] >= 1
 print("The offline run completed and exported a 100-frame report.")
 PY
         sleep 1

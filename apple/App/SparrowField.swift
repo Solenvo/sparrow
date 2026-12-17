@@ -17,12 +17,14 @@ private final class Controller: ObservableObject {
     @Published var active: AnalysisRun?
     @Published var phase = "Ready"
     @Published var result: URL?
+    @Published var placement: Placement?
     @Published var failure: String?
     private var generation = UUID()
 
     func start() {
         guard active == nil else { return }
         result = nil
+        placement = nil
         failure = nil
         readout = Readout()
         phase = "Loading"
@@ -36,7 +38,9 @@ private final class Controller: ObservableObject {
                 case .frame(let snapshot):
                     self.phase = "Measuring"
                     self.readout = snapshot
-                case .finished(let url):
+                case .summarizing: self.phase = "Saving"
+                case .finished(let url, let plan):
+                    self.placement = plan
                     self.result = url
                     self.phase = url == nil ? "Ready" : "Complete"
                     self.active = nil
@@ -56,6 +60,7 @@ private final class Controller: ObservableObject {
         readout = Readout()
         phase = "Ready"
         result = nil
+        placement = nil
     }
 }
 
@@ -219,6 +224,10 @@ private struct FieldView: View {
             Stepper("Confidence  \(String(format: "%.2f", model.settings.confidence))",
                     value: $model.settings.confidence, in: 0.1...0.9, step: 0.05)
                 .monospacedDigit()
+            if let plan = model.placement {
+                Text("Preferred ops   CPU \(plan.cpu)   GPU \(plan.gpu)   NE \(plan.neuralEngine)")
+                    .font(.caption).monospacedDigit()
+            }
             if let prediction = reading.summary.predictionMS {
                 Text("Core ML alone   \(number(prediction.p50)) ms p50").font(.footnote).monospacedDigit()
             } else {
@@ -237,6 +246,7 @@ private struct FieldView: View {
                       systemImage: active ? "stop.fill" : "play.fill")
                     .font(.headline).frame(maxWidth: .infinity, minHeight: 34)
             }.buttonStyle(.borderedProminent).tint(active ? .white : accent)
+                .disabled(model.phase == "Saving")
             if let url = model.result {
                 ShareLink(item: url) {
                     Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44)

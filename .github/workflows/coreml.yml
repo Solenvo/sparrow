@@ -3,6 +3,9 @@ name: Core ML camera
 on:
   push:
     branches: [ios/coreml-camera]
+    paths-ignore:
+      - "**/*.md"
+      - "apple/benchmarks/*.json"
   workflow_dispatch:
 
 permissions:
@@ -72,6 +75,7 @@ jobs:
             apple/tools/
             apple/Models/
             apple/README.md
+            apple/benchmarks/
             apple/timings.json
             LICENSE
             NOTICE

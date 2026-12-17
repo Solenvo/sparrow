@@ -57,9 +57,11 @@ struct Report: Encodable {
     let sourceWidth: Int
     let sourceHeight: Int
     let elapsedSeconds: Double
+    let lastFramePeople: Int
     let droppedBuffers: Int
     let timing: TimingSummary
     let windows: [Window]
+    var preferredOperations: Placement?
 
     func save() throws -> URL {
         let url = FileManager.default.temporaryDirectory
@@ -74,7 +76,8 @@ struct Report: Encodable {
 enum RunEvent {
     case running
     case frame(Readout)
-    case finished(URL?)
+    case summarizing
+    case finished(URL?, Placement?)
     case failed(String)
 }
 
@@ -250,25 +253,47 @@ final class AnalysisRun: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate 
             NotificationCenter.default.removeObserver(self)
             if self.session.isRunning { self.session.stopRunning() }
         }
-        do {
-            var url: URL?
-            if !samples.isEmpty {
-                markWindow()
-                readout.summary = TimingSummary(samples)
-                readout.thermal = thermalLabel()
-                send(.frame(readout))
-                var info = utsname()
-                uname(&info)
-                let hardware = withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-                url = try Report(settings: settings, model: settings.model, hardware: hardware,
-                                 system: ProcessInfo.processInfo.operatingSystemVersionString,
-                                 lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
-                                 warmupFrames: warmup, sourceWidth: Int(readout.dimensions.width),
-                                 sourceHeight: Int(readout.dimensions.height), elapsedSeconds: readout.elapsed,
-                                 droppedBuffers: readout.dropped, timing: readout.summary, windows: windows).save()
-            }
-            send(.finished(url))
+        guard !samples.isEmpty else {
+            send(.finished(nil, nil))
             if let error { send(.failed(error.localizedDescription)) }
+            return
+        }
+        markWindow()
+        readout.summary = TimingSummary(samples)
+        readout.thermal = thermalLabel()
+        send(.frame(readout))
+        send(.summarizing)
+        var info = utsname()
+        uname(&info)
+        let hardware = withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        let report = Report(settings: settings, model: settings.model, hardware: hardware,
+                            system: ProcessInfo.processInfo.operatingSystemVersionString,
+                            lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                            warmupFrames: warmup, sourceWidth: Int(readout.dimensions.width),
+                            sourceHeight: Int(readout.dimensions.height), elapsedSeconds: readout.elapsed,
+                            lastFramePeople: readout.people.count, droppedBuffers: readout.dropped,
+                            timing: readout.summary, windows: windows)
+
+        // Inspect placement only after releasing the detector. An unavailable
+        // or slow plan must never prevent access to the timing report.
+        let reason = error?.localizedDescription
+        Task { [weak self] in
+            let placement = await Placement.read(for: report.settings)
+            self?.frames.async { [weak self] in self?.publish(report, placement, reason) }
+        }
+        frames.asyncAfter(deadline: .now() + 5) { [weak self] in self?.publish(report, nil, reason) }
+    }
+
+    private var published = false
+
+    private func publish(_ report: Report, _ placement: Placement?, _ reason: String?) {
+        guard !published else { return }
+        published = true
+        var output = report
+        output.preferredOperations = placement
+        do {
+            send(.finished(try output.save(), placement))
+            if let reason { send(.failed(reason)) }
         } catch { send(.failed(error.localizedDescription)) }
     }
 }
