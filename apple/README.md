@@ -83,6 +83,21 @@ Feed the `images` input a BGRA pixel buffer at the chosen dimensions. Preserve a
 
 For automatic framing, start with **Refined 512**. Try **Dense 640** if you miss players at the far end of the field. In the sports subset, Dense 640 found 50 more small people but produced 113 more false detections. If the phone has the headroom, **Refined 640** found the most small people.
 
+### Live camera on iPhone 16 Pro
+
+We timed person detection from a 720p camera buffer to the final boxes. Each run averaged 30 fps. The app analyzed 7,655 frames and reported no drops.
+
+| Model | Scene | Duration | Frames | p50 | p95 |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| Refined Wide (512 × 288) | Match | 53.1 s | 1,594 | 18.54 ms | 19.82 ms |
+| Refined 640 | Match | 56.7 s | 1,702 | 29.54 ms | 40.48 ms |
+| Dense 640 | Quiet scene | 118.8 s | 3,565 | 14.63 ms | 15.55 ms |
+| Refined 512 | Initial check | 26.5 s | 794 | 27.94 ms | 31.19 ms |
+
+The phone was charging over USB. All 27 iOS thermal readings were nominal. The longest run lasted just under two minutes with video encoding off. Sustained streaming remains untested.
+
+[Inspect the intervals](https://sparrow.solenvo.com/docs/iphone/#thermal) · [Compare all eight models](https://sparrow.solenvo.com/docs/iphone/#compare)
+
 ### Sports scenes on Core ML
 
 We ran the eight FP16 packages on a Mac using 429 COCO val2017 photos with sports equipment. The 1,989 person annotations include spectators. AP averages box IoU thresholds 0.50 through 0.95. Counts and precision use confidence 0.45 and IoU 0.50. The 598 small people each have an annotated area below 32² pixels in the original image.
