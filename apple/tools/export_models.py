@@ -65,6 +65,9 @@ def verify(model, path, shape, dense):
             check["best_iou"] = float(iou(similar, expected[scores.argmax()]).max(initial=0))
 
         if dense:
+            index = scores.argmax()
+            check["leading_box"] = [expected[index].round(2).tolist(), actual[index].round(2).tolist()]
+            check["p99_pixel_error"] = float(np.quantile(np.abs(expected - actual), 0.99))
             error = np.abs(probabilities - scores)
             check["mean_score_error"] = float(error.mean())
             check["p99_score_error"] = float(np.quantile(error, 0.99))

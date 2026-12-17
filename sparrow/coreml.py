@@ -15,6 +15,41 @@ from .onnx_hyper_export import SparrowFlipOnnxModel, SparrowHyperOnnxModel, Spar
 from .utils import write_json
 
 
+class _EdgeAverage(nn.Module):
+    """Make the denominator of partial attention pooling windows explicit."""
+
+    def __init__(self, height: int, width: int, stride: int):
+        super().__init__()
+        self.pad = nn.ZeroPad2d((0, -width % stride, 0, -height % stride))
+        self.pool = nn.AvgPool2d(stride, stride)
+        coverage = self.pool(self.pad(torch.ones(1, 1, height, width)))
+        self.register_buffer("correction", coverage.reciprocal(), persistent=False)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.pool(self.pad(x)) * self.correction
+
+
+def _static_pooling(wrapper: nn.Module, size: tuple[int, int]) -> None:
+    # The attention maps at 416 are 26 and 13 pixels wide. Core ML can
+    # include implicit right/bottom padding in ceil-mode pool denominators.
+    # PyTorch averages only the valid pixels in each partial window.
+    for level, block in enumerate(wrapper.backbone.context):
+        h, w = (side // (16 << level) for side in size)
+        k = block.kv_stride
+        if k > 1 and (h % k or w % k):
+            block.pool = _EdgeAverage(h, w, k)
+
+
+class _CameraDense(SparrowNpuOnnxModel):
+    def _dfl_distance(self, logits: torch.Tensor, h: int, w: int, *, fp32: bool) -> torch.Tensor:
+        # Keep each side's bin distribution on the channel axis. Flattening
+        # large feature maps into the width of a 4D softmax loses localization
+        # on some Core ML runtimes, including at a 640-pixel square input.
+        probs = logits.reshape(-1, self.reg_max, h, w).softmax(dim=1)
+        distance = torch.nn.functional.conv2d(probs, self.dfl_conv.weight[:1])
+        return distance.reshape(-1, 4, h, w)
+
+
 def _output_rows(module: nn.Conv2d, rows: list[int] | slice) -> nn.Conv2d:
     """Select independent outputs of a 1x1 projection without introducing a runtime gather."""
     if module.groups != 1 or module.kernel_size != (1, 1):
@@ -29,7 +64,7 @@ def _output_rows(module: nn.Conv2d, rows: list[int] | slice) -> nn.Conv2d:
 
 def _dense_detector(model: nn.Module, size: tuple[int, int], class_index: int | None) -> SparrowNpuOnnxModel:
     """Keep the original box math and the selected class logit at every pyramid location."""
-    graph = SparrowNpuOnnxModel(model, size=size, include_masks=False)
+    graph = _CameraDense(model, size=size, include_masks=False)
     for i in range(len(graph.cls_readout)):
         if class_index is not None:
             rows = [*range(graph.c_coef), graph.c_coef + class_index]
@@ -82,7 +117,7 @@ def export_coreml(
 
     if dense:
         if masks:
-            wrapper = SparrowNpuOnnxModel(model, size=size, include_masks=True)
+            wrapper = _CameraDense(model, size=size, include_masks=True)
         else:
             wrapper = _dense_detector(model, size, index)
         outputs = ["boxes", "scores"]
@@ -104,6 +139,7 @@ def export_coreml(
     if masks:
         outputs.extend(["coefficients", "prototypes"])
 
+    _static_pooling(wrapper, size)
     shape = (1, 3, *size)
     if image_input:
         # The wrapper already applies the network's mean and standard deviation.

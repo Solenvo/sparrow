@@ -976,6 +976,14 @@ class SparrowNpuOnnxModel(nn.Module):
     def to_trt_fp16(self) -> "SparrowNpuOnnxModel":
         return self.half()
 
+    def _dfl_distance(self, logits: torch.Tensor, h: int, w: int, *, fp32: bool) -> torch.Tensor:
+        probabilities = logits.reshape(-1, 4, self.reg_max, h * w).softmax(dim=2).reshape(-1, 4 * self.reg_max, h, w)
+        if fp32:
+            # Keep the second expectation in FP32 without changing the shared
+            # convolution used for the next level's FP16 input.
+            return F.conv2d(probabilities, self.dfl_conv.weight.float(), groups=4)
+        return self.dfl_conv(probabilities)
+
     def forward(self, images: torch.Tensor):
         w_dt = self.inv_std.dtype
         x_in = images.to(w_dt) if images.dtype != w_dt else images
@@ -1008,8 +1016,7 @@ class SparrowNpuOnnxModel(nn.Module):
 
             h_l, w_l = int(feat.shape[-2]), int(feat.shape[-1])
             scale = self.box_scale_clamped[lvl].to(feat.dtype).view(1, 4, 1, 1)
-            dfl0_prob = dfl_0.reshape(-1, 4, self.reg_max, h_l * w_l).softmax(dim=2).reshape(-1, c_dfl, h_l, w_l)
-            dist_0 = self.dfl_conv(dfl0_prob) * (scale * float(stride))
+            dist_0 = self._dfl_distance(dfl_0, h_l, w_l, fp32=False) * (scale * float(stride))
             ctr_map = getattr(self, f"center_map_{lvl}").to(feat.dtype)
             x1_0 = ctr_map[:, 0:1] - dist_0[:, 0:1]
             y1_0 = ctr_map[:, 1:2] - dist_0[:, 1:2]
@@ -1035,10 +1042,7 @@ class SparrowNpuOnnxModel(nn.Module):
             cls_prob = (cls_0 + self.cr_cls[lvl](coef_hid)).float().sigmoid()  # [B, C, H, W]
             bm = self.cr_bm_conv[lvl](coef_hid)  # [B, 32 + 64 + 4, H, W]
             dfl_tot = (dfl_0 + bm[:, self.mask_dim : self.mask_dim + c_dfl]).float()
-            dfl_prob = dfl_tot.reshape(-1, 4, self.reg_max, h_l * w_l).softmax(dim=2).reshape(-1, c_dfl, h_l, w_l)
-            # Keep the second expectation in FP32 without changing the shared
-            # convolution used for the next level's FP16 input.
-            dist = F.conv2d(dfl_prob, self.dfl_conv.weight.float(), groups=4)
+            dist = self._dfl_distance(dfl_tot, h_l, w_l, fp32=True)
             dist = dist * self.box_scale_clamped[lvl].float().view(1, 4, 1, 1)
             fine = torch.tanh(bm[:, self.mask_dim + c_dfl :].float())
             d_px = (dist + fine) * float(stride)

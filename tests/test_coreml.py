@@ -7,10 +7,17 @@ import pytest
 import torch
 
 from sparrow import Sparrow
-from sparrow.coreml import _dense_detector
+from sparrow.coreml import _dense_detector, _EdgeAverage
 from sparrow.onnx_hyper_export import SparrowNpuOnnxModel
 
 WEIGHTS = Path(__file__).resolve().parents[1] / "weights" / "sparrow.pt"
+
+
+@pytest.mark.parametrize("height,width,stride", [(26, 26, 4), (13, 13, 2), (18, 32, 4), (16, 9, 2)])
+def test_partial_pooling_edges(height, width, stride):
+    values = torch.randn(1, 32, height, width)
+    reference = torch.nn.AvgPool2d(stride, stride, ceil_mode=True)
+    torch.testing.assert_close(_EdgeAverage(height, width, stride)(values), reference(values))
 
 
 @pytest.fixture(scope="module")

@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   apple:
-    name: Core ML parity on macOS
+    name: Core ML parity and iPhone build
     runs-on: macos-latest
     timeout-minutes: 30
     env:
@@ -46,6 +46,13 @@ jobs:
       - name: Compare eight Core ML packages against PyTorch on four photographs
         if: success() || (failure() && steps.reference.outcome == 'failure')
         run: python apple/tools/export_models.py --weights weights/sparrow.pt --verify
+      - name: Build an unsigned iPhone app with all eight compiled models
+        if: success() || (failure() && hashFiles('apple/Models/parity.json') != '')
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          command -v xcodegen || brew install xcodegen
+          bash apple/tools/build_iphone.sh
       - name: Time the Swift pixel buffer pipeline on the Mac
         if: success() || (failure() && hashFiles('apple/Models/parity.json') != '')
         working-directory: apple
@@ -54,10 +61,24 @@ jobs:
           swift run -c release sparrow-bench Models ../docs/media/scene_skate_raw.jpg ../docs/media/scene_sparrow_raw.jpg timings.json
       - uses: actions/upload-artifact@v4
         with:
-          name: Sparrow-CoreML
+          name: Sparrow-Field-Xcode
           path: |
+            apple/SparrowField.xcodeproj/
+            apple/App/
+            apple/Resources/
+            apple/Sources/
+            apple/Tests/
+            apple/Package.swift
             apple/Models/
+            apple/README.md
             apple/timings.json
             LICENSE
             NOTICE
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sparrow-Field-unsigned
+          path: |
+            ${{ runner.temp }}/Sparrow-iOS/SparrowField-unsigned.ipa
+            ${{ runner.temp }}/Sparrow-iOS/SHA256SUMS.txt
           if-no-files-found: error

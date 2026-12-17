@@ -109,3 +109,4 @@ apple/.build/
 apple/Models/
 apple/*.xcodeproj/
 apple/DerivedData/
+apple/Resources/
