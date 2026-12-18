@@ -145,9 +145,13 @@ def test_val_limit_restricts_coco_eval_image_ids(tmp_path: Path) -> None:
         limit=1,
         protocol="coco",
         scorer="runtime",
+        target_precision=0.90,
         quiet=True,
     )
     assert res["images"] == 1
+    point = res["confidence"]["overall"]
+    assert point == res["confidence"]["per_class"]["target"]
+    assert point["tp"] == 1 and point["fp"] == point["fn"] == 0
     assert res["mAP50_95"] == 100.0
     assert res["mAP50"] == 100.0
     assert res["mask_mAP50_95"] == 100.0

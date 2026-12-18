@@ -290,6 +290,33 @@ def test_tracker_suppresses_nested_subbox_preserves_overlapping_pair():
         assert len(out_ids) == 1 and int(out_c[0]) == 7
 
 
+def test_tracker_uses_checkpoint_labels_for_vehicle_grouping():
+    model = Sparrow.__new__(Sparrow)
+    model.names = {i: f"part_{i}" for i in range(8)}
+    tracker = model._resolve_tracker(track=True, persist=False, conf=0.4, tracker_buffer=30)
+    box = [40, 50, 90, 110]
+    for _ in range(2):
+        _, _, labels, ids, _ = tracker.update([box] * 3, [0.9, 0.8, 0.7], [2, 5, 7])
+        assert labels.tolist() == [2, 5, 7] and len(set(ids)) == 3
+    model.names = {0: "truck", 1: "Car"}
+    tracker = model._resolve_tracker(track=True, persist=False, conf=0.4, tracker_buffer=30)
+    assert tracker.update([box, box], [0.8, 0.9], [0, 1])[2].tolist() == [1]
+
+
+def test_tracker_coasts_through_empty_frames_then_expires():
+    tracker = SparrowTracker(coast_frames=2, track_buffer=3)
+    shape = (180, 320)
+    mask = RoiMask(40, 50, np.ones((60, 50), bool), (320, 180))
+    for _ in range(8):
+        tracker.update([[40, 50, 90, 110]], [0.9], [0], [mask], shape)
+    for gap in range(1, 5):
+        _, _, _, ids, masks = tracker.update([], [], [], [], shape)
+        assert ids.tolist() == ([1] if gap <= 2 else [])
+        assert len(masks) == len(ids)
+        if masks:
+            np.testing.assert_array_equal(masks[0].to_full(), mask.to_full())
+
+
 def test_tracker_rejects_duplicate_spawns_scale_anomalies_and_border_slivers():
     """Verify 1-pass causal rejection of duplicate child tracks, tiny foreground lamp ornaments, and clipped border slivers."""
     trk = SparrowTracker(high_thresh=0.35, low_thresh=0.13, min_hits=3, coast_frames=4)

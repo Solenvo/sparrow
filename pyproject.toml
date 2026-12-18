@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sparrow-vision"
-version = "1.0.5"
+version = "1.1.0"
 description = "Sparrow: Fast, Compact Object Detection & Instance Segmentation across NVIDIA, AMD, Apple Silicon, and CPU (Apache-2.0)"
 readme = ".github/PYPI.md"
 license = { file = "LICENSE" }

@@ -98,6 +98,15 @@ def test_onnx_best_label_for_prediction_but_multilabel_for_evaluation():
     np.testing.assert_allclose(decode(0.001)[1], [0.9, 0.6])
 
 
+def test_onnx_padding_cannot_displace_a_visible_detection():
+    dets = np.array([[[0, 0, 32, 8, 0.9, 0], [1, 7, 18, 12, 0.6, 1]]], dtype=np.float32)
+    boxes, _, labels, _ = nms_and_decode_onnx_numpy(
+        dets, None, None, (2, 2, 0, 8), (16, 8), imgsz=32, max_det=1, want_masks=False
+    )
+    assert labels.tolist() == [1]
+    np.testing.assert_allclose(boxes, [[0.5, 0, 9, 2]])
+
+
 @pytest.mark.parametrize("pillow_only", [True, False])
 def test_recycled_canvas_padding_is_independent_of_previous_frame(pillow_only):
     prep = FastFramePreprocessor(torch.device("cpu"))

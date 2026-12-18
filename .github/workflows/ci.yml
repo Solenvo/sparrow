@@ -42,7 +42,7 @@ jobs:
       - name: Install CPU PyTorch & Sparrow test dependencies
         shell: bash
         run: |
-          python -m pip install --upgrade pip build
+          python -m pip install --upgrade pip
           if [ "${{ runner.os }}" = "Linux" ]; then
             pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
           else
@@ -50,20 +50,17 @@ jobs:
           fi
           pip install -e ".[dev,export]"
 
-      - name: Verify wheel and sdist packaging
-        run: python -m build --outdir dist_ci
-
-      - name: Verify base wheel in clean venv without optional extras
-        if: runner.os == 'Linux'
+      # The same pure Python wheel ships on all platforms. Check its minimum
+      # dependencies once, and keep the runtime tests on every matrix entry.
+      - name: Build distributions and verify the base wheel without extras
+        if: runner.os == 'Linux' && matrix.python-version == '3.10'
         shell: bash
         run: |
+          python -m pip install build
+          python -m build --outdir dist_ci
           python -m venv /tmp/sparrow_base_venv
           /tmp/sparrow_base_venv/bin/pip install --upgrade pip
-          if [[ "${{ matrix.python-version }}" == "3.10" ]]; then
-            /tmp/sparrow_base_venv/bin/pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
-          else
-            /tmp/sparrow_base_venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-          fi
+          /tmp/sparrow_base_venv/bin/pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
           /tmp/sparrow_base_venv/bin/pip install dist_ci/*.whl
           cd /tmp
           /tmp/sparrow_base_venv/bin/python -c "
@@ -92,6 +89,7 @@ jobs:
           "
 
       - name: Run Ruff linter & Apache-2.0 hygiene checks
+        if: runner.os == 'Linux' && matrix.python-version == '3.10'
         run: ruff check --config pyproject.toml sparrow/ tests/ examples/ reproduce/
 
       - name: Verify Sparrow Doctor CLI

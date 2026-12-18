@@ -7,7 +7,7 @@ for both `detect` and `segment` (with native-resolution ROI instance masks and s
 
 Usage:
     pip install onnxruntime numpy pillow
-    python examples/onnx_standalone.py --model sparrow.onnx --source street.jpg --output pred.jpg
+    python onnx_standalone.py --model sparrow.onnx --source street.jpg --output pred.jpg
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import json
 import os
 import platform
 import time
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -67,6 +68,8 @@ class StandaloneSparrowOnnx:
         so.intra_op_num_threads = threads or _physical_threads(16)
         avail = set(ort.get_available_providers())
         dev_low = device.strip().lower()
+        self._auto_path = Path(onnx_path).resolve() if dev_low == "auto" and providers is None else None
+        self._options = so
         if providers is None:
             if dev_low == "cpu":
                 providers = [p for p in ("OpenVINOExecutionProvider", "CPUExecutionProvider") if p in avail] or [
@@ -76,14 +79,19 @@ class StandaloneSparrowOnnx:
                 providers = [
                     p
                     for p in (
-                        "TensorrtExecutionProvider",
                         "CUDAExecutionProvider",
+                        "ROCMExecutionProvider",
                         "OpenVINOExecutionProvider",
                         "CoreMLExecutionProvider",
                         "CPUExecutionProvider",
                     )
                     if p in avail
                 ] or ["CPUExecutionProvider"]
+                # The GPU wheel advertises TensorRT even when its SDK is absent.
+                if dev_low in ("trt", "tensorrt") and "TensorrtExecutionProvider" in avail:
+                    providers.insert(0, "TensorrtExecutionProvider")
+        if "CUDAExecutionProvider" in providers and hasattr(ort, "preload_dlls"):
+            ort.preload_dlls()
         self.session = ort.InferenceSession(str(onnx_path), sess_options=so, providers=providers)
         self.input_name = self.session.get_inputs()[0].name
         in_shape = self.session.get_inputs()[0].shape
@@ -128,7 +136,16 @@ class StandaloneSparrowOnnx:
         x = np.ascontiguousarray(canvas.transpose(2, 0, 1)[None], dtype=np.float32) * (1.0 / 255.0)
 
         t0 = time.perf_counter()
-        outs = self.session.run(None, {self.input_name: x})
+        try:
+            outs = self.session.run(None, {self.input_name: x})
+        except Exception as exc:
+            # Some CUDA builds discover a missing cuDNN only at the first convolution.
+            if self._auto_path is None or self.session.get_providers()[0] == "CPUExecutionProvider":
+                raise
+            cpu = ort.InferenceSession(str(self._auto_path), sess_options=self._options, providers=["CPUExecutionProvider"])
+            outs = cpu.run(None, {self.input_name: x})
+            warnings.warn(f"Accelerator inference failed ({exc}). Using CPU for this session.", RuntimeWarning, stacklevel=2)
+            self.session = cpu
         infer_ms = (time.perf_counter() - t0) * 1000.0
 
         if len(outs) >= 2 and outs[0].ndim == 3 and outs[0].shape[-1] == 4 and outs[1].ndim == 3:
@@ -147,8 +164,11 @@ class StandaloneSparrowOnnx:
             protos = outs[2][0] if len(outs) > 2 else None
 
         provider = self.session.get_providers()[0] if self.session.get_providers() else "CPUExecutionProvider"
-        keep_c = dets[:, 4] >= min(conf, 0.05)
-        if not np.any(dets[:, 4] >= conf):
+        # A box wholly inside letterbox padding must not consume a detection slot.
+        keep_c = (dets[:, 4] >= min(conf, 0.05)) & np.isfinite(dets).all(axis=1)
+        keep_c &= np.maximum(dets[:, 0], left) < np.minimum(dets[:, 2], left + nw)
+        keep_c &= np.maximum(dets[:, 1], top) < np.minimum(dets[:, 3], top + nh)
+        if not np.any(keep_c & (dets[:, 4] >= conf)):
             return {
                 "boxes": np.zeros((0, 4), np.float32),
                 "scores": np.zeros((0,), np.float32),
@@ -270,7 +290,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Zero-PyTorch Sparrow ONNX Standalone Runner")
     ap.add_argument("--model", required=True, help="Path to exported .onnx file")
     ap.add_argument("--source", required=True, help="Input image file")
-    ap.add_argument("--device", default="auto", help="Execution device: auto or cpu")
+    ap.add_argument("--device", default="auto", help="Execution device: auto, cpu or tensorrt")
     ap.add_argument("--conf", type=float, default=0.38)
     ap.add_argument("--iou", type=float, default=0.50)
     ap.add_argument("--max-det", type=int, default=100)

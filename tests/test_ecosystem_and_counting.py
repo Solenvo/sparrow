@@ -457,6 +457,12 @@ def test_pure_conv_npu_onnx_export_and_standalone_runtime(tmp_path: Path) -> Non
     op_types = {node.op_type for node in model_proto.graph.node}
     forbidden_ops = {"GridSample", "TopK", "NonMaxSuppression", "ScatterND"}
     assert op_types.isdisjoint(forbidden_ops), f"Found forbidden NPU ops: {op_types & forbidden_ops}"
+    # Older Android runtimes count implicit padding in partial attention windows.
+    for node in model_proto.graph.node:
+        if node.op_type == "AveragePool":
+            attrs = {a.name: onnx.helper.get_attribute_value(a) for a in node.attribute}
+            if attrs.get("ceil_mode") and not any(attrs.get("pads", [])):
+                assert not attrs.get("count_include_pad")
 
     img = Image.fromarray(np.random.default_rng(19).integers(0, 255, size=(160, 160, 3), dtype=np.uint8))
 

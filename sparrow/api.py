@@ -32,13 +32,12 @@ from .hub import (
     pretrained_filenames,
     validate_checkpoint_filename,
 )
-from .onnx_hyper_export import SparrowFlipOnnxModel, SparrowHyperOnnxModel, SparrowNpuOnnxModel
+from .onnx_hyper_export import SparrowFlipOnnxModel, SparrowHyperOnnxModel, SparrowNpuOnnxModel, _select_dense_class
 from .onnx_runtime import (
     OnnxInferenceBackend,
     OpenVinoInferenceBackend,
     TensorRtEngineBackend,
     optimize_and_quantize_onnx,
-    read_onnx_metadata,
     read_sidecar_metadata,
 )
 from .results import Boxes, Masks, PredictionResult, candidate_limit, filter_raw_detections, prediction_filename
@@ -146,6 +145,7 @@ class Sparrow:
         self.quiet = bool(quiet)
         self._engine: Any = None
         self._tracker: SparrowTracker | None = None
+        self._tracker_classes: set[int] | None = None
         self._fast_preproc: FastFramePreprocessor | None = None
         self._predict_lock = threading.RLock()
 
@@ -162,7 +162,17 @@ class Sparrow:
                     break
         if (p_cand.is_file() and suffix in (".onnx", ".xml", ".engine", ".plan")) or is_ov_dir:
             self.model = None
-            ext_meta = read_onnx_metadata(p_cand) if suffix == ".onnx" else read_sidecar_metadata(p_cand)
+            if suffix == ".onnx" and not is_ov_dir:
+                self._engine = OnnxInferenceBackend(
+                    p_cand,
+                    device_type=self.device.type,
+                    device_id=self.device.index,
+                    backend=self.backend_pref,
+                    num_classes=len(class_names) if class_names else num_classes,
+                )
+                ext_meta = self._engine.metadata
+            else:
+                ext_meta = read_sidecar_metadata(p_cand)
             nc = int(num_classes or ext_meta.get("num_classes") or (len(class_names) if class_names else len(ext_meta.get("class_names") or COCO80_NAMES)))
             c_names = list(class_names or ext_meta.get("class_names") or (COCO80_NAMES if nc == 80 else [f"class_{i}" for i in range(nc)]))
             cat_ids = list(ext_meta.get("category_ids") or (COCO80_CATEGORY_IDS if nc == 80 and c_names == COCO80_NAMES else list(range(nc))))
@@ -187,16 +197,7 @@ class Sparrow:
             self.names: dict[int, str] = {i: nm for i, nm in enumerate(c_names)}
             self.category_ids: list[int] = cat_ids
             self.task: str = eff_task
-            if suffix == ".onnx":
-                self._engine = OnnxInferenceBackend(
-                    p_cand,
-                    device_type=self.device.type,
-                    device_id=self.device.index,
-                    backend=self.backend_pref,
-                    imgsz=def_sz,
-                    num_classes=len(c_names),
-                )
-            elif suffix == ".xml" or is_ov_dir:
+            if suffix == ".xml" or is_ov_dir:
                 ov_dev = "GPU" if self.device.type == "cuda" and self.backend_pref.lower() == "gpu" else "CPU"
                 self._engine = OpenVinoInferenceBackend(
                     p_cand,
@@ -204,7 +205,7 @@ class Sparrow:
                     ov_device=ov_dev,
                     num_classes=len(c_names),
                 )
-            else:
+            elif suffix in (".engine", ".plan"):
                 self._engine = TensorRtEngineBackend(
                     p_cand,
                     device=self.device,
@@ -337,18 +338,25 @@ class Sparrow:
         persist: bool,
         conf: float,
         tracker_buffer: int,
+        allowed_classes: set[int] | None = None,
     ) -> SparrowTracker | None:
         if not track:
             return None
         if (
             persist
             and self._tracker is not None
+            and self._tracker_classes == allowed_classes
             and abs(self._tracker.high_thresh - float(conf)) < 1e-6
             and self._tracker.track_buffer == max(1, int(tracker_buffer))
         ):
             return self._tracker
-        trk = SparrowTracker(high_thresh=float(conf), track_buffer=tracker_buffer, min_hits=4, coast_frames=6)
+        vehicles = tuple(i for i, name in self.names.items() if str(name).strip().casefold() in {"car", "bus", "truck"})
+        trk = SparrowTracker(
+            high_thresh=float(conf), track_buffer=tracker_buffer, min_hits=4, coast_frames=6,
+            vehicle_classes=vehicles,
+        )
         self._tracker = trk
+        self._tracker_classes = allowed_classes
         return trk
 
     def _resolve_allowed_classes(self, classes: Any) -> set[int] | None:
@@ -426,7 +434,7 @@ class Sparrow:
         )
         want_masks = (self.task == "segment") if masks is None else bool(masks)
         tracker_obj = self._resolve_tracker(
-            track=track, persist=persist, conf=eff_conf, tracker_buffer=tracker_buffer
+            track=track, persist=persist, conf=eff_conf, tracker_buffer=tracker_buffer, allowed_classes=allowed_cls
         )
 
         if is_video_or_stream_source(source):
@@ -789,11 +797,16 @@ class Sparrow:
         mode: str = "standard",
         protocol: str = "all",
         scorer: str = "v5",
+        target_precision: float | None = None,
         limit: int | None = None,
         output: str | Path | None = None,
         quiet: bool | None = None,
     ) -> dict[str, Any]:
-        """Evaluate on `val` or `test` split under `coco`, `yolo`, `f1`, `auto`, or `all` standards."""
+        """Evaluate a split using the requested scoring protocol.
+
+        Set target_precision (e.g. 0.90) for overall and per-class box confidence
+        thresholds at IoU 0.50. Unattainable targets return None.
+        """
         q = self.quiet if quiet is None else bool(quiet)
         res = evaluate_split(
             self.engine,
@@ -806,6 +819,7 @@ class Sparrow:
             mode=mode,
             protocol=protocol,
             scorer=scorer,
+            target_precision=target_precision,
             task=self.task,
             model_category_ids=self.category_ids,
             model_class_names=list(self.names.values()),
@@ -834,6 +848,7 @@ class Sparrow:
         tta: bool = False,
         coreml_input: str = "tensor",
         coreml_class: str | None = None,
+        onnx_class: str | None = None,
         vernier_per_level: int | tuple[int, int, int] | list[int] | None = None,
         solver_top_k: int | None = None,
         data: str | Path | None = None,
@@ -875,6 +890,8 @@ class Sparrow:
         use_tta = bool(tta or fmt == "onnx-tta")
         if use_npu and use_tta:
             raise ValueError("Cannot combine `npu=True` (`onnx-npu`) with `tta=True` 2-view flip export.")
+        if onnx_class is not None and (fmt not in ("onnx", "onnx-npu", "npu") or not use_npu or inc_masks):
+            raise ValueError("onnx_class requires a dense ONNX export (format='onnx-npu', masks=False).")
         if use_npu:
             warnings.warn(
                 "The pure-convolution NPU graph skips box and score refinement. Validate confidence thresholds "
@@ -911,6 +928,8 @@ class Sparrow:
                     size=(in_h, in_w),
                     include_masks=inc_masks,
                 ).eval()
+                if onnx_class is not None:
+                    wrapper.select_detection_outputs(_select_dense_class(export_meta, onnx_class))
                 if use_fp16 and not use_int8:
                     wrapper.to_trt_fp16()
                 out_names = ["boxes", "scores", "coefficients", "prototypes"] if inc_masks else ["boxes", "scores"]
@@ -963,6 +982,8 @@ class Sparrow:
 
         if fmt in ("onnx", "onnx-tta", "onnx-npu", "npu"):
             variant_tag = "_npu" if use_npu else ("_tta" if use_tta else "")
+            if onnx_class is not None:
+                variant_tag += "_single"
             suffix_tag = "_int8" if int8 else ("_fp16" if half else "")
             out_p = Path(output) if output else Path(f"{base_stem}{variant_tag}{suffix_tag}.onnx")
             return _export_onnx_file(out_p, use_fp16=half, use_int8=int8, use_dyn=dynamic)

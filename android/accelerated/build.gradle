@@ -1,0 +1,45 @@
+plugins { id 'com.android.library' }
+
+android {
+    namespace 'com.solenvo.sparrow.accelerated'
+    compileSdk 35
+    defaultConfig {
+        minSdk 26
+        consumerProguardFiles "consumer-rules.pro"
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    // build_native.py already strips symbols. Keep the verified binaries byte-for-byte.
+    packaging { jniLibs { keepDebugSymbols += ['**/libsparrow_lite.so'] } }
+    androidResources { noCompress += 'sp' }
+}
+
+dependencies {
+    api project(':core')
+    implementation 'com.google.ai.edge.litert:litert:1.4.2'
+    implementation 'com.google.ai.edge.litert:litert-gpu:1.4.2'
+}
+
+// The downloadable starter carries the model and both native libraries once, in the AAR.
+// A source checkout instead uses the output of tools/export_lite.py and tools/build_native.py.
+def bundled = rootProject.file('library/sparrow-accelerated.aar')
+def local = file('src/main/assets/sparrow/Sparrow416.sp')
+if (bundled.exists() && !local.exists()) {
+    def unpacked = layout.buildDirectory.dir('generated/sparrow')
+    def extract = tasks.register('unpackSparrow', Sync) {
+        from zipTree(bundled)
+        include 'assets/**', 'jni/**'
+        into unpacked
+    }
+    android.sourceSets.main.assets.srcDir(unpacked.map { it.dir('assets') })
+    android.sourceSets.main.jniLibs.srcDir(unpacked.map { it.dir('jni') })
+    preBuild.dependsOn(extract)
+} else {
+    preBuild.doFirst {
+        if (!local.exists() || !['arm64-v8a', 'x86_64'].every { file("src/main/jniLibs/$it/libsparrow_lite.so").exists() }) {
+            throw new GradleException('Prepare the Android assets and native libraries as described in android/README.md.')
+        }
+    }
+}

@@ -3,6 +3,7 @@
 import errno
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -161,10 +162,10 @@ def test_onnx_device_selection_and_failed_move(tmp_path, monkeypatch):
     assert [name for name, options in providers[:-1] if options["device_id"] == 1] == accelerators
     assert providers[-1] == "CPUExecutionProvider"
     monkeypatch.setattr("sparrow.api.resolve_device", torch.device)
-    monkeypatch.setattr("sparrow.api.read_onnx_metadata", lambda p: {})
     calls = []
 
     def setup(self, path, **kwargs):
+        self.metadata = {}
         calls.append((kwargs["device_type"], kwargs["device_id"]))
         assert kwargs["backend"] == ("cpu" if kwargs["device_type"] == "cpu" else "onnx-cuda")
         if kwargs["device_id"] == 3:
@@ -191,7 +192,10 @@ def test_onnx_session_roundtrip_and_provider_fallback(tmp_path, monkeypatch):
         torch.random.default_generator.manual_seed(42)
         model = Sparrow("sparrow-nano", pretrained=False, num_classes=2, task="segment", device="cpu", quiet=True)
     graph = model.export(format="onnx", output=tmp_path / "small.onnx", imgsz=64, simplify=False)
-    exported = Sparrow(graph, device="cpu", backend="onnx", quiet=True)
+    with patch.object(ort, "InferenceSession", wraps=ort.InferenceSession) as create:
+        exported = Sparrow(graph, device="cpu", backend="onnx", quiet=True)
+        assert create.call_count == 1
+    assert exported.names == model.names
     image = np.random.default_rng(42).random((1, 3, 64, 64), dtype=np.float32)
     reference = exported.engine.run_numpy(image)[2]
     assert reference is not None

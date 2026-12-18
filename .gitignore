@@ -105,6 +105,8 @@ dist/
 :memory:.ses
 
 # Apple builds
+/.build/
+/.swiftpm/
 apple/.build/
 apple/Models/
 apple/*.xcodeproj/

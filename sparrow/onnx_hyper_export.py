@@ -69,6 +69,10 @@ def _upgrade_onnx_blocks(mod: nn.Module, ctx_hws: dict[int, tuple[int, int]] | N
                     child.sin_k0 = sk
                     child.cos_k0 = ck
             ctx = FastDeployedContext(child)
+            # PyTorch averages only visible samples in a partial final window.
+            # Some ONNX runtimes count implicit ceil-mode padding in the divisor.
+            if isinstance(ctx.pool, nn.AvgPool2d) and ctx.pool.ceil_mode and ctx.pool.padding in (0, (0, 0)):
+                ctx.pool.count_include_pad = False
             _upgrade_onnx_blocks(ctx, ctx_hws)
             setattr(mod, name, ctx)
         elif isinstance(child, PreActPartialRepBlock):
@@ -900,6 +904,28 @@ class SparrowHyperOnnxModel(nn.Module):
         return detections, coefs_out.float(), protos.float()
 
 
+def _output_rows(module: nn.Conv2d, rows: list[int] | slice) -> nn.Conv2d:
+    """Select independent outputs of a 1x1 projection without introducing a runtime gather."""
+    if module.groups != 1 or module.kernel_size != (1, 1):
+        raise ValueError("Class selection requires independent 1x1 head projections.")
+    result = copy.deepcopy(module)
+    result.weight = nn.Parameter(module.weight.detach()[rows].clone(), requires_grad=False)
+    if module.bias is not None:
+        result.bias = nn.Parameter(module.bias.detach()[rows].clone(), requires_grad=False)
+    result.out_channels = result.weight.shape[0]
+    return result
+
+
+def _select_dense_class(meta: dict, class_name: str) -> int:
+    """Keep the original category ID while remapping the selected output to channel zero."""
+    names = meta["class_names"]
+    if names.count(class_name) != 1:
+        raise ValueError(f"Expected a unique checkpoint class named {class_name!r}. Check model.names.")
+    index = names.index(class_name)
+    meta.update(num_classes=1, class_names=[class_name], category_ids=[meta["category_ids"][index]])
+    return index
+
+
 class SparrowNpuOnnxModel(nn.Module):
     """100% `GridSample`-free, `TopK`-free, `Gather`-free Pure-Conv ONNX graph for Edge NPUs & WebGPU.
 
@@ -972,6 +998,23 @@ class SparrowNpuOnnxModel(nn.Module):
 
             if self.has_neg and src_head.coef_neg_out is not None:
                 self.neg_conv.append(copy.deepcopy(src_head.coef_neg_out[lvl]))
+
+    def select_detection_outputs(self, class_index: int | None) -> None:
+        """Prune unused projection rows before export, keeping the runtime's native box decoder."""
+        if self.include_masks:
+            raise ValueError("Class selection requires a detection-only graph.")
+        for i in range(len(self.cls_readout)):
+            if class_index is not None:
+                rows = [*range(self.c_coef), self.c_coef + class_index]
+                self.cls_readout[i] = _output_rows(self.cls_readout[i], rows)
+                self.cr_cls[i] = _output_rows(self.cr_cls[i], [class_index])
+            # The dense path never consumes Vernier features or per-instance mask
+            # coefficients. Shared prototypes still contribute to the box scores.
+            self.geo_readout[i] = _output_rows(self.geo_readout[i], slice(0, self.c_coef + 4 * self.reg_max))
+            self.cr_bm_conv[i] = _output_rows(self.cr_bm_conv[i], slice(self.mask_dim, None))
+        self.mask_dim = 0
+        if class_index is not None:
+            self.num_classes = 1
 
     def to_trt_fp16(self) -> "SparrowNpuOnnxModel":
         return self.half()

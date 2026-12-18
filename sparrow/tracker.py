@@ -28,11 +28,8 @@ def _cxcywh_to_xyxy(c: np.ndarray) -> np.ndarray:
     return np.stack((c[..., 0] - hw, c[..., 1] - hh, c[..., 0] + hw, c[..., 1] + hh), axis=-1).astype(np.float32)
 
 
-_VEHICLE_GROUP_COCO = frozenset((2, 5, 7))  # car, bus, truck
-
-
-def _same_entity_group(ci: int, cj: int) -> bool:
-    return ci == cj or (ci in _VEHICLE_GROUP_COCO and cj in _VEHICLE_GROUP_COCO)
+def _same_entity_group(ci: int, cj: int, vehicles: tuple[int, ...]) -> bool:
+    return ci == cj or (ci in vehicles and cj in vehicles)
 
 
 def _pairwise_assoc_score(
@@ -40,8 +37,7 @@ def _pairwise_assoc_score(
     cls_a: np.ndarray,
     boxes_b: np.ndarray,
     cls_b: np.ndarray,
-    *,
-    allow_proximity: bool = True,
+    vehicles: tuple[int, ...],
 ) -> np.ndarray:
     """Compute class-gated association similarity combining IoU with scale-consistent center proximity."""
     if len(boxes_a) == 0 or len(boxes_b) == 0:
@@ -57,13 +53,6 @@ def _pairwise_assoc_score(
     hb = np.maximum(1.0, boxes_b[:, 3] - boxes_b[:, 1])
     iou = inter / np.maximum(1e-6, (wa * ha)[:, None] + (wb * hb)[None, :] - inter)
     same_cls = cls_a[:, None] == cls_b[None, :]
-    veh_a = np.isin(cls_a, (2, 5, 7))[:, None]
-    veh_b = np.isin(cls_b, (2, 5, 7))[None, :]
-    veh_cross = (~same_cls) & veh_a & veh_b & (iou >= 0.65)
-
-    if not allow_proximity:
-        out = np.where(same_cls, iou, np.where(veh_cross, 0.88 * iou, 0.0))
-        return out.astype(np.float32)
 
     cxa = boxes_a[:, 0] + 0.5 * wa
     cya = boxes_a[:, 1] + 0.5 * ha
@@ -88,7 +77,11 @@ def _pairwise_assoc_score(
         0.0,
     )
     hybrid = np.maximum(np.where(prox >= 0.48, np.maximum(iou, 0.72 * prox), iou), occ_sim)
-    return np.where(same_cls, hybrid, np.where(veh_cross, 0.88 * iou, 0.0)).astype(np.float32)
+    out = np.where(same_cls, hybrid, 0.0)
+    if len(vehicles) > 1:
+        both = np.isin(cls_a, vehicles)[:, None] & np.isin(cls_b, vehicles)[None, :]
+        out = np.where(~same_cls & both & (iou >= 0.65), 0.88 * iou, out)
+    return out.astype(np.float32)
 
 
 def _bipartite_match(
@@ -133,6 +126,7 @@ def _suppress_nested_subboxes(
     masks: Any,
     *,
     high_thresh: float,
+    vehicles: tuple[int, ...],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, Any]:
     """Suppress parasitic sub-part boxes and near-coextensive duplicate boxes while preserving close overlapping walkers."""
     n = len(boxes_arr)
@@ -145,8 +139,8 @@ def _suppress_nested_subboxes(
     keep = np.ones(n, dtype=bool)
     scores_out = scores_arr.copy()
 
-    # Evaluate larger boxes first so an encompassing full-body box suppresses strictly enclosed sub-boxes
-    order = np.argsort(-areas)
+    # Prefer the enclosing box, then the more confident label for equal-area duplicates.
+    order = np.lexsort((-scores_arr, -areas))
     for pos_i in range(n):
         i = int(order[pos_i])
         if not keep[i]:
@@ -161,7 +155,7 @@ def _suppress_nested_subboxes(
 
         for pos_j in range(pos_i + 1, n):
             j = int(order[pos_j])
-            if not keep[j] or not _same_entity_group(ci, int(cls_arr[j])):
+            if not keep[j] or not _same_entity_group(ci, int(cls_arr[j]), vehicles):
                 continue
             aj = float(areas[j])
             sj = float(scores_out[j])
@@ -202,7 +196,7 @@ def _suppress_nested_subboxes(
     return boxes_arr[keep_idx], scores_out[keep_idx], cls_arr[keep_idx], m_out
 
 
-def _overlaps_active_tracks(box: np.ndarray, cls_id: int, tracks: list["_Track"]) -> bool:
+def _overlaps_active_tracks(box: np.ndarray, cls_id: int, tracks: list["_Track"], vehicles: tuple[int, ...]) -> bool:
     """Return True if `box` is a duplicate or enclosed sub-part of an already active same-group track."""
     if not tracks:
         return False
@@ -212,7 +206,7 @@ def _overlaps_active_tracks(box: np.ndarray, cls_id: int, tracks: list["_Track"]
     aj = wj * hj
     cxj = 0.5 * (xj1 + xj2)
     for trk in tracks:
-        if not _same_entity_group(trk.cls_id, cls_id):
+        if not _same_entity_group(trk.cls_id, cls_id, vehicles):
             continue
         for ref_box in (trk.last_xyxy, trk.pred_xyxy):
             xi1, yi1, xi2, yi2 = [float(v) for v in ref_box]
@@ -402,8 +396,31 @@ class _Track:
         self.record_anchor()
 
 
+def _coast_mask(last: Any, dx: int, dy: int, masks: Any, orig_shape: tuple[int, int] | None) -> Any:
+    """Translate the last observation, clipping it to the current frame."""
+    from .cpu_masks import RoiMask
+
+    dense = isinstance(masks, np.ndarray)
+    if isinstance(last, np.ndarray):
+        last = RoiMask(0, 0, last, last.shape[::-1])
+    shape = masks.shape[1:] if dense else orig_shape
+    size = shape[::-1] if shape is not None else getattr(last, "original_size", (0, 0))
+    width, height = size
+    if last is None:
+        roi = RoiMask(0, 0, np.zeros((0, 0), bool), size)
+    else:
+        x, y = last.x + dx, last.y + dy
+        crop = last.mask[max(0, -y):max(0, height - y), max(0, -x):max(0, width - x)]
+        roi = RoiMask(max(0, x), max(0, y), crop, size)
+    return roi.to_full() if dense else roi
+
+
 class SparrowTracker:
-    """Two-stage ByteTrack + Kalman + proximity re-attachment tracker with zero-flicker label anchors."""
+    """Track detections across frames. The standalone default groups COCO cars, buses and trucks.
+
+    Pass vehicle_classes=() for strict class matching or supply the corresponding
+    IDs for your labels. Sparrow.track resolves these IDs from the checkpoint.
+    """
 
     def __init__(
         self,
@@ -416,7 +433,9 @@ class SparrowTracker:
         smooth_alpha: float = 0.70,
         min_hits: int = 3,
         coast_frames: int = 0,
+        vehicle_classes: tuple[int, ...] = (2, 5, 7),
     ) -> None:
+        self.vehicle_classes = tuple(vehicle_classes)
         self.high_thresh = float(high_thresh)
         self.low_thresh = float(low_thresh) if low_thresh is not None else max(0.10, self.high_thresh * 0.38)
         if birth_thresh is not None:
@@ -457,30 +476,20 @@ class SparrowTracker:
         self._frame_count += 1
         for trk in self._tracks:
             trk.predict()
+            if trk.time_since_update > self.coast_frames:
+                trk.last_mask = None
 
         boxes_arr = np.asarray(boxes_xyxy, dtype=np.float32).reshape(-1, 4)
         scores_arr = np.asarray(scores, dtype=np.float32).reshape(-1)
         cls_arr = np.asarray(cls, dtype=np.int64).reshape(-1)
+        vehicles = self.vehicle_classes
 
         if len(boxes_arr) > 1:
             boxes_arr, scores_arr, cls_arr, masks = _suppress_nested_subboxes(
-                boxes_arr, scores_arr, cls_arr, masks, high_thresh=self.high_thresh
+                boxes_arr, scores_arr, cls_arr, masks, high_thresh=self.high_thresh, vehicles=vehicles
             )
 
-        if len(boxes_arr) == 0:
-            self._tracks = [
-                t for t in self._tracks
-                if t.time_since_update <= (8 if _is_exiting_border(t, orig_shape) else self.track_buffer)
-            ]
-            empty_m = [] if isinstance(masks, list) else (np.zeros((0, *masks.shape[1:]), dtype=bool) if masks is not None else None)
-            return (
-                np.zeros((0, 4), dtype=np.float32),
-                np.zeros((0,), dtype=np.float32),
-                np.zeros((0,), dtype=np.int64),
-                np.zeros((0,), dtype=np.int64),
-                empty_m,
-            )
-
+        # Empty frames also need the normal missed-track, coasting and expiry logic.
         high_mask = scores_arr >= self.high_thresh
         low_mask = (scores_arr >= self.low_thresh) & (~high_mask)
         high_idx = np.nonzero(high_mask)[0]
@@ -492,7 +501,7 @@ class SparrowTracker:
         # Stage 1: match active & recently occluded tracks against high-confidence detections (IoU + proximity)
         trk_boxes = np.asarray([t.pred_xyxy for t in pool_tracks], dtype=np.float32).reshape(-1, 4)
         trk_cls = np.asarray([t.cls_id for t in pool_tracks], dtype=np.int64)
-        sim_1 = _pairwise_assoc_score(trk_boxes, trk_cls, boxes_arr[high_idx], cls_arr[high_idx], allow_proximity=True)
+        sim_1 = _pairwise_assoc_score(trk_boxes, trk_cls, boxes_arr[high_idx], cls_arr[high_idx], vehicles)
         m1, unm_trk1, unm_det_hi = _bipartite_match(sim_1, self.iou_thresh)
 
         det_to_track: dict[int, _Track] = {}
@@ -511,8 +520,8 @@ class SparrowTracker:
         r_last = np.asarray([t.last_xyxy for t in recent_unm_trks], dtype=np.float32).reshape(-1, 4)
         r_cls = np.asarray([t.cls_id for t in recent_unm_trks], dtype=np.int64)
         sim_2 = np.maximum(
-            _pairwise_assoc_score(r_pred, r_cls, boxes_arr[low_idx], cls_arr[low_idx], allow_proximity=True),
-            _pairwise_assoc_score(r_last, r_cls, boxes_arr[low_idx], cls_arr[low_idx], allow_proximity=True),
+            _pairwise_assoc_score(r_pred, r_cls, boxes_arr[low_idx], cls_arr[low_idx], vehicles),
+            _pairwise_assoc_score(r_last, r_cls, boxes_arr[low_idx], cls_arr[low_idx], vehicles),
         )
         m2, unm_trk2_rel, _ = _bipartite_match(sim_2, max(0.24, self.iou_thresh))
 
@@ -531,7 +540,7 @@ class SparrowTracker:
         if still_lost and len(rem_hi_idx) > 0:
             sl_boxes = np.asarray([t.last_xyxy for t in still_lost], dtype=np.float32).reshape(-1, 4)
             sl_cls = np.asarray([t.cls_id for t in still_lost], dtype=np.int64)
-            sim_reid = _pairwise_assoc_score(sl_boxes, sl_cls, boxes_arr[rem_hi_idx], cls_arr[rem_hi_idx], allow_proximity=True)
+            sim_reid = _pairwise_assoc_score(sl_boxes, sl_cls, boxes_arr[rem_hi_idx], cls_arr[rem_hi_idx], vehicles)
             m_reid, unm_sl_rel, unm_hi_after_reid = _bipartite_match(sim_reid, 0.36)
             for ti_sl, di_rel in m_reid:
                 di = int(rem_hi_idx[di_rel])
@@ -544,7 +553,7 @@ class SparrowTracker:
         # Stage 3: advance unconfirmed probation tracks; only allocate public ID once hits >= min_hits
         unc_boxes = np.asarray([t.pred_xyxy for t in unconfirmed_tracks], dtype=np.float32).reshape(-1, 4)
         unc_cls = np.asarray([t.cls_id for t in unconfirmed_tracks], dtype=np.int64)
-        sim_3 = _pairwise_assoc_score(unc_boxes, unc_cls, boxes_arr[rem_hi_idx], cls_arr[rem_hi_idx], allow_proximity=True)
+        sim_3 = _pairwise_assoc_score(unc_boxes, unc_cls, boxes_arr[rem_hi_idx], cls_arr[rem_hi_idx], vehicles)
         m3, unm_unc_rel, unm_det3 = _bipartite_match(sim_3, 0.38)
 
         activated_tracks: list[_Track] = [t for t in pool_tracks if t.time_since_update == 0]
@@ -558,7 +567,7 @@ class SparrowTracker:
             di = int(rem_hi_idx[di_rel])
             cand_box = boxes_arr[di]
             cand_cls = int(cls_arr[di])
-            if _overlaps_active_tracks(cand_box, cand_cls, guard_tracks):
+            if _overlaps_active_tracks(cand_box, cand_cls, guard_tracks, vehicles):
                 continue
             if _is_local_scale_anomaly(cand_box, cand_cls, activated_tracks):
                 continue
@@ -593,7 +602,7 @@ class SparrowTracker:
                 continue
             cand_box = boxes_arr[di]
             cand_cls = int(cls_arr[di])
-            if _overlaps_active_tracks(cand_box, cand_cls, guard_tracks):
+            if _overlaps_active_tracks(cand_box, cand_cls, guard_tracks, vehicles):
                 continue
             if _is_local_scale_anomaly(cand_box, cand_cls, activated_tracks):
                 continue
@@ -636,7 +645,7 @@ class SparrowTracker:
                 aa = wa * ha
                 for idx_b in range(idx_a + 1, len(matched_items)):
                     di_b, tb = matched_items[idx_b]
-                    if tb in retired_trks or not _same_entity_group(ta.cls_id, tb.cls_id):
+                    if tb in retired_trks or not _same_entity_group(ta.cls_id, tb.cls_id, vehicles):
                         continue
                     if min(ta.hits, tb.hits) > young_limit:
                         continue
@@ -684,7 +693,7 @@ class SparrowTracker:
                         oh_f, ow_f = float(orig_shape[0]), float(orig_shape[1])
                         if px1 < 18.0 or py1 < 18.0 or px2 > ow_f - 18.0 or py2 > oh_f - 18.0:
                             continue
-                    if _overlaps_active_tracks(trk.last_xyxy, trk.cls_id, activated_tracks):
+                    if _overlaps_active_tracks(trk.last_xyxy, trk.cls_id, activated_tracks, vehicles):
                         continue
                     coasted_tracks.append(trk)
 
@@ -699,9 +708,9 @@ class SparrowTracker:
             )
 
         det_indices = sorted(det_to_track.keys(), key=lambda idx: (-float(scores_arr[idx]), idx))
-        if masks is not None:
+        if self.coast_frames:
             for di in det_indices:
-                det_to_track[di].last_mask = masks[di]
+                det_to_track[di].last_mask = masks[di] if masks is not None else None
 
         out_boxes_list = [det_to_track[di].last_xyxy for di in det_indices]
         out_scores_list = [det_to_track[di].score for di in det_indices]
@@ -720,18 +729,7 @@ class SparrowTracker:
             out_cls_list.append(trk.cls_id)
             out_ids_list.append(trk.track_id)
             if masks is not None:
-                lm = trk.last_mask
-                if lm is not None and hasattr(lm, "x") and hasattr(lm, "y") and hasattr(lm, "mask"):
-                    from .cpu_masks import RoiMask
-
-                    f_sz = getattr(lm, "full_size", orig_shape or (640, 640))
-                    coasted_masks.append(RoiMask(int(lm.x) + dx_m, int(lm.y) + dy_m, lm.mask, f_sz))
-                elif isinstance(lm, np.ndarray):
-                    coasted_masks.append(lm)
-                else:
-                    from .cpu_masks import RoiMask
-
-                    coasted_masks.append(RoiMask(0, 0, np.zeros((0, 0), dtype=bool), orig_shape or (640, 640)))
+                coasted_masks.append(_coast_mask(trk.last_mask, dx_m, dy_m, masks, orig_shape))
 
         out_boxes = np.asarray(out_boxes_list, dtype=np.float32).reshape(-1, 4)
         if orig_shape is not None and len(out_boxes) > 0:

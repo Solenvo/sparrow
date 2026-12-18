@@ -264,6 +264,7 @@ def main(argv: list[str] | None = None) -> int:
     p_val.add_argument("--mode", choices=["standard", "foveated", "sliced", "multiscale"], default="standard")
     p_val.add_argument("--protocol", choices=["all", "coco", "yolo", "f1", "auto"], default="all")
     p_val.add_argument("--scorer", choices=["v1", "v2", "v3", "v4", "v5", "runtime"], default="v5")
+    p_val.add_argument("--target-precision", type=float, help="Find a box confidence threshold on this split, e.g. 0.90")
     p_val.add_argument("--device", default="auto")
     p_val.add_argument("--backend", default="auto")
     p_val.add_argument("--limit", type=int, default=None)
@@ -308,6 +309,7 @@ def main(argv: list[str] | None = None) -> int:
     p_exp.add_argument("--masks", action=argparse.BooleanOptionalAction, default=None, help="Include mask outputs or use --no-masks for detection")
     p_exp.add_argument("--coreml-input", choices=("tensor", "image"), default="tensor", help="Use image for CVPixelBuffer input")
     p_exp.add_argument("--coreml-class", help="Keep one class by name in a dense Core ML detector (--npu --no-masks)")
+    p_exp.add_argument("--onnx-class", help="Keep one class by name in a dense ONNX detector (--format onnx-npu --no-masks)")
     p_exp.add_argument("--no-simplify", action="store_true", help="Skip onnxslim graph simplification")
     p_exp.add_argument("--data", default=None, help="Optional dataset YAML or image folder for static INT8 calibration")
     p_exp.add_argument("--no-pretrained", action="store_true")
@@ -564,6 +566,7 @@ def main(argv: list[str] | None = None) -> int:
             mode=args.mode,
             protocol=args.protocol,
             scorer=args.scorer,
+            target_precision=args.target_precision,
             limit=args.limit,
             output=args.output,
             quiet=args.quiet,
@@ -587,6 +590,7 @@ def main(argv: list[str] | None = None) -> int:
             masks=args.masks,
             coreml_input=args.coreml_input,
             coreml_class=args.coreml_class,
+            onnx_class=args.onnx_class,
             tta=bool(getattr(args, "tta", False)),
             data=args.data,
         )

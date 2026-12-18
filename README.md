@@ -16,7 +16,7 @@
   <a href="https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/01_quickstart_and_modes.ipynb"><img alt="Open in Colab" src="https://colab.research.google.com/assets/colab-badge.svg"></a>
   <a href="https://pypi.org/project/sparrow-vision/"><img alt="PyPI version" src="https://img.shields.io/pypi/v/sparrow-vision.svg?label=PyPI&amp;color=326B92"></a>
   <a href="https://huggingface.co/Solenvo/sparrow"><img alt="Weights on Hugging Face" src="https://img.shields.io/badge/Hugging%20Face-weights-C48D2D?logo=huggingface&amp;logoColor=FFD21E"></a>
-  <a href="https://github.com/Solenvo/sparrow/releases/download/v1.0.5/Sparrow-Offline.zip"><img alt="Download Sparrow Offline" src="https://img.shields.io/badge/Offline-download-21746A?logo=files&amp;logoColor=white"></a>
+  <a href="https://github.com/Solenvo/sparrow/releases/latest/download/Sparrow-Offline.zip"><img alt="Download Sparrow Offline" src="https://img.shields.io/badge/Offline-download-21746A?logo=files&amp;logoColor=white"></a>
   <a href="https://github.com/Solenvo/sparrow/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/Solenvo/sparrow/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="LICENSE"><img alt="Apache 2.0 license" src="https://img.shields.io/badge/License-Apache%202.0-53647A"></a>
 </p>
@@ -50,7 +50,7 @@ cutouts = result.crops(
 
 The [browser demo](https://sparrow.solenvo.com/#inspection) and [Sparrow Offline](offline/README.md) process photos on your device without Python.
 
-On iPhone, [try the live camera example in Xcode](apple/README.md) or [add person detection to your Swift app](apple/README.md#add-to-a-streaming-app).
+For mobile apps, [choose a starter](mobile/README.md) or jump straight to [Android and CameraX](android/README.md), [Swift and Core ML](apple/README.md#add-to-a-streaming-app) or [JavaScript](mobile/web/README.md).
 
 <h2 id="showcase">Tracking and counting</h2>
 
@@ -141,9 +141,9 @@ Start with **sparrow** for real-time use. Choose **sparrow-l** for higher accura
 
 | Preset | Training | Params <sup>(M)</sup> | File <sup>(MiB)</sup> | Mask AP | Box AP |
 | :--- | :--- | ---: | ---: | ---: | ---: |
-| **[sparrow](https://github.com/Solenvo/sparrow/releases/download/v1.0.5/sparrow.pt)** | Distilled | 2.72 | 12.1 | 34.86 | 40.37 |
-| [sparrow-l](https://github.com/Solenvo/sparrow/releases/download/v1.0.5/sparrow-l.pt) | From scratch | 13.67 | 56.4 | **39.82** | **45.92** |
-| [sparrow-scratch](https://github.com/Solenvo/sparrow/releases/download/v1.0.5/sparrow-scratch.pt) | From scratch | 2.79 | 12.1 | 32.73 | 38.32 |
+| **[sparrow](https://github.com/Solenvo/sparrow/releases/latest/download/sparrow.pt)** | Distilled | 2.72 | 12.1 | 34.86 | 40.37 |
+| [sparrow-l](https://github.com/Solenvo/sparrow/releases/latest/download/sparrow-l.pt) | From scratch | 13.67 | 56.4 | **39.82** | **45.92** |
+| [sparrow-scratch](https://github.com/Solenvo/sparrow/releases/latest/download/sparrow-scratch.pt) | From scratch | 2.79 | 12.1 | 32.73 | 38.32 |
 
 COCO val2017 at 640 × 640. We used PyTorch v5 for `sparrow` and v4 for the other two. The [training recipe](reproduce/README.md) includes the original 16.39M teacher.
 
@@ -151,7 +151,7 @@ COCO val2017 at 640 × 640. We used PyTorch v5 for `sparrow` and v4 for the othe
   <img src="assets/showcase_grid.jpg" alt="Sparrow and Sparrow-L segment highway traffic, pedestrians, a skateboarder and a bird in flight." width="100%" />
 </p>
 
-[Model card](MODEL_CARD.md) · [All release files](https://github.com/Solenvo/sparrow/releases/tag/v1.0.5) · [SHA-256 checksums](weights/SHA256SUMS.txt)
+[Choose an ONNX file](DEPLOYMENT.md#run-without-pytorch) · [What’s new in 1.1](.github/releases/v1.1.0.md) · [All release files](https://github.com/Solenvo/sparrow/releases/latest) · [Checkpoint checksums](weights/SHA256SUMS.txt)
 
 <details>
 <summary>Load a model from Hugging Face</summary>
@@ -199,6 +199,7 @@ Open `results.html` in the run directory to follow training. Sparrow reloads the
 | Check hardware | `sparrow doctor` | Available backends |
 | Label photos | `sparrow autolabel --source photos/` | YOLO labels to review |
 | Audit labels | `sparrow data audit --data data.yaml` | Class counts |
+| [Choose a confidence cutoff](DEPLOYMENT.md#choose-a-confidence-cutoff) | `sparrow val --data data.yaml --target-precision 0.90` | Recall and false positives |
 | Scan in tiles | `sparrow predict --source map.jpg --mode sliced` | Merged predictions |
 | Measure speed | `sparrow benchmark --runs 100` | Latency and throughput |
 | Serve locally | `sparrow serve --port 8000` | HTTP API on localhost |
@@ -221,8 +222,6 @@ labels = result.to_yolo_lines()
 ```
 
 [Prediction results](sparrow/results.py) also support COCO, CVAT, Label Studio, Supervision and FiftyOne. With FiftyOne installed, `result.to_fiftyone()` returns detections with their masks and tracking IDs when available. If a mask extends beyond its box, Sparrow expands the exported box to fit it.
-
-For deployment without PyTorch, use the [standalone ONNX example](examples/onnx_standalone.py).
 
 </details>
 

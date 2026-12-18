@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sparrow · Photo example</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0 auto; max-width: 860px; padding: 24px clamp(18px, 5vw, 48px) 40px; font: 16px/1.5 system-ui,sans-serif; color: #17263a }
+  header, #choices { display: flex; align-items: center; gap: 10px }
+  header { margin-bottom: 22px }
+  header img { width: 36px }
+  b { font-size: 22px; letter-spacing: -.6px }
+  button, a { appearance: none; padding: 10px 15px; background: #edf3fa; border-radius: 9px; font: inherit; border: 0; color: #154d99; cursor: pointer; min-height: 44px }
+  button:disabled { opacity: .6 }
+  a { text-decoration: none; display: inline-block }
+  #choose { margin-left: auto; font-size: 15px; color: white; background: #154fa6 }
+  #scene { display: block; width: 100%; max-height: 54svh; object-fit: contain; border-radius: 8px }
+  #choices { overflow-x: auto; padding: 4px 0 12px }
+  #choices button { white-space: nowrap; font-size: 15px }
+  button[aria-pressed=true] { box-shadow: inset 0 0 0 2px #1e60bc }
+  #result { display: flex; align-items: center; gap: 20px; margin: 8px 0 22px }
+  #result canvas { width: 46%; max-height: 230px; object-fit: contain }
+  p, footer { font-size: 14px; color: #506078 }
+  footer { padding-top: 16px; border-top: 1px solid #dadee4 }
+  [hidden] { display: none }
+</style>
+<header><img alt="" src="./mark.png"><b>Sparrow</b><button id="choose" disabled>Choose photo</button></header>
+<input hidden id="input" type="file" accept="image/*">
+<img id="scene" src="./skate.jpg" alt="Skater at the beach">
+<p role="status" id="status">Loading the model…</p>
+<nav id="choices" aria-label="Detected objects"></nav>
+<section id="result" aria-label="Selected object"></section>
+<footer>Photos are processed in this browser. The model recognizes 80 COCO classes.</footer>
+<script type="module">
+  import {Sparrow, cutout} from "./sparrow.js";
+  const model = new Sparrow();
+  const byId = id => document.getElementById(id);
+  const scene = byId("scene"), status = byId("status"), choose = byId("choose");
+  const input = byId("input"), result = byId("result"), choices = byId("choices");
+  let png;
+  async function run(file) {
+    choose.disabled = true;
+    if (png) URL.revokeObjectURL(png);
+    choices.replaceChildren();
+    result.replaceChildren();
+    let url;
+    try {
+      if (file) {
+        status.textContent = "Analyzing your photo…";
+        url = URL.createObjectURL(file);
+        scene.src = url;
+        scene.alt = "Your photo";
+      }
+      await scene.decode();
+      const {image, objects} = await model.detect(scene);
+      status.textContent = objects.length ? "Select an object to inspect its cutout." : "No objects detected at 45% confidence.";
+      objects.forEach((obj, index) => {
+        const button = document.createElement("button");
+        button.textContent = obj.name + " " + Math.round(100 * obj.score) + "%";
+        button.onclick = () => {
+          for (const other of choices.children) other.setAttribute("aria-pressed", String(other === button));
+          const canvas = cutout(image, obj);
+          const save = document.createElement("a");
+          save.textContent = "Save PNG";
+          save.download = obj.name + "-" + (index + 1) + ".png";
+          result.replaceChildren(canvas, save);
+          canvas.toBlob(blob => {
+            if (!save.isConnected || !blob) return;
+            if (png) URL.revokeObjectURL(png);
+            png = URL.createObjectURL(blob);
+            save.href = png;
+          });
+        };
+        choices.append(button);
+      });
+      choices.firstElementChild?.click();
+    } catch (error) {
+      status.textContent = error.message || "Could not read the image.";
+    } finally {
+      if (url) URL.revokeObjectURL(url);
+      choose.disabled = false;
+    }
+  }
+  choose.onclick = () => input.click();
+  input.onchange = () => {
+    const file = input.files[0];
+    input.value = "";
+    if (file) run(file);
+  };
+  run();
+</script>
+</html>

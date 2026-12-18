@@ -1,0 +1,20 @@
+plugins { id 'com.android.library' }
+
+android {
+    namespace 'com.solenvo.sparrow'
+    compileSdk 35
+    defaultConfig {
+        minSdk 24
+        consumerProguardFiles "consumer-rules.pro"
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    api project(':core')
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.24.3'
+    testImplementation 'junit:junit:4.13.2'
+}

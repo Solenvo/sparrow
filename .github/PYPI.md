@@ -49,7 +49,7 @@ Use a dataset with training and validation splits. The terminal prints the path 
 sparrow train --data dataset.yaml --epochs 30 --output runs/train/first
 ```
 
-If you stop early, run `sparrow train --data dataset.yaml --output runs/train/first --resume`. Sparrow repeats the unfinished epoch. [Checkpoint guide](https://github.com/Solenvo/sparrow/blob/v1.0.5/CUSTOM_DATA.md#training-progress-and-checkpoints) · [Try training in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/02_custom_dataset_finetuning.ipynb)
+If you stop early, run `sparrow train --data dataset.yaml --output runs/train/first --resume`. Sparrow repeats the unfinished epoch. [Checkpoint guide](https://github.com/Solenvo/sparrow/blob/main/CUSTOM_DATA.md#training-progress-and-checkpoints) · [Try training in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/02_custom_dataset_finetuning.ipynb)
 
 ## Optional packages
 
@@ -59,6 +59,7 @@ If you stop early, run `sparrow train --data dataset.yaml --output runs/train/fi
 | `python -m pip install "sparrow-vision[youtube]"` | Stream a public YouTube video for detection or tracking |
 | `python -m pip install "sparrow-vision[coco]"` | Official COCO evaluation and mask AP during training on supported platforms |
 | `python -m pip install "sparrow-vision[export]"` | ONNX export and ONNX Runtime |
+| `python -m pip install "sparrow-vision[coreml]"` | [Core ML export for iPhone camera apps](https://github.com/Solenvo/sparrow/tree/main/apple#export-a-model) |
 | `python -m pip install "sparrow-vision[openvino]"` | OpenVINO runtime on supported platforms |
 
 [Train on your data](https://github.com/Solenvo/sparrow/blob/main/CUSTOM_DATA.md) · [Deploy a model](https://github.com/Solenvo/sparrow/blob/main/DEPLOYMENT.md) · [Report an issue](https://github.com/Solenvo/sparrow/issues)

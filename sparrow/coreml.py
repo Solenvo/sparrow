@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import json
 from pathlib import Path
 import warnings
@@ -11,7 +10,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from .onnx_hyper_export import SparrowFlipOnnxModel, SparrowHyperOnnxModel, SparrowNpuOnnxModel
+from .onnx_hyper_export import SparrowFlipOnnxModel, SparrowHyperOnnxModel, SparrowNpuOnnxModel, _select_dense_class
 from .utils import write_json
 
 
@@ -50,33 +49,10 @@ class _CameraDense(SparrowNpuOnnxModel):
         return distance.reshape(-1, 4, h, w)
 
 
-def _output_rows(module: nn.Conv2d, rows: list[int] | slice) -> nn.Conv2d:
-    """Select independent outputs of a 1x1 projection without introducing a runtime gather."""
-    if module.groups != 1 or module.kernel_size != (1, 1):
-        raise ValueError("Core ML class selection requires independent 1x1 head projections.")
-    result = copy.deepcopy(module)
-    result.weight = nn.Parameter(module.weight.detach()[rows].clone(), requires_grad=False)
-    if module.bias is not None:
-        result.bias = nn.Parameter(module.bias.detach()[rows].clone(), requires_grad=False)
-    result.out_channels = result.weight.shape[0]
-    return result
-
-
 def _dense_detector(model: nn.Module, size: tuple[int, int], class_index: int | None) -> SparrowNpuOnnxModel:
     """Keep the original box math and the selected class logit at every pyramid location."""
     graph = _CameraDense(model, size=size, include_masks=False)
-    for i in range(len(graph.cls_readout)):
-        if class_index is not None:
-            rows = [*range(graph.c_coef), graph.c_coef + class_index]
-            graph.cls_readout[i] = _output_rows(graph.cls_readout[i], rows)
-            graph.cr_cls[i] = _output_rows(graph.cr_cls[i], [class_index])
-        # The dense path never consumes Vernier features or per-instance mask
-        # coefficients. Shared prototypes still contribute to the box scores.
-        graph.geo_readout[i] = _output_rows(graph.geo_readout[i], slice(0, graph.c_coef + 4 * graph.reg_max))
-        graph.cr_bm_conv[i] = _output_rows(graph.cr_bm_conv[i], slice(graph.mask_dim, None))
-    graph.mask_dim = 0
-    if class_index is not None:
-        graph.num_classes = 1
+    graph.select_detection_outputs(class_index)
     return graph.eval()
 
 
@@ -103,11 +79,7 @@ def export_coreml(
     if class_name is not None:
         if not dense or masks:
             raise ValueError("coreml_class requires npu=True and masks=False.")
-        names = meta["class_names"]
-        if names.count(class_name) != 1:
-            raise ValueError(f"Expected a unique checkpoint class named {class_name!r}. Check model.names.")
-        index = names.index(class_name)
-        meta.update(num_classes=1, class_names=[class_name], category_ids=[meta["category_ids"][index]])
+        index = _select_dense_class(meta, class_name)
     try:
         import coremltools as ct
     except ImportError as exc:

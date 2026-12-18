@@ -1,0 +1,34 @@
+<resources>
+    <string name="app_name">Sparrow</string>
+    <string name="photo">Choose photo</string>
+    <string name="camera">Use camera</string>
+    <string name="sample">Skatepark</string>
+    <string name="selected_photo">Your photo</string>
+    <string name="live">Live camera</string>
+    <string name="stats">Stats</string>
+    <string name="analysis">Camera analysis</string>
+    <string name="live_rate">%1$s  ·  %2$.1f fps on %3$s</string>
+    <string name="timings">Analysis rate   %2$.1f fps\nFrames measured   %1$d\n\nMedian time   %3$.1f ms\n95th percentile   %4$.1f ms</string>
+    <string name="coverage">Camera frames analyzed   %1$d of %2$d\nSkipped during analysis   %3$d</string>
+    <string name="no_count">Camera timestamps could not be matched reliably. Skipped frames are unknown.</string>
+    <string name="stats_note">Analysis includes copying pixels and detecting objects. The preview runs separately and can look smoother.</string>
+    <string name="stop">Stop camera</string>
+    <string name="show_original">Show original</string>
+    <string name="show_masks">Show masks</string>
+    <string name="waiting">Loading Sparrow…</string>
+    <string name="reading">Analyzing photo…</string>
+    <string name="on_device">Photos and camera frames stay on this device.</string>
+    <string name="camera_denied">Camera access is off. You can still choose a photo.</string>
+    <string name="camera_error">Camera unavailable. Try a photo instead.</string>
+    <string name="photo_error">Couldn’t read this photo. Try a different one.</string>
+    <string name="model_error">Couldn’t load Sparrow. Check the model files bundled with this build.</string>
+    <string name="camera_starting">Starting camera…</string>
+    <string name="no_objects">No confident detections</string>
+    <plurals name="objects">
+        <item quantity="one">%1$d object</item>
+        <item quantity="other">%1$d objects</item>
+    </plurals>
+    <string name="detail">%1$s  ·  %2$d ms on %3$s</string>
+    <string name="confidence">Confidence   %1$d%%</string>
+    <string name="size">Box   %1$d × %2$d px</string>
+</resources>

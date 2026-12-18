@@ -1,0 +1,9 @@
+.gradle/
+.idea/
+local.properties
+*.iml
+.externalNativeBuild/
+.cxx/
+app/src/main/assets/
+accelerated/src/main/assets/
+accelerated/src/main/jniLibs/

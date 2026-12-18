@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use Sparrow in your research or production systems, please cite it using this metadata."
 title: "Sparrow: Fast, Compact Object Detection and Instance Segmentation"
-version: "1.0.5"
+version: "1.1.0"
 license: "Apache-2.0"
 type: software
 authors:

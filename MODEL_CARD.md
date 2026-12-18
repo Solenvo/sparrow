@@ -40,6 +40,10 @@ Choose `sparrow-l` for higher accuracy or `sparrow-scratch` to evaluate a compac
 
 ---
 
+## Sparrow 1.1.0
+
+The four pretrained checkpoints are unchanged. You can [run a ready-made ONNX graph](https://github.com/Solenvo/sparrow/blob/main/DEPLOYMENT.md#run-without-pytorch), export a single class for ONNX or Core ML cameras, and [choose a confidence cutoff](https://github.com/Solenvo/sparrow/blob/main/DEPLOYMENT.md#choose-a-confidence-cutoff) on labeled data. Tracking now uses checkpoint labels for vehicle matching and can carry established tracks through brief gaps in detections.
+
 ## Sparrow 1.0.5
 
 The four pretrained checkpoints are unchanged. You can now [train from several image folders](https://github.com/Solenvo/sparrow/blob/main/CUSTOM_DATA.md) in one YOLO split, including on read-only storage. For phone photos, Sparrow uses the displayed orientation for YOLO labels by default. Set `exif_transpose: false` if you annotated the stored pixels.

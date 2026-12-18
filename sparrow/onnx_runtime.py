@@ -153,21 +153,30 @@ def _parse_imgsz_hw(size: int | tuple[int, int] | list[int]) -> tuple[int, int]:
 
 
 def read_onnx_metadata(onnx_path: Path) -> dict[str, Any]:
-    """Read Sparrow metadata embedded inside an `.onnx` model (via ORT session metadata or `onnx`)."""
-    out: dict[str, Any] = {}
+    """Inspect a file with a minimal CPU session when no inference session exists."""
     try:
         import onnxruntime as ort
 
         so = ort.SessionOptions()
         so.log_severity_level = 3
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+        so.intra_op_num_threads = 1
         sess = ort.InferenceSession(str(onnx_path), sess_options=so, providers=["CPUExecutionProvider"])
-        custom = sess.get_modelmeta().custom_metadata_map or {}
+        return _session_metadata(sess)
+    except Exception:
+        return {}
+
+
+def _session_metadata(sess: Any) -> dict[str, Any]:
+    """Read names, dimensions and decoder settings from the session used for inference."""
+    out: dict[str, Any] = {}
+    try:
         in_shape = sess.get_inputs()[0].shape
         if len(in_shape) == 4 and isinstance(in_shape[2], int):
             h_in = int(in_shape[2])
             w_in = int(in_shape[3]) if isinstance(in_shape[3], int) else h_in
             out["imgsz"] = [h_in, w_in] if h_in != w_in else h_in
-        for k, v in custom.items():
+        for k, v in (sess.get_modelmeta().custom_metadata_map or {}).items():
             if k in ("class_names", "category_ids"):
                 try:
                     out[k] = json.loads(v)
@@ -397,8 +406,13 @@ def nms_and_decode_onnx_numpy(
     coefs = coefficients[0] if coefficients is not None else None  # [M, 32]
     protos = prototypes[0] if prototypes is not None else None    # [32, Ph, Pw]
 
-    cand_mask = dets[:, 4] >= min(conf_thres, 0.05)
-    if not np.any(dets[:, 4] >= conf_thres):
+    sx, sy, left, top = transform
+    orig_w, orig_h = orig_wh
+    # A box wholly inside letterbox padding must not consume a detection slot.
+    cand_mask = (dets[:, 4] >= min(conf_thres, 0.05)) & np.isfinite(dets).all(axis=1)
+    cand_mask &= np.maximum(dets[:, 0], left) < np.minimum(dets[:, 2], left + round(sx * orig_w))
+    cand_mask &= np.maximum(dets[:, 1], top) < np.minimum(dets[:, 3], top + round(sy * orig_h))
+    if not np.any(cand_mask & (dets[:, 4] >= conf_thres)):
         eb = np.zeros((0, 4), dtype=np.float32)
         es = np.zeros((0,), dtype=np.float32)
         el = np.zeros((0,), dtype=np.int64)
@@ -463,8 +477,6 @@ def nms_and_decode_onnx_numpy(
         return (eb, es, el, em, es) if return_mask_scores else (eb, es, el, em)
 
     keep = np.asarray(keep_idx, dtype=np.int64)
-    sx, sy, left, top = transform
-    orig_w, orig_h = orig_wh
 
     def _vote_and_unletterbox(keep_sub: np.ndarray):
         kb = c_boxes[keep_sub].copy()
@@ -692,7 +704,7 @@ class OnnxInferenceBackend:
         device_type: str = "cpu",
         device_id: int | None = None,
         backend: str = "auto",
-        imgsz: int | tuple[int, int] = 640,
+        imgsz: int | tuple[int, int] | None = None,
         n_threads: int | None = None,
         num_classes: int | None = None,
     ):
@@ -718,6 +730,7 @@ class OnnxInferenceBackend:
                 self.fallback_reason = f"Accelerator initialization failed ({detail})"
             else:
                 raise
+        self.metadata = _session_metadata(self.session)
         in_meta = self.session.get_inputs()[0]
         self.input_name = in_meta.name
         self._static_batch = in_meta.shape[0] if (len(in_meta.shape) >= 1 and isinstance(in_meta.shape[0], int)) else None
@@ -728,7 +741,7 @@ class OnnxInferenceBackend:
             self.default_size = int(max(h_st, w_st))
         else:
             self._static_hw = None
-            self.default_size = int(max(_parse_imgsz_hw(imgsz)))
+            self.default_size = int(max(_parse_imgsz_hw(imgsz or self.metadata.get("imgsz") or 640)))
         self.output_names = [o.name for o in self.session.get_outputs()]
         active_ep = self.session.get_providers()[0] if self.session.get_providers() else "CPUExecutionProvider"
         self.active_tier = f"onnxruntime ({active_ep})"
@@ -747,7 +760,7 @@ class OnnxInferenceBackend:
             self.fallback_reason = f"No ONNX Runtime accelerator is available for {target}"
         if self.fallback_reason:
             warnings.warn(f"{self.fallback_reason}. Using {active_ep}.", RuntimeWarning, stacklevel=2)
-        custom_meta = (self.session.get_modelmeta().custom_metadata_map or {}) if hasattr(self.session, "get_modelmeta") else {}
+        custom_meta = self.metadata
         try:
             self.default_val_iou: float = float(custom_meta["nms_iou"]) if "nms_iou" in custom_meta else 0.65
         except Exception:
@@ -759,7 +772,7 @@ class OnnxInferenceBackend:
             meta_nc = int(custom_meta["num_classes"]) if "num_classes" in custom_meta else 0
         except Exception:
             meta_nc = 0
-        self.num_classes: int = int(num_classes) if num_classes is not None else meta_nc
+        self.num_classes = int(num_classes or len(custom_meta.get("class_names") or []) or meta_nc or 80)
         self.export_variant: str = str(custom_meta.get("export_variant", ""))
         self.calibrate_box_scores: bool = bool(self.num_classes == 80 and self.export_variant != "tta-2view-flip")
 

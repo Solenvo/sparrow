@@ -69,25 +69,6 @@ jobs:
             build/offline/Sparrow-Offline.zip
             build/offline/Sparrow-Offline.sha256
 
-  attach-offline:
-    name: Attach the verified offline app to the tagged release
-    needs: [build-offline, github-release]
-    if: >-
-      !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
-      needs.github-release.result == 'success' && needs.build-offline.result == 'success'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: sparrow-offline
-          path: offline_assets
-      - name: Upload the app and its checksums
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" offline_assets/Sparrow-Offline.zip offline_assets/Sparrow-Offline.sha256 --repo "$GITHUB_REPOSITORY"
-
   build-and-verify:
     name: Test Suite Gate, Build Wheel & Clean-Machine Smoke Test
     needs: private-checkpoints
@@ -188,6 +169,12 @@ jobs:
           assert rr['historical_models']['sparrow-l1-historical']['sha256_ok'] is True, rr
           "
 
+      - name: Export ONNX graphs and verify standalone predictions
+        run: /tmp/sparrow_test_venv/bin/python -m reproduce.export_onnx
+        env:
+          OMP_NUM_THREADS: "2"
+          OPENBLAS_NUM_THREADS: "1"
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -199,6 +186,9 @@ jobs:
         with:
           name: sparrow-vision-weights
           path: |
+            build/onnx/*.onnx
+            build/onnx/ONNX-SHA256SUMS.txt
+            build/onnx/onnx_standalone.py
             weights/sparrow.pt
             weights/sparrow-scratch.pt
             weights/sparrow-l.pt
@@ -229,11 +219,25 @@ jobs:
           name: sparrow-vision-weights
           path: release_assets
 
-      - name: Attach distributions, pretrained weights, selection record, and checksum manifest to GitHub Release
+      # The website links to /releases/latest/download/Sparrow-Offline.zip.
+      # Attach the app before the draft becomes the latest release.
+      - name: Download verified offline app
+        uses: actions/download-artifact@v4
+        with:
+          name: sparrow-offline
+          path: offline_assets
+
+      - name: Publish distributions, models and the offline app together
         uses: softprops/action-gh-release@v2
         with:
+          fail_on_unmatched_files: true
           files: |
             dist/*
+            offline_assets/Sparrow-Offline.zip
+            offline_assets/Sparrow-Offline.sha256
+            release_assets/build/onnx/*.onnx
+            release_assets/build/onnx/ONNX-SHA256SUMS.txt
+            release_assets/build/onnx/onnx_standalone.py
             release_assets/weights/sparrow.pt
             release_assets/weights/sparrow-scratch.pt
             release_assets/weights/sparrow-l.pt

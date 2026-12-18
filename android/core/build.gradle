@@ -1,0 +1,15 @@
+plugins { id 'com.android.library' }
+
+android {
+    namespace 'com.solenvo.sparrow.core'
+    compileSdk 35
+    defaultConfig { minSdk 24 }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    api 'androidx.camera:camera-core:1.4.2'
+}

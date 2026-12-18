@@ -622,7 +622,7 @@ def infer_pil_advanced(
     raise ValueError(f"Unknown inference mode '{mode}'. Choose from: 'standard', 'foveated', 'sliced', 'multiscale'.")
 
 
-def _box_iou_matrix_np(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+def _box_iou_matrix_np(a: np.ndarray, b: np.ndarray, *, crowd: bool = False) -> np.ndarray:
     if len(a) == 0 or len(b) == 0:
         return np.zeros((len(a), len(b)), dtype=np.float32)
     ix1 = np.maximum(a[:, None, 0], b[None, :, 0])
@@ -631,8 +631,29 @@ def _box_iou_matrix_np(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     iy2 = np.minimum(a[:, None, 3], b[None, :, 3])
     inter = np.maximum(0.0, ix2 - ix1) * np.maximum(0.0, iy2 - iy1)
     area_a = np.maximum(0.0, a[:, 2] - a[:, 0]) * np.maximum(0.0, a[:, 3] - a[:, 1])
+    if crowd:
+        return inter / np.maximum(area_a[:, None], 1e-7)
     area_b = np.maximum(0.0, b[:, 2] - b[:, 0]) * np.maximum(0.0, b[:, 3] - b[:, 1])
     return inter / np.maximum(area_a[:, None] + area_b[None, :] - inter, 1e-7)
+
+
+def _choose_confidence(scores: np.ndarray, hits: np.ndarray, gt: int, target: float) -> dict[str, Any] | None:
+    """Maximize recall at the requested precision on descending, matched box scores."""
+    if not gt or not scores.size:
+        return None
+    # A threshold includes every equal score. Never split a tie to reach the target.
+    ends = np.flatnonzero(np.r_[scores[:-1] != scores[1:], True])
+    tp = np.cumsum(hits)[ends]
+    valid = np.flatnonzero(tp / (ends + 1) >= target)
+    if not valid.size:
+        return None
+    # For equal recall, prefer the threshold with fewer false positives.
+    k = valid[tp[valid].argmax()]
+    found, kept = int(tp[k]), int(ends[k]) + 1
+    return {
+        "conf": float(scores[kept - 1]), "precision": found / kept, "recall": found / gt,
+        "tp": found, "fp": kept - found, "fn": gt - found,
+    }
 
 
 def _compute_yolo_and_f1_metrics(
@@ -640,13 +661,16 @@ def _compute_yolo_and_f1_metrics(
     gts_by_img: dict[int, tuple[np.ndarray, np.ndarray]],
     num_classes: int,
     class_names: list[str],
-) -> tuple[dict[str, Any], dict[str, Any]]:
+    target_precision: float | None = None,
+    crowds: dict[int, list[tuple[int, list[float]]]] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any] | None]:
     """Compute Ultralytics-style continuous-envelope PR AP (`yolo` protocol) and CRDDC `F1@0.5` sweep."""
     iou_thrs = np.linspace(0.50, 0.95, 10, dtype=np.float64)
     tp_list: list[np.ndarray] = []
     conf_list: list[np.ndarray] = []
     pcls_list: list[np.ndarray] = []
     tcls_list: list[np.ndarray] = []
+    eligible: list[np.ndarray] = []
 
     for img_id, (gt_b, gt_c) in gts_by_img.items():
         if len(gt_c):
@@ -674,6 +698,14 @@ def _compute_yolo_and_f1_metrics(
                     if best_g >= 0:
                         matched_gt.add(best_g)
                         correct[pi, j] = True
+        if target_precision is not None:
+            # Crowd boxes can contain many valid, unlabeled individuals. Ignore
+            # unmatched detections covered by a same-class crowd at IoA >= .50.
+            include = np.ones(len(pr_b), dtype=bool)
+            for label, box in (crowds or {}).get(img_id, []):
+                overlap = _box_iou_matrix_np(pr_b, np.asarray([box]), crowd=True)[:, 0]
+                include &= correct[:, 0] | (pr_c != label) | (overlap < 0.50)
+            eligible.append(include)
         tp_list.append(correct)
         conf_list.append(pr_s)
         pcls_list.append(pr_c)
@@ -684,16 +716,22 @@ def _compute_yolo_and_f1_metrics(
         for c in range(num_classes):
             total_gt_per_cls[c] = int((all_tcls == c).sum())
 
+    confidence = None
+    if target_precision is not None:
+        confidence = {"target_precision": target_precision, "overall": None, "per_class": dict.fromkeys(class_names)}
     if not tp_list or total_gt_per_cls.sum() == 0:
         zero_yolo = {"Precision": 0.0, "Recall": 0.0, "mAP50": 0.0, "mAP50_95": 0.0, "per_class": {}}
         zero_f1 = {"F1_50": 0.0, "Precision": 0.0, "Recall": 0.0, "best_conf": 0.25, "per_class": {}}
-        return zero_yolo, zero_f1
+        return zero_yolo, zero_f1, confidence
 
     tp_all = np.concatenate(tp_list, axis=0)
     conf_all = np.concatenate(conf_list, axis=0)
     pcls_all = np.concatenate(pcls_list, axis=0)
     global_ord = np.argsort(-conf_all)
     tp_all, conf_all, pcls_all = tp_all[global_ord], conf_all[global_ord], pcls_all[global_ord]
+    if target_precision is not None:
+        use = np.concatenate(eligible)[global_ord]
+        confidence["overall"] = _choose_confidence(conf_all[use], tp_all[use, 0], int(total_gt_per_cls.sum()), target_precision)
 
     # 1. Ultralytics-style continuous-envelope PR curve integration
     ap_matrix = np.zeros((num_classes, len(iou_thrs)), dtype=np.float64)
@@ -708,6 +746,11 @@ def _compute_yolo_and_f1_metrics(
         if n_gt == 0:
             continue
         cm = pcls_all == c
+        if target_precision is not None:
+            selected = cm & use
+            confidence["per_class"][class_names[c]] = _choose_confidence(
+                conf_all[selected], tp_all[selected, 0], n_gt, target_precision
+            )
         if not cm.any():
             p_curves.append(np.zeros_like(px))
             r_curves.append(np.zeros_like(px))
@@ -798,7 +841,7 @@ def _compute_yolo_and_f1_metrics(
         "best_conf": best_thr,
         "per_class": best_cls_f1,
     }
-    return yolo_metrics, f1_metrics
+    return yolo_metrics, f1_metrics, confidence
 
 
 def _compute_official_coco_metrics(
@@ -1281,11 +1324,14 @@ def evaluate_split(
     task: str = "auto",
     model_category_ids: list[int] | None = None,
     model_class_names: list[str] | None = None,
+    target_precision: float | None = None,
     limit: int | None = None,
     quiet: bool = False,
 ) -> dict[str, Any]:
     """Evaluate a `Sparrow` engine on `val` or `test` under `coco`, `yolo`, `f1`, `auto`, or `all` standards."""
     proto_key = protocol.strip().lower()
+    if target_precision is not None and not 0 < target_precision <= 1:
+        raise ValueError("target_precision must be greater than 0 and at most 1 (e.g. 0.90).")
     if proto_key not in ("all", "coco", "yolo", "f1", "auto"):
         raise ValueError(f"Unsupported evaluation protocol '{protocol}'. Expected one of: 'all', 'coco', 'yolo', 'f1', 'auto'.")
     if proto_key == "coco":
@@ -1326,10 +1372,14 @@ def evaluate_split(
     )
 
     gts_by_img: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    crowds: dict[int, list[tuple[int, list[float]]]] = collections.defaultdict(list)
     anns_grouped: dict[int, list[dict[str, Any]]] = collections.defaultdict(list)
     for a in raw_coco.get("annotations", []):
         if int(a.get("iscrowd", 0)) == 0:
             anns_grouped[int(a["image_id"])].append(a)
+        elif target_precision is not None and int(a["category_id"]) in cid_to_idx:
+            x, y, w, h = a["bbox"]
+            crowds[int(a["image_id"])].append((cid_to_idx[int(a["category_id"])], [x, y, x + w, y + h]))
     for im in images:
         iid = int(im["id"])
         gb, gc = [], []
@@ -1475,7 +1525,9 @@ def evaluate_split(
     elapsed = max(1e-6, time.perf_counter() - t0)
     ms_per_img = (elapsed * 1000.0) / max(1, len(images))
 
-    yolo_m, f1_m = _compute_yolo_and_f1_metrics(preds_by_img, gts_by_img, len(ds.class_names), ds.class_names)
+    yolo_m, f1_m, confidence = _compute_yolo_and_f1_metrics(
+        preds_by_img, gts_by_img, len(ds.class_names), ds.class_names, target_precision, crowds
+    )
     coco_m = None
     if proto_key in ("coco", "all", "auto"):
         coco_m = _compute_official_coco_metrics(
@@ -1517,6 +1569,8 @@ def evaluate_split(
         "yolo_style": yolo_m,
         "f1_crddc": f1_m,
     }
+    if confidence is not None:
+        result["confidence"] = confidence
     if coco_m and "segm" in coco_m:
         result["mask_mAP50"] = coco_m["segm"]["mAP50"]
         result["mask_mAP50_95"] = coco_m["segm"]["mAP50_95"]
@@ -1561,6 +1615,20 @@ def print_eval_summary(res: dict[str, Any]) -> None:
         f"R = {f1['Recall']:.2f}%  (conf={f1['best_conf']:.2f})"
     )
 
+    if "confidence" in res:
+        point = res["confidence"]["overall"]
+        target = res["confidence"]["target_precision"]
+        if point is None:
+            print(f"  No box threshold reached {target:.1%} precision at IoU 0.50 on this split.")
+        else:
+            cutoff = point["conf"]
+            if float(np.float32(cutoff)) == cutoff:
+                cutoff = str(np.float32(cutoff))  # Keep the last included score when copied into the CLI.
+            print(
+                f"  Box IoU 0.50  conf={cutoff}  {sep}  precision {point['precision']:.2%}  "
+                f"recall {point['recall']:.2%}  {sep}  {point['tp']} matches, {point['fp']} false positives, "
+                f"{point['fn']} missed"
+            )
     per_cls = (res.get("coco") or {}).get("bbox", {}).get("per_class") or yl.get("per_class") or {}
     if per_cls and len(per_cls) <= 20:
         print(st.dim(rule))

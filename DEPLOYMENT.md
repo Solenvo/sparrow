@@ -89,7 +89,7 @@ model.export(format="safetensors", output="sparrow.safetensors")
 model.export(format="deployed", output="sparrow_deployed.pt")
 ```
 
-For iPhone video, see the [Swift camera example and benchmark](apple/README.md). Use `coreml_input="image"` for a native pixel buffer and `masks=False` for boxes. The default Core ML input remains a normalized RGB tensor.
+For iPhone video, see the [Swift camera example and benchmark](apple/README.md). Use `coreml_input="image"` for a native pixel buffer and `masks=False` for boxes. The default Core ML input remains a normalized RGB tensor. The [mobile guide](mobile/README.md) also covers Android CameraX and mobile web integration.
 
 **Choosing a graph.** Start with standard ONNX. The smaller set of operations in `onnx-npu` skips box and score refinement. The same object can receive a much lower score, especially after fine-tuning. Check precision and recall at a range of confidence thresholds on the validation split before using that graph on a device.
 
@@ -109,7 +109,7 @@ sparrow export --model sparrow --format tensorrt --half
 
 ## 3. Running Exported Models (`Sparrow` SDK & Zero-PyTorch Edge Script)
 
-### Option A: Unified `Sparrow(...)` Loader (Zero Sidecar YAML Required)
+### Load a model with the Sparrow SDK
 ONNX embeds the class names and task. When copying a TensorRT engine, keep its matching `.metadata.json` beside it. Copy the full OpenVINO folder, including `sparrow_metadata.json`.
 
 ```python
@@ -120,15 +120,57 @@ results = edge_model("street.jpg", conf=0.25)
 results[0].save("out.jpg")
 ```
 
-### Option B: Zero-PyTorch Edge Container (`numpy + pillow + onnxruntime` Only)
-Deploying into a minimal Docker/microservice or edge device without `torch`? Copy the single-file [`examples/onnx_standalone.py`](examples/onnx_standalone.py) script (`< 50 MB` total environment footprint):
+### Run without PyTorch
+
+For Sparrow 1.1 or later, download `onnx_standalone.py` and **one** graph from the [release assets](https://github.com/Solenvo/sparrow/releases/latest). Start with `sparrow.onnx`. Save both files next to your photo.
 
 ```bash
-pip install numpy pillow onnxruntime
-python examples/onnx_standalone.py --model sparrow.onnx --source street.jpg --output out.jpg
+python -m pip install numpy pillow onnxruntime
+python onnx_standalone.py --model sparrow.onnx --source street.jpg --output out.jpg
 ```
 
-### Option C: Raw Tensor I/O Contract (`C++`, `Rust`, `Swift`, `Kotlin` & `DeepStream`)
+For an NVIDIA GPU, use a fresh environment and install `numpy pillow 'onnxruntime-gpu[cuda,cudnn]'` instead of the CPU packages. The runner prints the active provider. See [ONNX Runtime’s CUDA guide](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html) for driver and library compatibility.
+
+| Graph | Choose it for |
+| --- | --- |
+| `sparrow.onnx` | Detection and instance masks on CPU or GPU |
+| `sparrow-fp16.onnx` | A smaller download for hardware with fast FP16 |
+| `sparrow-dense.onnx` | Segmentation on runtimes without GridSample or TopK |
+| `sparrow-person.onnx` | Person boxes only, with one score per location |
+| `sparrow-tta.onnx` | Two views of each image, including a horizontal flip |
+| `sparrow-l.onnx` | The larger 13.67M model |
+
+All six accept one 640 × 640 RGB image. The [runner](examples/onnx_standalone.py) handles resizing, suppression and coordinates. Both dense graphs skip refinement. Check thresholds with your own footage. To export another class, use `sparrow export --format onnx-npu --no-masks --onnx-class car --output car.onnx`.
+
+To rebuild the downloads from a checkout with the verified weights, install `.[export]` and run `python -m reproduce.export_onnx`. The graphs, runner and `ONNX-SHA256SUMS.txt` go to `build/onnx/`.
+
+### Raspberry Pi 5
+
+Use 64-bit Raspberry Pi OS (`uname -m` should print `aarch64`). Copy the standalone runner, `sparrow.onnx` and your photo to the Pi. The CPU runner needs only NumPy, Pillow and ONNX Runtime.
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install numpy pillow onnxruntime
+SPARROW_CPU_THREADS=4 python onnx_standalone.py --device cpu --model sparrow.onnx --source street.jpg --output out.jpg
+```
+
+For a lighter model, run `sparrow export --model sparrow --format onnx-npu --imgsz 416 --output Sparrow416.onnx` on your development machine. Copy the file to the Pi and change the model filename above. This dense export also runs on CPU. Compare it with the 640 model on distant objects before choosing a size. For video, keep one `StandaloneSparrowOnnx` session open across frames.
+
+### Choose a confidence cutoff
+
+Use labeled validation images from the camera or scene you expect. For example, to find the most people while keeping at least 90% precision on that split, run the SDK with the person detector.
+
+```bash
+sparrow val --model sparrow-person.onnx --data data.yaml --protocol f1 --scorer runtime \
+  --conf 0.05 --iou 0.65 --target-precision 0.90 --output validation.json
+```
+
+The report counts box matches at IoU 0.50. Here `--iou 0.65` controls duplicate suppression. `--conf 0.05` sets the lowest score considered. In Python, set `target_precision=0.90` in `model.val()` and read `metrics["confidence"]["overall"]` or `metrics["confidence"]["per_class"]["person"]`. Each entry gives the cutoff, precision, recall and counts of matches, false alarms and misses. If no threshold reaches the target, the entry is `None`.
+
+Keep the same model, decoder, image size and suppression settings. Check the cutoff on separate footage before relying on it. The target applies only to the measured split.
+
+### Tensor inputs and outputs
 Standard and flip exports use the following tensors. The pure-convolution `onnx-npu` variant returns separate boxes and class scores, as shown in [the standalone decoder](examples/onnx_standalone.py).
 
 | Tensor Name | Direction | Shape &amp; Dtype | Semantics |
