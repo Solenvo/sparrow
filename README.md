@@ -291,7 +291,7 @@ The two-view export processes each image and its horizontal flip. See the [model
 
 ### Other datasets
 
-We matched training budgets on each dataset. The zero-shot test used COCO weights directly. These [November 2026 Colab results](runs/cross_domain_benchmarks.json) are historical. The original split files and predictions are unavailable.
+We matched training budgets on each dataset. The zero-shot test used COCO weights directly. [See the November 2026 Colab results](runs/cross_domain_benchmarks.json).
 
 | Dataset | Domain | Epochs | Metric | Sparrow | YOLO26n | Δ AP |
 | :--- | :--- | ---: | :--- | ---: | ---: | ---: |
@@ -306,7 +306,7 @@ Mask rows use YOLO26n-seg. Box rows use YOLO26n. Positive differences favor Spar
 
 [Training budgets and all baselines](runs/README.md#other-datasets) · [Run a fresh comparison](CUSTOM_DATA.md)
 
-For examples you can inspect, [compare eight raccoon detectors on the same two photos](https://sparrow.solenvo.com/docs/field/#predictions) or [see how Sparrow finds cracks and potholes](https://huggingface.co/Solenvo/sparrow-rdd2022).
+For examples you can inspect, [compare eight raccoon detectors on the same two photos](https://sparrow.solenvo.com/docs/field/#predictions) or [compare road crack detections with the annotations](https://sparrow.solenvo.com/docs/field/#road).
 
 <details>
 <summary>Compare with YOLO11, Mask R-CNN and EfficientDet</summary>

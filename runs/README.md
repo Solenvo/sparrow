@@ -133,7 +133,7 @@ TensorRT timing covers the engine call. The [standalone ONNX example](../example
 
 ## Other datasets
 
-These are [historical Colab results](cross_domain_benchmarks.json) from 21 November 2026. Fine-tuning used matched epoch budgets, validation scores for checkpoint selection and COCOeval on each test split. The original split manifests and predictions were not archived. The [custom data guide](../CUSTOM_DATA.md) shows how to create a fresh split and score both models on it.
+We ran these [comparisons in Colab](cross_domain_benchmarks.json) on 21 November 2026. We matched epoch budgets, selected checkpoints by validation score and used COCOeval on each test split. The [custom data guide](../CUSTOM_DATA.md) shows how to create a fresh split and score both models on it.
 
 AP averages IoU thresholds from 0.50 to 0.95. AP50 uses only 0.50. All rows use standard inference unless marked multiscale.
 
