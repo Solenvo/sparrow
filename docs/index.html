@@ -1466,9 +1466,9 @@
           Detection, segmentation, 60 FPS tracking, and spatial analytics in 2.72M parameters. <strong>40.37 box AP</strong> and <strong>34.86 mask AP</strong> on COCO val2017. <strong>1,776 FPS</strong> in GPU streaming mode. Apache-2.0.
         </p>
         <div class="install-row">
-          <button type="button" class="install-cmd" onclick="copyText('pip install sparrow-vision', this.querySelector('.copy-label'))" aria-label="Copy pip install command">
+          <button type="button" class="install-cmd" onclick="copyText('pip install -U sparrow-vision', this.querySelector('.copy-label'))" aria-label="Copy pip install command">
             <span class="prompt">$</span>
-            <span>pip install sparrow-vision</span>
+            <span>pip install -U sparrow-vision</span>
             <span class="copy-label">Copy</span>
           </button>
         </div>
@@ -2700,7 +2700,7 @@ for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=
     "",
     "Compact Apache-2.0 Python, C++17, and ONNX computer vision library for object detection, sub-pixel instance segmentation, 60 FPS ByteTrack multi-object tracking, and spatial analytics (`PolygonZone`, `LineCounter`).",
     "",
-    "- Install: `pip install sparrow-vision` or `pip install \"sparrow-vision[all]\"` (provides `import sparrow` and the `sparrow` CLI; do NOT `pip install sparrow`).",
+    "- Install: `pip install -U sparrow-vision` or `pip install -U \"sparrow-vision[all]\"` (provides `import sparrow` and the `sparrow` CLI; do NOT `pip install sparrow`).",
     "- License: Apache-2.0 across all source code and official weights (`sparrow`, `sparrow-l`, `sparrow-scratch`), zero AGPL-3.0 dependencies or teachers.",
     "- Repository: https://github.com/Solenvo/sparrow",
     "- Weights: https://huggingface.co/Solenvo/sparrow",

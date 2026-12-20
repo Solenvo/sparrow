@@ -25,14 +25,14 @@
 
 Sparrow scores **34.86 mask AP** and **40.37 box AP** on [COCO val2017](#cross-domain). Against YOLO26n-seg with NMS, that’s a **0.54-point lead on masks** and a virtual tie on boxes.
 
-[Quickstart](#quickstart) · [Tracking](#showcase) · [Models](#models) · [Training](#workflows) · [Architecture](#architecture) · [Benchmarks](#cross-domain) · [Speed](#speed-matrix) · [Guides](#guides)
+[Quickstart](#quickstart) · [Tracking](#showcase) · [Models](#models) · [Training](#workflows) · [Architecture](#architecture) · [Benchmarks](#cross-domain) · [Speed](#speed-matrix) · [Guides](#guides) · [What’s new](https://sparrow.solenvo.com/docs/whats-new/)
 
 ## Quickstart
 
 [Cut out a bird in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/01_quickstart_and_modes.ipynb) or install Sparrow with Python 3.10 or later on Linux, Windows or macOS.
 
 ```bash
-pip install sparrow-vision
+python -m pip install -U sparrow-vision
 ```
 
 Save each object in `photo.jpg` as a transparent PNG. Sparrow downloads and verifies the weights on first use.
@@ -69,7 +69,7 @@ The blue graph shows how many people are in the zone. The orange timeline marks 
 
 [Move the counting line in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/04_video_tracking.ipynb) · [Watch all three demos](https://sparrow.solenvo.com/#film) · [Plaza at 60 fps](docs/media/plaza_tracking_60fps.mp4) · [Highway traffic](docs/media/highway_multiscale.mp4)
 
-Install video support with `pip install "sparrow-vision[video]"`. Give Sparrow a file, a direct MP4 link or a webcam index. It saves the annotated video in `runs/predict/`.
+Install video support with `pip install -U "sparrow-vision[video]"`. Give Sparrow a file, a direct MP4 link or a webcam index. It saves the annotated video in `runs/predict/`.
 
 ```bash
 sparrow track --source hall.mp4
@@ -173,7 +173,7 @@ For a repository with multiple checkpoints, pass `filename="sparrow-l.pt"` to se
 
 [Train on your own images](https://sparrow.solenvo.com/docs/training/) · [Try it in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/02_custom_dataset_finetuning.ipynb) · [Reproduce the COCO models](reproduce/README.md)
 
-Use a [YOLO, COCO, Pascal VOC or LabelMe dataset](CUSTOM_DATA.md). For COCO scoring and ONNX export, run `pip install "sparrow-vision[coco,export]"`.
+Use a [YOLO, COCO, Pascal VOC or LabelMe dataset](CUSTOM_DATA.md). For COCO scoring and ONNX export, run `pip install -U "sparrow-vision[coco,export]"`.
 
 ```python
 from sparrow import Sparrow
@@ -264,7 +264,7 @@ AP<sub>50–95</sub> averages precision over ten overlap thresholds. At 50% over
   </a>
 </p>
 
-Sparrow scored higher on mask AP in **52 of 80 categories** against YOLO26n-seg with NMS. [Explore the categories](https://sparrow.solenvo.com/#categories) · [Verify in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/05_explore_coco.ipynb) · [Download CSV](https://raw.githubusercontent.com/Solenvo/sparrow/v1.1.0/runs/coco-category-scores.csv)
+Sparrow scored higher on mask AP in **52 of 80 categories** against YOLO26n-seg with NMS. [Explore the categories](https://sparrow.solenvo.com/#categories) · [Verify in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/05_explore_coco.ipynb) · [Download CSV](https://raw.githubusercontent.com/Solenvo/sparrow/v1.2.0/runs/coco-category-scores.csv)
 
 We used val2017 to [select the checkpoint from 24 candidates](runs/sparrow-next-s2-max-ceiling-apache/official_sparrow_s2_apache_champion.selection.json).
 

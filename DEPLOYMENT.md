@@ -2,7 +2,7 @@
 
 [Documentation](https://sparrow.solenvo.com/docs/) · [ONNX](https://sparrow.solenvo.com/docs/onnx/) · [CPU](https://sparrow.solenvo.com/docs/cpu/) · [GPU](https://sparrow.solenvo.com/docs/gpu/)
 
-Sparrow (`pip install sparrow-vision`, imported as `import sparrow`) is engineered so that **one model checkpoint** runs everywhere, from an `NVIDIA T4 / L4 / A100 / RTX 5090` server down to an `AMD ROCm` workstation, Apple Silicon MacBook (`M1 to M4`), Intel OpenVINO CPU, or zero-PyTorch edge container, without touching research knobs.
+Sparrow (`pip install -U sparrow-vision`, imported as `import sparrow`) is engineered so that **one model checkpoint** runs everywhere, from an `NVIDIA T4 / L4 / A100 / RTX 5090` server down to an `AMD ROCm` workstation, Apple Silicon MacBook (`M1 to M4`), Intel OpenVINO CPU, or zero-PyTorch edge container, without touching research knobs.
 
 ---
 
@@ -146,7 +146,7 @@ results[0].save("out.jpg")
 
 ### Run without PyTorch
 
-For Sparrow 1.1 or later, download `onnx_standalone.py` and **one** graph from the [release assets](https://github.com/Solenvo/sparrow/releases/latest). Start with `sparrow.onnx`. Save both files next to your photo.
+Download `onnx_standalone.py` and **one** graph from the [release assets](https://github.com/Solenvo/sparrow/releases/latest). Start with `sparrow.onnx`. Save both files next to your photo.
 
 ```bash
 python -m pip install numpy pillow onnxruntime
@@ -254,7 +254,7 @@ Standard and flip exports use the following tensors. The pure-convolution `onnx-
 
 ### Video links
 
-**Direct MP4 links** work with `pip install "sparrow-vision[video]"`. For example, track pedestrians in [Intel's sample footage](https://github.com/intel-iot-devkit/sample-videos) and save the annotated video.
+**Direct MP4 links** work with `pip install -U "sparrow-vision[video]"`. For example, track pedestrians in [Intel's sample footage](https://github.com/intel-iot-devkit/sample-videos) and save the annotated video.
 
 ```bash
 sparrow track --source "https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/people-detection.mp4" --classes person

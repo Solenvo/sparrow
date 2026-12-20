@@ -98,7 +98,7 @@ model.export(format="onnx", half=True)
 
 ## Training progress and checkpoints
 
-The terminal shows throughput, time remaining and loss. Validation adds box AP. For mask AP, install the COCO extra with `pip install "sparrow-vision[coco]"`. Use `--val-every 1` for a score after every epoch.
+The terminal shows throughput, time remaining and loss. Validation adds box AP. For mask AP, install the COCO extra with `pip install -U "sparrow-vision[coco]"`. Use `--val-every 1` for a score after every epoch.
 
 Open **`runs/train/exp/results.html`** in a browser during training. It refreshes automatically. Pick any epoch to see its loss and validation scores together. With no validation split, the second curve shows the learning rate. Everything runs locally. A fresh run keeps the previous directory intact and picks `exp2`, `exp3` and so on.
 

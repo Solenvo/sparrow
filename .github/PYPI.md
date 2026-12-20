@@ -9,7 +9,7 @@ Detect objects, get a separate mask for each one and save transparent cutouts. S
 Requires Python 3.10 or later. The distribution is `sparrow-vision`. The Python module and command are both called `sparrow`.
 
 ```bash
-python -m pip install sparrow-vision
+python -m pip install -U sparrow-vision
 sparrow doctor
 ```
 
@@ -55,11 +55,11 @@ If you stop early, run `sparrow train --data dataset.yaml --output runs/train/fi
 
 | Install | Adds |
 | --- | --- |
-| `python -m pip install "sparrow-vision[video]"` | Video capture, tracking inputs and saving annotated clips |
-| `python -m pip install "sparrow-vision[youtube]"` | Stream a public YouTube video for detection or tracking |
-| `python -m pip install "sparrow-vision[coco]"` | Official COCO evaluation and mask AP during training on supported platforms |
-| `python -m pip install "sparrow-vision[export]"` | ONNX export and ONNX Runtime |
-| `python -m pip install "sparrow-vision[coreml]"` | [Core ML export for iPhone camera apps](https://github.com/Solenvo/sparrow/tree/main/apple#export-a-model) |
-| `python -m pip install "sparrow-vision[openvino]"` | OpenVINO runtime on supported platforms |
+| `python -m pip install -U "sparrow-vision[video]"` | Video capture, tracking inputs and saving annotated clips |
+| `python -m pip install -U "sparrow-vision[youtube]"` | Stream a public YouTube video for detection or tracking |
+| `python -m pip install -U "sparrow-vision[coco]"` | Official COCO evaluation and mask AP during training on supported platforms |
+| `python -m pip install -U "sparrow-vision[export]"` | ONNX export and ONNX Runtime |
+| `python -m pip install -U "sparrow-vision[coreml]"` | [Core ML export for iPhone camera apps](https://github.com/Solenvo/sparrow/tree/main/apple#export-a-model) |
+| `python -m pip install -U "sparrow-vision[openvino]"` | OpenVINO runtime on supported platforms |
 
 [Train on your data](https://github.com/Solenvo/sparrow/blob/main/CUSTOM_DATA.md) · [Deploy a model](https://github.com/Solenvo/sparrow/blob/main/DEPLOYMENT.md) · [Report an issue](https://github.com/Solenvo/sparrow/issues)

@@ -51,7 +51,7 @@ The screen shows p50 and p95 for the last 120 measured frames. The finished repo
 
 ## Add to a streaming app
 
-In Xcode, use **File → Add Package Dependencies** and enter `https://github.com/Solenvo/sparrow.git` (version 1.1.0 or later). For a local copy, choose **Add Local** and select the `apple/` directory from the [Xcode project](#run-on-your-iphone-ios-16-or-later). Link **SparrowCamera** and add just one `.mlpackage` to your app target. The library itself contains no model weights.
+In Xcode, use **File → Add Package Dependencies** and enter `https://github.com/Solenvo/sparrow.git` (version 1.2.0 or later). For a local copy, choose **Add Local** and select the `apple/` directory from the [Xcode project](#run-on-your-iphone-ios-16-or-later). Link **SparrowCamera** and add just one `.mlpackage` to your app target. The library itself contains no model weights.
 
 For a 16:9 stream, try `RefinedWide512.mlpackage`. Xcode compiles it into `RefinedWide512.mlmodelc`. Look it up with `Bundle.main.url(forResource: "RefinedWide512", withExtension: "mlmodelc")` and pass the URL to the initializer below. Build the detector once, off the main thread. The example uses an upright, unmirrored rear camera frame.
 
@@ -120,10 +120,10 @@ To extract masks, export segmentation weights using `--model sparrow --imgsz 416
 
 ## Export a model
 
-Use Python 3.12 on macOS or Linux. Camera export requires Sparrow 1.1 or later. From a source checkout, use `python -m pip install -e '.[coreml]'` in place of the first command.
+Use Python 3.12 on macOS or Linux. The example uses Sparrow 1.2. From a source checkout, use `python -m pip install -e '.[coreml]'` in place of the first command.
 
 ```sh
-python -m pip install 'sparrow-vision[coreml]>=1.1'
+python -m pip install -U 'sparrow-vision[coreml]>=1.2'
 sparrow export --model sparrow --format coreml --coreml-input image \
   --imgsz 512 --no-masks --half --npu --coreml-class person \
   --output Person512.mlpackage

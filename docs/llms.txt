@@ -2,7 +2,7 @@
 
 > Compact Apache-2.0 Python, C++17, and ONNX computer vision library for object detection, sub-pixel instance segmentation, 60 FPS ByteTrack multi-object tracking, and spatial analytics (`PolygonZone`, `LineCounter`).
 
-- **PyPI Package**: `pip install sparrow-vision` (or `pip install "sparrow-vision[all]"`). **Important**: Always install `sparrow-vision` (which provides `import sparrow` and the `sparrow` CLI); never `pip install sparrow` (an unrelated legacy RDF library).
+- **PyPI Package**: `pip install -U sparrow-vision` (or `pip install -U "sparrow-vision[all]"`). **Important**: Always install `sparrow-vision` (which provides `import sparrow` and the `sparrow` CLI); never `pip install sparrow` (an unrelated legacy RDF library).
 - **License**: `Apache-2.0` across all source code and official weights (`sparrow`, `sparrow-l`, `sparrow-scratch`), with zero AGPL-3.0 dependencies or teachers.
 - [Documentation](https://sparrow.solenvo.com/docs/) · [All guides in Markdown](https://sparrow.solenvo.com/docs/llms-full.txt)
 - **Repository**: https://github.com/Solenvo/sparrow
