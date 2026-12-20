@@ -97,7 +97,8 @@ def main():
     if Path("/proc/self/status").exists():
         line = next(s for s in Path("/proc/self/status").read_text().splitlines() if s.startswith("VmHWM:"))
         metrics["peak_process_mib"] = round(int(line.split()[1]) / 1024, 1)
-    model = Sparrow(summary["last_pt"], device=args.device, quiet=True)
+    # Keep the fixed-threshold counts on the same reference backend as AP.
+    model = Sparrow(summary["last_pt"], device=args.device, backend="pytorch", quiet=True)
     result = model.val(data=data, split="test", imgsz=192, protocol="coco", quiet=True, output=root / "test.json")
     metrics["box_ap"] = float(result["mAP50_95"])
     tp = fp = fn = 0

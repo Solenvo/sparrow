@@ -2,6 +2,8 @@
 
 For a first experiment, label 25 varied photos and keep a separate test folder. In our raccoon example, moving from 10 to 25 photos made a larger difference than moving from 25 to 100. At 25 photos the detector still missed about one in four animals. Look at those misses before deciding what to photograph next.
 
+[Compare predictions from all eight runs](https://sparrow.solenvo.com/docs/field/#predictions) on two additional wildlife photos.
+
 ## From annotations to a phone
 
 We used [Dat Tran’s raccoon dataset](https://github.com/datitran/raccoon_dataset/tree/93938849301895fb73909842ba04af9b602f677a). Its original split has 160 training photos and 40 test photos with 44 labeled animals. The annotations are boxes. This example trains a detector.
@@ -23,7 +25,7 @@ python -m reproduce.label_budget raccoon.zip 100 --seed 42
 | 50 | 56.14 / 52.36 | 14 / 11 | 1 / 2 | 303 / 225 | 1,484 / 1,477 |
 | 100 | 58.61 / 56.95 | 14 / 16 | 1 / 1 | 321 / 230 | 1,560 / 1,539 |
 
-Each cell gives seed 42 followed by seed 2026. Box AP uses the PyTorch v5 COCO scorer at IoU 0.50 through 0.95. The counts use confidence 0.25, NMS IoU 0.50 and one match per label at IoU 0.50. We measured wall time on a Core i9-13900K in WSL with one CPU thread per run and other work in progress. Memory covers the whole training process. Each run writes `summary.json` and `test.json` in its own folder.
+Each cell gives seed 42 followed by seed 2026. Box AP uses the PyTorch v5 COCO scorer at IoU 0.50 through 0.95. We also used PyTorch for the counts, with confidence 0.25, NMS IoU 0.50 and one match per label at IoU 0.50. We measured wall time on a Core i9-13900K in WSL with one CPU thread per run and other work in progress. Memory covers the whole training process. Each run writes `summary.json` and `test.json` in its own folder.
 
 Both seeds gave higher AP with 25 photos than with 50. At a fixed update budget each photo in the larger set gets fewer visits. This small test cannot separate that effect from the choice of photos. It also lacks empty scenes, so it cannot tell you how often a backyard camera will trigger on an empty lawn.
 

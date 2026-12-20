@@ -306,6 +306,8 @@ Mask rows use YOLO26n-seg. Box rows use YOLO26n. Positive differences favor Spar
 
 [Training budgets and all baselines](runs/README.md#other-datasets) · [Run a fresh comparison](CUSTOM_DATA.md)
 
+For examples you can inspect, [compare eight raccoon detectors on the same two photos](https://sparrow.solenvo.com/docs/field/#predictions) or [see how Sparrow finds cracks and potholes](https://huggingface.co/Solenvo/sparrow-rdd2022).
+
 <details>
 <summary>Compare with YOLO11, Mask R-CNN and EfficientDet</summary>
 
