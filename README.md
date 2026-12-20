@@ -50,7 +50,7 @@ cutouts = result.crops(
 
 The [browser demo](https://sparrow.solenvo.com/#inspection) and [Sparrow Offline](offline/README.md) process photos on your device without Python.
 
-For mobile apps, [choose a starter](mobile/README.md) or jump straight to [Android and CameraX](android/README.md), [Swift and Core ML](apple/README.md#add-to-a-streaming-app) or [JavaScript](mobile/web/README.md).
+For mobile apps, [choose a starter](mobile/README.md) or jump straight to [Android and CameraX](android/README.md), [Swift and Core ML](apple/README.md) or [JavaScript](mobile/web/README.md).
 
 <h2 id="showcase">Tracking and counting</h2>
 
@@ -151,7 +151,7 @@ COCO val2017 at 640 × 640. We used PyTorch v5 for `sparrow` and v4 for the othe
   <img src="assets/showcase_grid.jpg" alt="Sparrow and Sparrow-L segment highway traffic, pedestrians, a skateboarder and a bird in flight." width="100%" />
 </p>
 
-[Choose an ONNX file](DEPLOYMENT.md#run-without-pytorch) · [What’s new in 1.1](.github/releases/v1.1.0.md) · [All release files](https://github.com/Solenvo/sparrow/releases/latest) · [Checkpoint checksums](weights/SHA256SUMS.txt)
+[Choose an ONNX file](DEPLOYMENT.md#run-without-pytorch) · [What’s new in 1.2](.github/releases/v1.2.0.md) · [All release files](https://github.com/Solenvo/sparrow/releases/latest) · [Checkpoint checksums](weights/SHA256SUMS.txt)
 
 <details>
 <summary>Load a model from Hugging Face</summary>
@@ -275,10 +275,15 @@ We used val2017 to [select the checkpoint from 24 candidates](runs/sparrow-next-
 | :--- | :--- | ---: | ---: | ---: |
 | PyTorch | v5 default | 1 | 34.86 | 40.37 |
 | PyTorch | v4 reference | 1 | 34.86 | 40.25 |
-| ONNX | Peak-3×3 default | 1 | 34.40 | 39.98 |
+| ONNX | Refined 640 · 1.1.0 download | 1 | 34.53 | 40.11 |
+| ONNX | Dense 640 · 1.1.0 download | 1 | 27.82 | 33.67 |
+| ONNX | Dense 640 · 1.2.0 | 1 | 28.62 | 33.86 |
+| ONNX | Peak-3×3 before calibration | 1 | 34.40 | 39.98 |
 | ONNX | Wide, calibrated | 1 | 34.53 | 40.12 |
 | CPU AVX2 | 256 modes | 1 | 34.20 | 39.45 |
 | ONNX | Horizontal flip | 2 | 35.65 | 41.04 |
+
+**Which 640 model?** Both take the same input size. For cutouts, use `sparrow.onnx`. Dense skips learned box and mask refinement so it can run on devices without GridSample or TopK. [See the 416 and 640 results and how to rebuild the Dense models](MODEL_CARD.md#dense-and-refined-exports).
 
 The two-view export processes each image and its horizontal flip. See the [model card](MODEL_CARD.md) for decoder settings and the v5 calibration method.
 
@@ -355,7 +360,20 @@ For Sparrow on TensorRT, the first number limits box refinement candidates and t
 
 [Timing details and export results](runs/README.md#runtime-measurements) · [Deployment guide](DEPLOYMENT.md) · [iPhone camera benchmark](apple/README.md#live-camera-on-iphone-16-pro)
 
+### Live camera on phones
+
+Both apps analyzed 30 frames per second with no reported drops in these runs. At 30 fps a frame arrives every 33.3 ms. The times below cover camera buffer arrival to decoded boxes.
+
+| Device | Task | Duration | Frames analyzed | Median | p95 |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| [OnePlus 15](https://sparrow.solenvo.com/docs/mobile/#camera) | 80 classes · GPU · 416 × 416 | 5 min | 9,003 | 25.68 ms | 28.65 ms |
+| [iPhone 16 Pro](apple/README.md#live-camera-on-iphone-16-pro) | People · Refined Wide · 512 × 288 | 53.1 s | 1,594 | 18.54 ms | 19.82 ms |
+
+These 1.1 measurements used different models and scenes. They exclude capture, drawing, masks and encoding. [Android intervals](https://sparrow.solenvo.com/docs/mobile/oneplus-15.csv) · [iPhone photo and video tests](https://sparrow.solenvo.com/docs/iphone/) · [Mobile libraries](mobile/README.md)
+
 <h2 id="guides">Notebooks and guides</h2>
+
+From this checkout, [check an export on your photos](DEPLOYMENT.md#check-an-export-on-your-photos), [train a new class with 10 to 100 labels](reproduce/field.md) or [measure counting errors on a public video](reproduce/field.md#counting-people-in-a-public-video).
 
 Choose **Open in Colab**, then **Runtime → Run all**. Each example includes sample data and works on CPU. A GPU helps with fine-tuning.
 

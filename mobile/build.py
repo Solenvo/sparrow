@@ -6,7 +6,10 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import stat
+import subprocess
+import shutil
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,7 +52,7 @@ def web(out: Path):
         + prepare
         + "return {inputArr, geom: {workW, workH, nw, nh, left, top}};\n}\n"
     )
-    files = {n: (WEB / n).read_bytes() for n in ("index.html", "worker.js", "sparrow.js", "README.md")}
+    files = {n: (WEB / n).read_bytes() for n in ("index.html", "assets.mjs", "worker.js", "sparrow.js", "sparrow.d.ts", "package.json", "README.md")}
     files.update({"preprocess.js": preprocess.encode(), "decoder.js": decoder.encode()})
     for target, source in (
         ("skate.jpg", "scene_skate_raw.jpg"),
@@ -60,6 +63,7 @@ def web(out: Path):
     for name in ("ort.wasm.min.js", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm", "LICENSE"):
         files[f"ort/{name}"] = (docs / "vendor" / "ort" / name).read_bytes()
     yield archive(out, "Sparrow-Web", files)
+    files.update({name: (ROOT / name).read_bytes() for name in ("LICENSE", "NOTICE")})
     folder = out / "web"
     for name, data in files.items():
         dest = folder / name
@@ -67,7 +71,35 @@ def web(out: Path):
         dest.write_bytes(data)
 
 
-def android(out: Path, individual: bool):
+def npm(out: Path) -> Path:
+    """Build the same package for npm and direct installs from GitHub Releases."""
+    cmd = shutil.which("npm")
+    if not cmd:
+        raise RuntimeError("Building the browser package requires npm.")
+    raw = subprocess.check_output(
+        [cmd, "pack", "--offline", "--ignore-scripts", "--json", "--pack-destination", str(out.resolve())],
+        cwd=out / "web", text=True,
+    )
+    return out / json.loads(raw)[0]["filename"]
+
+
+def maven(out: Path, version: str) -> Path:
+    """Package one local publication without other versions or mutable metadata."""
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", version):
+        raise ValueError(f"Invalid Android version {version!r}")
+    files = {}
+    for module in ("core", "camera", "accelerated"):
+        base = f"repository/com/solenvo/sparrow/{module}/{version}/{module}-{version}"
+        for suffix in (".aar", ".module", ".pom", "-sources.jar", "-javadoc.jar"):
+            name = base + suffix
+            files[name] = (ANDROID / "build" / name).read_bytes()
+        aar = ANDROID / module / "build/outputs/aar" / f"{module}-release.aar"
+        if files[base + ".aar"] != aar.read_bytes():
+            raise ValueError(f"Stale {module} publication. Run :{module}:publish again.")
+    return archive(out, f"Sparrow-Android-Maven-{version}", files)
+
+
+def android(out: Path, individual: bool, photo: Path | None):
     names = [
         "gradle/wrapper/gradle-wrapper.jar",
         "gradle/wrapper/gradle-wrapper.properties",
@@ -75,6 +107,7 @@ def android(out: Path, individual: bool):
         "gradlew.bat",
         "build.gradle",
         "gradle.properties",
+        "library.gradle",
         "settings.gradle",
         "core/build.gradle",
         "accelerated/build.gradle",
@@ -92,6 +125,8 @@ def android(out: Path, individual: bool):
         for suffix in ("java", "xml", "cpp"):
             names += [p.relative_to(ANDROID).as_posix() for p in (ANDROID / root).rglob(f"*.{suffix}")]
     data = {n: (ANDROID / n).read_bytes() for n in names}
+    if photo:
+        data["app/src/main/assets/photos/sparrow.onnx"] = photo.read_bytes()
     libraries = {}
     for module in ("core", "camera", "accelerated"):
         path = ANDROID / f"{module}/build/outputs/aar/{module}-release.aar"
@@ -179,6 +214,7 @@ def apple(out: Path, source: Path, individual: bool):
             "SparrowField.xcodeproj/project.pbxproj",
             "SparrowField.xcodeproj/project.xcworkspace/contents.xcworkspacedata",
             "SparrowField.xcodeproj/xcshareddata/xcschemes/SparrowField.xcscheme",
+            "SparrowField.xcodeproj/xcshareddata/xcschemes/SparrowPhoto.xcscheme",
             "Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
             "Resources/Assets.xcassets/AppIcon.appiconset/Contents.json",
             "Resources/Assets.xcassets/Contents.json",
@@ -187,43 +223,46 @@ def apple(out: Path, source: Path, individual: bool):
             "Package.swift",
         ):
             project[f"apple/{name}"] = read(name)
-        for folder in ("App", "Sources", "Tests"):
+        for folder in ("App", "Photo", "Sources", "Tests"):
             for path in (ROOT / "apple" / folder).rglob("*.swift"):
                 name = path.relative_to(ROOT).as_posix()
                 if z.read(name).replace(b"\r\n", b"\n") != path.read_bytes().replace(b"\r\n", b"\n"):
                     raise ValueError(f"{name} has changed since the Xcode build")
                 project[name] = z.read(name)
-        for prefix in ("Person", "Refined"):
-            for suffix in ("416", "512", "640", "Wide512"):
-                model = prefix + suffix
-                package = model + ".mlpackage"
-                assets = {}
-                for part in (
-                    "Manifest.json",
-                    "Data/com.apple.CoreML/model.mlmodel",
-                    "Data/com.apple.CoreML/weights/weight.bin",
-                ):
-                    name = f"{package}/{part}"
-                    assets[name] = read(f"Models/{name}")
-                manifest = json.loads(assets[f"{package}/Manifest.json"])
-                for entry in manifest["itemInfoEntries"].values():
-                    # The manifest references the weights directory, not weight.bin itself.
-                    path = f"{package}/Data/{entry['path']}"
-                    if not (assets.get(path) or assets.get(path + "/weight.bin")):
-                        raise ValueError(f"Missing Core ML component in {package}")
-                metadata = model + ".metadata.json"
-                assets[metadata] = read(f"Models/{metadata}")
-                project.update({f"apple/Models/{key}": data for key, data in assets.items()})
-                if not individual:
-                    continue
-                library = {
-                    k: v
-                    for k, v in project.items()
-                    if k.startswith(("apple/Sources/SparrowCamera/", "apple/Tests/SparrowCameraTests/"))
-                }
-                library["Package.swift"] = (ROOT / "Package.swift").read_bytes()
-                guide = (ROOT / "mobile/Swift.md").read_text(encoding="utf-8").replace("MODEL_NAME", model)
-                yield archive(out, f"Swift-{model}", {**assets, **library, "README.md": guide.encode()})
+        camera = [p + s for p in ("Person", "Refined") for s in ("416", "512", "640", "Wide512")]
+        for model in [*camera, "Objects640"]:
+            folder = "PhotoModels" if model == "Objects640" else "Models"
+            package = model + ".mlpackage"
+            assets = {}
+            for part in (
+                "Manifest.json",
+                "Data/com.apple.CoreML/model.mlmodel",
+                "Data/com.apple.CoreML/weights/weight.bin",
+            ):
+                name = f"{package}/{part}"
+                assets[name] = read(f"{folder}/{name}")
+            manifest = json.loads(assets[f"{package}/Manifest.json"])
+            for entry in manifest["itemInfoEntries"].values():
+                # The manifest references the weights directory, not weight.bin itself.
+                path = f"{package}/Data/{entry['path']}"
+                if not (assets.get(path) or assets.get(path + "/weight.bin")):
+                    raise ValueError(f"Missing Core ML component in {package}")
+            metadata = model + ".metadata.json"
+            assets[metadata] = read(f"{folder}/{metadata}")
+            project.update({f"apple/{folder}/{key}": data for key, data in assets.items()})
+            if not individual:
+                continue
+            library = {
+                k: v
+                for k, v in project.items()
+                if k.startswith(("apple/Sources/SparrowCamera/", "apple/Tests/SparrowCameraTests/"))
+            }
+            library["Package.swift"] = (ROOT / "Package.swift").read_bytes()
+            source_guide = "Photo.md" if model == "Objects640" else "Swift.md"
+            guide = (ROOT / "mobile" / source_guide).read_text(encoding="utf-8").replace("MODEL_NAME", model)
+            if model == "Objects640":
+                assets["scene_skate_raw.jpg"] = project["apple/Resources/scene_skate_raw.jpg"]
+            yield archive(out, f"Swift-{model}", {**assets, **library, "README.md": guide.encode()})
         project["README.md"] = (ROOT / "mobile/Xcode.md").read_bytes()
         yield archive(out, "Sparrow-Xcode", project)
 
@@ -236,11 +275,22 @@ def main():
     parser.add_argument(
         "--android", action="store_true", help="Include the built Android library and model assets"
     )
+    parser.add_argument("--maven-version", help="Bundle a version published to android/build/repository")
+    parser.add_argument("--photo-onnx", type=Path, help="Bundle the standard Refined 640 model for Android photos")
+    parser.add_argument("--npm", action="store_true", help="Also make the installable browser package")
     args = parser.parse_args()
+    if args.photo_onnx and not args.android:
+        parser.error("--photo-onnx requires --android")
+    if args.maven_version and not args.android:
+        parser.error("--maven-version requires --android")
     args.out.mkdir(parents=True, exist_ok=True)
     paths = list(web(args.out))
+    if args.npm:
+        paths.append(npm(args.out))
     if args.android:
-        paths.extend(android(args.out, args.individual))
+        paths.extend(android(args.out, args.individual, args.photo_onnx))
+    if args.maven_version:
+        paths.append(maven(args.out, args.maven_version))
     if args.xcode:
         paths.extend(apple(args.out, args.xcode, args.individual))
     lines = [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in sorted(paths)]

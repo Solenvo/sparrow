@@ -6,6 +6,21 @@ from torchvision.ops import batched_nms
 from sparrow.selection import nms_indices, nms_vote, nms_vote_torch
 
 
+def test_rectangular_mask_vote_and_decode_use_input_height():
+    from sparrow.cpu_masks import decode_roi_masks
+    from sparrow.selection import proto_silhouette_iou_torch
+
+    boxes = torch.tensor([[0., 0., 64., 16.], [0., 0., 64., 32.]])
+    coefs = torch.ones(2, 1)
+    proto = torch.ones(1, 8, 16)
+    proto[:, 4:] = -1
+    overlap = proto_silhouette_iou_torch(coefs, proto, boxes, (32, 64))
+    torch.testing.assert_close(overlap, torch.ones_like(overlap))
+    masks = decode_roi_masks(coefs.numpy(), proto.numpy(), boxes.numpy(), (1, 1, 0, 0), (64, 32), (32, 64))
+    np.testing.assert_array_equal(masks[0].to_full(), masks[1].to_full())
+    assert masks[1].to_full().sum() == 64 * 16
+
+
 def test_class_aware_suppression_matches_torchvision():
     rng = np.random.default_rng(4381)
     low = rng.uniform(0, 300, (300, 2)).astype(np.float32)
@@ -95,3 +110,19 @@ def test_onnx_runtime_low_score_vote_preserves_geometry_and_masks():
     fg_frac = float(full_mask[120:300, 100:260].mean())
     assert 0.05 < fg_frac < 0.50
 
+
+def test_pillow_decodes_mask_logits_at_pixel_centres(monkeypatch):
+    import sys
+
+    from sparrow.onnx_runtime import nms_and_decode_onnx_numpy
+
+    monkeypatch.setitem(sys.modules, "cv2", None)
+    boxes = np.array([[[0.6, 0.6, 3.6, 3.6, 0.9, 0]]], dtype=np.float32)
+    coefs = np.ones((1, 1, 1), dtype=np.float32)
+    prototypes = np.array([[[[-1, 4], [-1, 4]]]], dtype=np.float32)
+    _, _, _, masks = nms_and_decode_onnx_numpy(
+        boxes, coefs, prototypes, (1, 1, 0, 0), (4, 4), imgsz=4,
+    )
+    expected = np.zeros((4, 4), dtype=bool)
+    expected[1:, 1:] = True  # First included column has logit 0.25 after interpolation.
+    np.testing.assert_array_equal(masks[0].to_full(), expected)

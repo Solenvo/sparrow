@@ -145,7 +145,7 @@ def nms_vote_torch(boxes, scores, classes, coefficients=None, iou_threshold=.6, 
     return (keep, kept_boxes, kept_coefficients, kept_scores) if return_scores else (keep, kept_boxes, kept_coefficients)
 
 
-def proto_silhouette_iou_torch(coefficients, prototypes, boxes, input_size: int = 640):
+def proto_silhouette_iou_torch(coefficients, prototypes, boxes, input_size: int | tuple[int, int] = 640):
     """Zero-sync [K, K] pairwise foreground Mask IoU in pooled prototype space."""
     import torch
     from torch.nn import functional as F
@@ -153,11 +153,12 @@ def proto_silhouette_iou_torch(coefficients, prototypes, boxes, input_size: int 
     k = len(coefficients)
     if k <= 1:
         return torch.eye(k, device=prototypes.device, dtype=torch.float32)
-    p_src = F.avg_pool2d(prototypes.float().unsqueeze(0), 2, 2)[0] if prototypes.shape[-1] >= 80 else prototypes.float()
+    in_h, in_w = (input_size, input_size) if np.isscalar(input_size) else input_size
+    p_src = F.avg_pool2d(prototypes.float().unsqueeze(0), 2, 2)[0] if min(prototypes.shape[-2:]) >= 80 else prototypes.float()
     h, w = p_src.shape[-2:]
     logits = (coefficients.float() @ p_src.flatten(1)).reshape(k, h, w)
-    xs = (torch.arange(w, device=prototypes.device, dtype=torch.float32) + 0.5) * (float(input_size) / w)
-    ys = (torch.arange(h, device=prototypes.device, dtype=torch.float32) + 0.5) * (float(input_size) / h)
+    xs = (torch.arange(w, device=prototypes.device, dtype=torch.float32) + 0.5) * (float(in_w) / w)
+    ys = (torch.arange(h, device=prototypes.device, dtype=torch.float32) + 0.5) * (float(in_h) / h)
     inside = (
         (xs[None, None, :] >= boxes[:, 0, None, None])
         & (xs[None, None, :] < boxes[:, 2, None, None])

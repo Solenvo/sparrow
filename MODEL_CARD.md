@@ -79,6 +79,38 @@ Accuracy is **not** identical across all execution backends because real-time de
 - **Real-Time `cuda-turbo` E2E Visualization Path (`0.56 ms` warmed GPU graph on RTX PRO 6000)**: Uses `conf=0.25` and decodes at most `32` masks at `160x160` prototype resolution for high-FPS streaming, rather than `conf=0.001` `100`-detection native-resolution `COCOeval`.
 - **Export & CPU Runtime Tiers (`onnxruntime`, `openvino`, `tensorrt`, `cpu-avx2`)**: Default `model.export(format="onnx")` (`Peak-3x3` asymmetric `(384, 160, 64)` Vernier / `256` Solver / `max_det=640` candidates, plus independent box/mask ranking and the `train2017` box calibrator in validation) scores **`39.98%` Box AP / `34.40%` Mask AP** pre-calibrator on full `COCO val2017` CPU FP32 and **`40.12%` Box AP / `34.53%` Mask AP** on the wide single-pass export (`vernier_per_level=(640, 256, 96), solver_top_k=384`) with the `train2017` box calibrator; **`41.04%` Box / `35.65%` Mask AP** when exported as a self-contained 2-view horizontal-flip graph via `model.export(format="onnx", tta=True)`; and **`39.45%` Box / `34.20%` Mask AP** on the native C++17 `cpu-avx2` SpinPool engine (`+1.19` Box / `+1.04` Mask AP over pre-Vernier voting, running at `34.1 ms` 4-core / `24.3 ms` 8-core `p50` at `conf=0.25`). Always benchmark a specific runtime's exact accuracy via `Sparrow(model, backend="<tier>").val(..., scorer="runtime")`.
 
+### Dense and Refined exports
+
+**Refined 640 is the standard ONNX model.** Dense 640 uses the same checkpoint and image resolution. It scores all 8,400 grid locations without the Vernier edge updates and mask coefficient solver. Apps filter those predictions and render any requested masks. The two paths also select candidates differently.
+
+We scored all 5,000 COCO val2017 photos through the same Sparrow 1.1.0 runtime evaluator. Each cell gives box AP followed by mask AP, averaged over IoU 0.50 to 0.95. The small, medium and large columns use COCO area ranges. This test ran on a CPU with ONNX Runtime 1.31.1, OpenCV 4.13 and pycocotools 2.0.11, with one FP32 view, confidence floor 0.001, NMS IoU 0.65 and at most 100 results per photo.
+
+| Export | Overall | Small | Medium | Large | SHA-256 prefix |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Dense 416 · Android ZIP 1.1.0 | 28.80 / 24.72 | 8.86 / 6.20 | 30.86 / 25.51 | 47.95 / 44.11 | `763ac0c2839a` |
+| Dense 416 · corrected | 29.00 / 25.85 | 8.99 / 6.28 | 30.80 / 26.43 | 48.35 / 46.48 | `cf4ee06b0c45` |
+| Dense 640 · 1.1.0 | 33.67 / 27.82 | 15.82 / 11.39 | 36.95 / 31.09 | 48.96 / 43.42 | `dd6734429fd7` |
+| Dense 640 · corrected | 33.86 / 28.62 | 15.83 / 11.51 | 36.90 / 32.15 | 49.49 / 44.83 | `f3d6e88188e2` |
+| Refined 640 · 1.1.0 | 40.11 / 34.53 | 20.94 / 14.28 | 43.33 / 36.11 | 56.67 / 53.39 | `489ed587c9ad` |
+
+A second run of the same Refined 640 file with ONNX Runtime 1.32.0 and OpenCV 5.1.0 gave 40.11 box AP and 34.54 mask AP. The comparison above keeps the runtime versions fixed across all five rows.
+
+The [1.1.0 files](https://github.com/Solenvo/sparrow/releases/tag/v1.1.0) use the original exporter. An extra factor of two in Dense changed the box geometry fed to the prediction head. The corrected rows use fresh exports from this checkout with the same weights. Re-export existing Dense ONNX or Core ML packages to pick up the fix. The phone timings elsewhere refer to the earlier packages.
+
+Export from this checkout. To reproduce the comparison, evaluate the graphs in a separate environment with `sparrow-vision[coco,export]==1.1.0` and the versions above. Run the evaluator outside the checkout so it imports the packaged SDK. Substitute the path to your COCO dataset YAML.
+
+```sh
+sparrow export --model sparrow --format onnx-npu --imgsz 640 --output sparrow-dense.onnx
+sparrow export --model sparrow --format onnx-npu --imgsz 416 --output Sparrow416.onnx
+```
+
+```sh
+sparrow val --model sparrow-dense.onnx --data dataset.yaml --device cpu --imgsz 640 \
+  --scorer runtime --protocol coco --conf 0.001 --iou 0.65 --max-det 100
+```
+
+Use `--imgsz 416` for the 416 export. The versioned Refined result uses the 1.1.0 runtime's separate mask ranking and calibrated box scores. The earlier 39.98 / 34.40 result used the pre-calibration setup. The wide graph has its own candidate budget.
+
 ### Baseline & Validation Selection Context
 - **Matched `COCO val2017` CPU FP32 Comparison (`640x640`, `conf=0.001`, `max_det=100`)**:
 
@@ -86,7 +118,7 @@ Accuracy is **not** identical across all execution backends because real-time de
   | :--- | :---: | :---: | :--- |
   | **`Sparrow`, PyTorch `v5` default** | **`40.37%`** | **`34.86%`** | `sparrow val --model sparrow --device cpu --data data/coco-full/dataset.yaml --protocol coco` (`81e9e1a4...`) |
   | **`Sparrow`, PyTorch `v4` frozen reference** | **`40.25%`** | **`34.86%`** | `sparrow val --model sparrow --device cpu --scorer v4 --data data/coco-full/dataset.yaml --protocol coco` |
-  | **`Sparrow`, single-pass ONNX export** | `39.98% - 40.12%` | `34.40% - 34.53%` | `sparrow export --model sparrow --format onnx` (`Peak-3x3` `39.98% / 34.40%`; wide + calibrator `40.12% / 34.53%`) |
+  | **`Sparrow`, single-pass ONNX export** | `40.11%` | `34.53%` | Refined 640 · 1.1.0 runtime · [Graph comparison](#dense-and-refined-exports) |
   | **`Sparrow`, native C++17 `cpu-avx2`** | `39.45%` | `34.20%` | `sparrow val --model sparrow --device cpu --backend cpu-avx2 --scorer runtime` (`34.1 ms` 4c / `24.3 ms` 8c `p50`) |
   | **`Sparrow`, 2-view flip ONNX export (`tta=True`)** | **`41.04%`** | **`35.65%`** | `sparrow export --model sparrow --format onnx --tta` (`sparrow_tta.onnx`, `258.6 ms` 4-core CPU `p50` at `conf=0.25`) |
   | **`YOLO26n-seg`, native NMS-enabled** | **`40.36%`** *(`40.6%` pub.)* | `34.32%` *(`34.4%` pub.)* | `Ultralytics 8.4.51` (`yolo26n-seg.pt` `361fbfab...`), `imgsz=640, rect=False, conf=0.001, iou=0.7, max_det=100, end2end=False, save_json=True` |

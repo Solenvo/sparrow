@@ -6,13 +6,7 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
-from .cpu_masks import RoiMask
-
-
-def _parse_input_hw(input_size: int | tuple[int, int]) -> tuple[int, int]:
-    if isinstance(input_size, int):
-        return int(input_size), int(input_size)
-    return int(input_size[0]), int(input_size[1])
+from .cpu_masks import RoiMask, _parse_input_hw
 
 
 def crop_masks(masks, boxes, image_size):

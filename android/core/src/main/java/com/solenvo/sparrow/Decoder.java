@@ -44,11 +44,35 @@ final class Decoder {
     private static final class Candidate {
         final int index, category;
         final float score;
+        float left, top, right, bottom;
 
         Candidate(int index, int category, float score) {
             this.index = index;
             this.category = category;
             this.score = score;
+        }
+
+        boolean locate(Layout image, FloatBuffer coords, int stride) {
+            int k = index * stride;
+            float x = image.x(coords.get(k)), y = image.y(coords.get(k + 1));
+            float r = image.x(coords.get(k + 2)), b = image.y(coords.get(k + 3));
+            if (!Float.isFinite(x) || !Float.isFinite(y)
+                    || !Float.isFinite(r) || !Float.isFinite(b)) return false;
+            left = Math.max(0, x);
+            top = Math.max(0, y);
+            right = Math.min(image.width, r);
+            bottom = Math.min(image.height, b);
+            return right > left && bottom > top;
+        }
+
+        boolean overlaps(Candidate other, float cutoff) {
+            if (category != other.category) return false;
+            float w = Math.min(right, other.right) - Math.max(left, other.left);
+            float h = Math.min(bottom, other.bottom) - Math.max(top, other.top);
+            if (w <= 0 || h <= 0) return false;
+            float union = (right - left) * (bottom - top)
+                    + (other.right - other.left) * (other.bottom - other.top) - w * h;
+            return w * h > cutoff * union;
         }
     }
 
@@ -85,42 +109,66 @@ final class Decoder {
             }
             if (peak >= threshold) candidates.add(new Candidate(base / labels.length, best, peak));
         }
+        return finish(image, candidates, coords, coeff, proto, false);
+    }
+
+    // The refined graph has already shortlisted [x1, y1, x2, y2, score, class] rows.
+    List<Detection> decodeRefined(Layout image, float threshold, FloatBuffer rows,
+                                  FloatBuffer coeff, FloatBuffer proto) {
+        List<Candidate> candidates = new ArrayList<>();
+        for (int k = 0; k < rows.limit(); k += 6) {
+            float score = rows.get(k + 4), label = rows.get(k + 5);
+            if (score >= threshold && score <= 1 && label >= 0
+                    && label < labels.length && label == (int) label) {
+                candidates.add(new Candidate(k / 6, (int) label, score));
+            }
+        }
+        return finish(image, candidates, rows, coeff, proto, true);
+    }
+
+    private List<Detection> finish(Layout image, List<Candidate> candidates, FloatBuffer coords,
+                                   FloatBuffer coeff, FloatBuffer proto, boolean refined) {
         // List.sort is stable, so ties retain the original anchor order.
         candidates.sort((a, b) -> Float.compare(b.score, a.score));
+        if (candidates.size() > 640) candidates = candidates.subList(0, 640);
+        candidates.removeIf(c -> !c.locate(image, coords, refined ? 6 : 4));
+        List<Candidate> winners = new ArrayList<>();
         List<Detection> kept = new ArrayList<>();
         if (proto != null && !candidates.isEmpty()) {
             proto.rewind();
             proto.get(prototypes);
         }
-        next: for (int i = 0; i < Math.min(candidates.size(), 640); i++) {
-            Candidate c = candidates.get(i);
-            int k = c.index * 4;
-            float x1 = image.x(coords.get(k)), y1 = image.y(coords.get(k + 1));
-            float x2 = image.x(coords.get(k + 2)), y2 = image.y(coords.get(k + 3));
-            if (!Float.isFinite(x1) || !Float.isFinite(x2)
-                    || !Float.isFinite(y1) || !Float.isFinite(y2)) continue;
-            x1 = Math.max(0, x1);
-            y1 = Math.max(0, y1);
-            x2 = Math.min(x2, image.width);
-            y2 = Math.min(y2, image.height);
-            if (x2 <= x1 || y2 <= y1) continue;
-            for (Detection b : kept) {
-                if (c.category != b.classIndex) continue;
-                float w = Math.min(x2, b.right) - Math.max(x1, b.left);
-                float h = Math.min(y2, b.bottom) - Math.max(y1, b.top);
-                if (w <= 0 || h <= 0) continue;
-                float union = (x2 - x1) * (y2 - y1) + (b.right - b.left) * (b.bottom - b.top) - w * h;
-                if (w * h > 0.65f * union) continue next;
+        next: for (Candidate c : candidates) {
+            for (Candidate b : winners) {
+                if (c.overlaps(b, .65f)) continue next;
+                // Multiple labels can point at exactly the same refined box.
+                if (refined && c.left == b.left && c.top == b.top
+                        && c.right == b.right && c.bottom == b.bottom) continue next;
             }
-            Detection.Mask mask = proto == null ? null : mask(image, coeff, c.index, x1, y1, x2, y2);
-            kept.add(new Detection(labels[c.category], c.category, c.score, x1, y1, x2, y2, mask));
+            winners.add(c);
+            Detection.Mask mask = proto == null ? null : mask(image, coeff, c, candidates, refined);
+            kept.add(new Detection(labels[c.category], c.category, c.score,
+                    c.left, c.top, c.right, c.bottom, mask));
             if (kept.size() == 100) break;
         }
         return Collections.unmodifiableList(kept);
     }
 
-    private Detection.Mask mask(Layout l, FloatBuffer weights, int anchor,
-                                float x1, float y1, float x2, float y2) {
+    private Detection.Mask mask(Layout l, FloatBuffer weights, Candidate best,
+                                List<Candidate> candidates, boolean refined) {
+        // Pool coefficients before rasterizing. This keeps one mask decode per instance
+        // and leaves the winning score and box alone. Refined rows use the SDK's tighter vote.
+        float[] mixed = new float[channels];
+        float total = 0;
+        for (Candidate c : candidates) {
+            if (c != best && !best.overlaps(c, refined ? .75f : .70f)) continue;
+            float weight = c == best ? 1 : best.score > 0 ? c.score / best.score : 0;
+            weight *= weight;
+            if (refined) weight = weight * weight * weight;
+            total += weight;
+            for (int j = 0; j < channels; j++) mixed[j] += weight * weights.get(c.index * channels + j);
+        }
+        float x1 = best.left, y1 = best.top, x2 = best.right, y2 = best.bottom;
         // Restrict work to the visible crop. Don't allocate an image-sized mask per instance.
         int left = Math.max(0, (int) ((x1 * l.sx + l.left) / 4) - 1);
         int top = Math.max(0, (int) ((y1 * l.sy + l.top) / 4) - 1);
@@ -128,7 +176,7 @@ final class Decoder {
         int bottom = Math.min(gridHeight, (int) Math.ceil((y2 * l.sy + l.top) / 4) + 1);
         float[] p = new float[(right - left) * (bottom - top)];
         for (int c = 0; c < channels; c++) {
-            float weight = weights.get(anchor * channels + c);
+            float weight = mixed[c] / total;
             int dest = 0;
             for (int y = top; y < bottom; y++) {
                 int offset = (c * gridHeight + y) * gridWidth;

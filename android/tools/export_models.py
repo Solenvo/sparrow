@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from copy import deepcopy
 import json
 from pathlib import Path
 import shutil
@@ -15,7 +16,6 @@ import torch
 
 from sparrow import Sparrow
 from sparrow.data import letterbox
-from sparrow.onnx_hyper_export import SparrowNpuOnnxModel
 
 ANDROID = Path(__file__).resolve().parents[1]
 PHOTOS = ANDROID.parent / "docs" / "media"
@@ -41,14 +41,21 @@ def export(sp: Sparrow, name: str, dest: Path):
     outputs = ["boxes", "scores"] if person else ["boxes", "scores", "coefficients", "prototypes"]
     if [v.name for v in session.get_outputs()] != outputs:
         raise ValueError(f"Unexpected outputs for {name}")
-    # Compare against every class before the single-class projection.
-    graph = SparrowNpuOnnxModel(sp.engine.raw_deployed_cpu, size=size, include_masks=not person).eval()
+    # Compare with the native head. Reusing the exporting wrapper here hides geometry errors.
+    reference = deepcopy(sp.engine.raw_deployed_cpu).eval()
+    reference.head.vernier = None
+    reference.head.proto_solver = None
     for scene in ("skate", "avenue", "nook", "sparrow"):
         with Image.open(PHOTOS / f"scene_{scene}_raw.jpg") as image:
             canvas, _ = letterbox(image.convert("RGB"), size)
         x = torch.from_numpy(np.array(canvas)).permute(2, 0, 1).float().unsqueeze(0) / 255
         data = session.run(None, {"images": x.numpy()})
-        for key, actual, expected in zip(outputs, data, graph(x), strict=True):
+        native = reference(x)
+        dense = native["one"]
+        tensors = [dense["boxes"], dense["logits"].sigmoid()]
+        if not person:
+            tensors.extend((dense["coefficients"], native["prototypes"]))
+        for key, actual, expected in zip(outputs, data, tensors, strict=True):
             if person and key == "scores":
                 expected = expected[..., :1]
             if actual.shape != tuple(expected.shape):
@@ -56,7 +63,7 @@ def export(sp: Sparrow, name: str, dest: Path):
             if not np.isfinite(actual).all():
                 raise ValueError(f"{scene} produced non-finite {key}")
             np.testing.assert_allclose(
-                actual, expected.numpy(), atol=0.03 if key == "boxes" else 0.002, rtol=0.001
+                actual, expected.numpy(), atol={"boxes": 0.25, "scores": 0.0001, "coefficients": 0.001, "prototypes": 0.01}[key], rtol=0
             )
         peak = data[1][0].max(axis=0)
         if scene == "skate" and peak[0] < 0.5:

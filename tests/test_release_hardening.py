@@ -1293,6 +1293,7 @@ def test_selector_bridge_names_match_archive_and_standalone_npu_box_voting(tmp_p
     sp_npu = Sparrow(npu_p, device="cpu", quiet=True)
     res_sdk = sp_npu.predict(img_in, imgsz=sz, conf=0.25 if has_real else 0.001, quiet=True)[0]
     runner = onnx_standalone.StandaloneSparrowOnnx(npu_p, device="cpu")
+    assert runner.predict_conf == sp_npu.info()["predict_conf"] == (0.38 if has_real else 0.25)
     res_std = runner(img_in, conf=0.25 if has_real else 0.001)
     assert len(res_sdk) == len(res_std["boxes"])
     if len(res_sdk) > 0:
@@ -1520,3 +1521,21 @@ def test_split_dataset_preserves_previous_split_on_interrupted_rerun_and_retains
     with pytest.raises(ValueError, match="unowned file"):
         split_dataset(src_yaml, out, seed=3, format="both")
     assert split_marker.is_file() and split_marker.read_bytes() == payload
+
+
+def test_export_comparison_pairs_labels_once_and_aligns_cropped_masks() -> None:
+    from sparrow.results import Boxes, PredictionResult
+    from sparrow.verification import _mask_iou, compare
+
+    def result(ids):
+        boxes = Boxes(np.tile([0, 0, 4, 4], (len(ids), 1)), np.ones(len(ids)), ids, (6, 6))
+        return PredictionResult(boxes, None, {0: "cat", 1: "dog", 2: "bird"}, (6, 6))
+
+    metrics = compare(result([0, 1, 0]), result([1, 2]))
+    assert metrics["matched"] == metrics["class_changes"] == metrics["only_source"] == 1
+    assert metrics["only_export"] == 0
+    assert compare(result([]), result([0]))["only_export"] == 1
+    filled = np.ones((2, 2), bool)
+    assert _mask_iou((filled, 3, 1), (filled, 4, 1)) == pytest.approx(1 / 3)
+    assert _mask_iou((filled, 3, 1), (filled, 0, 1)) == 0
+    assert _mask_iou((~filled, 0, 0), (~filled, 0, 0)) is None

@@ -65,6 +65,37 @@ public final class DecoderTest {
         assertArrayEquals(new byte[]{1,2,3,4,5,6,7,8}, target.array());
     }
 
+    @Test public void onlyCloseSameClassCandidatesVoteOnMasks() {
+        var decoder = new Decoder(new String[]{"person", "board"}, 5, 32, 32, 1);
+        var box = FloatBuffer.wrap(new float[]{
+                0,0,20,20, 1,0,20,20, 0,0,20,20, 4,0,24,20, 0,0,20,20});
+        var scores = FloatBuffer.wrap(new float[]{1,0, .5f,0, 0,.8f, .8f,0, .4f,0});
+        var coeff = FloatBuffer.wrap(new float[]{1,-4,9,9,9});
+        var proto = FloatBuffer.allocate(64).put(0, 1);
+        var image = new Decoder.Layout(32, 32, 32, 32);
+        var items = decoder.decode(image, .45f, box, scores, coeff, proto);
+        assertEquals(2, items.size());
+        // The two close person proposals have weights 1 and 0.25, giving logit zero.
+        assertEquals(.5f, items.get(0).mask.probabilities[0], .0001f);
+        assertTrue(items.get(1).mask.probabilities[0] > .99f);
+        var boxes = decoder.decode(image, .45f, box, scores, null, null);
+        assertEquals(items.size(), boxes.size());
+        assertEquals(items.get(0).right, boxes.get(0).right, 0);
+        assertNull(boxes.get(0).mask);
+    }
+
+    @Test public void refinedRowsKeepTheirCoefficientIndexAndRejectInvalidClasses() {
+        var decoder = new Decoder(new String[]{"person", "board"}, 0, 32, 32, 1);
+        var rows = FloatBuffer.wrap(new float[]{
+                1,1,16,16, 1,-1, 1,1,16,16, 1,.5f, 1,1,16,16, 1,2,
+                1,1,16,16, .6f,0, 1,1,16,16, .9f,1});
+        var items = decoder.decodeRefined(new Decoder.Layout(32, 32, 32, 32), .45f, rows,
+                FloatBuffer.wrap(new float[]{0,0,0,-8,8}), FloatBuffer.allocate(64).put(0, 1));
+        assertEquals(1, items.size());
+        assertEquals("board", items.get(0).label);
+        assertTrue(items.get(0).mask.probabilities[0] > .99f);
+    }
+
     @Test public void probabilityAtPixelCentersAndOuterBoundary() {
         var m = new Detection.Mask(2, 2, 2, 0, 10, 8, new float[]{0, 1, 0, 0});
         assertEquals(1, m.probabilityAt(8, 2), 0);

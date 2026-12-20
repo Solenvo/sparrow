@@ -13,7 +13,7 @@ public enum CameraError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .incompatibleModel: return "Choose a Sparrow Person or Refined camera model."
+        case .incompatibleModel: return "Choose a compatible Sparrow model with image input and embedded labels."
         case .invalidBuffer: return "Could not prepare the video frame."
         case .unexpectedOutput: return "The model returned an unsupported detection layout."
         case .busy: return "The detector is still processing the previous frame."
@@ -60,7 +60,7 @@ private struct Candidate {
 }
 
 // Read the actual strides. Core ML may pad a row even with a fixed input shape.
-private struct Rows {
+struct Rows {
     private let owner: MLMultiArray
     private let pointer: UnsafeMutablePointer<Float>
     private let rowStride: Int
@@ -110,7 +110,7 @@ enum Decoder {
         return kept
     }
 
-    private static func overlaps(_ a: CGRect, _ b: CGRect) -> Bool {
+    static func overlaps(_ a: CGRect, _ b: CGRect) -> Bool {
         let w = min(a.maxX, b.maxX) - max(a.minX, b.minX)
         if w <= 0 { return false }
         let h = min(a.maxY, b.maxY) - max(a.minY, b.minY)

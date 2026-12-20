@@ -1,9 +1,9 @@
-# Sparrow Field
+# Sparrow for iPhone
 
-Open `apple/SparrowField.xcodeproj` on a Mac with Xcode. Select your development team, enter a unique bundle identifier and run the app on an iPhone with iOS 16 or later. The sample photo and all eight FP16 models are included.
+Open `apple/SparrowField.xcodeproj` in Xcode. Select a scheme beside the Run button.
 
-Start with the photo. For a live test choose **Camera**, select a model, start the camera and allow access. Stop ends the measurement. The report contains timings and counts. Camera frames remain in memory.
+**SparrowPhoto** runs on an iPhone simulator with iOS 16 or later. Press Run and select **Skateboard** in the list. The yellow overlay follows the board. The app uses one bundled image and the 80-class `PhotoModels/Objects640.mlpackage`. See `apple/Photo/SparrowPhoto.swift` for the whole example.
 
-For a 16:9 stream try Refined Wide first. For a square crop start with Refined 512. The Person variants prioritize a smaller, dense detection graph. Compare the number of people detected at the distances that matter to your app. See [measurements and limitations](https://sparrow.solenvo.com/docs/iphone/).
+**SparrowField** measures people detection on sample frames or a live camera. For a physical iPhone, choose a development team under Signing & Capabilities and enter a unique bundle identifier. Try Sample → Refined → Wide → Auto, then Run 100 frames. Camera access is optional. Only timings and counts appear in the report.
 
-If you already have an app, add the `apple/` directory as a local Swift package and link **SparrowCamera**. Add just the `.mlpackage` you want from `apple/Models/` to your app target. See the [AVFoundation example](https://github.com/Solenvo/sparrow/tree/main/apple#add-to-a-streaming-app).
+To add Sparrow to an existing app, add the `apple/` directory as a local Swift package and link **SparrowCamera**. Add one model package to your target. Use `PhotoModels/Objects640.mlpackage` for photos or `Models/RefinedWide512.mlpackage` for people in landscape video. [Swift guide](https://sparrow.solenvo.com/docs/mobile/ios/)

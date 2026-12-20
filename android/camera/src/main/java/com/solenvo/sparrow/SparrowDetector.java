@@ -81,11 +81,18 @@ public final class SparrowDetector implements Detector {
             options.addConfigEntry("session.intra_op.allow_spinning", "0");
             created = env.createSession(data, options);
             session = created;
-            String[] labels = classNames(session.getMetadata().getCustomMetadata());
+            Map<String, String> metadata = session.getMetadata().getCustomMetadata();
+            String variant = metadata.get("export_variant");
+            boolean refined = "peak3x3-asymmetric".equals(variant);
+            if (!refined && !"npu-pure-conv".equals(variant)) {
+                throw new IllegalArgumentException("Expected Sparrow's dense or single-view refined ONNX export");
+            }
+            String[] labels = classNames(metadata);
             Map<String, NodeInfo> in = session.getInputInfo();
             Map<String, NodeInfo> out = session.getOutputInfo();
             boolean masks = out.containsKey("prototypes");
-            if (in.size() != 1 || out.size() != (masks ? 4 : 2)) {
+            int outputsExpected = (refined ? 1 : 2) + (masks ? 2 : 0);
+            if (in.size() != 1 || out.size() != outputsExpected) {
                 throw new IllegalArgumentException("Unexpected Sparrow model signature");
             }
             long[] shape = shape(in, "images");
@@ -95,13 +102,24 @@ public final class SparrowDetector implements Detector {
             }
             height = (int) shape[2];
             width = (int) shape[3];
-            int count = (width / 32) * (height / 32) * (16 + 4 + 1);
             input = bind(env, in, inputs, "images", shape);
-            boxes = bind(env, out, outputs, "boxes", 1, count, 4);
-            scores = bind(env, out, outputs, "scores", 1, count, labels.length);
+            int count;
+            if (refined) {
+                long[] rows = shape(out, "detections");
+                if (rows.length != 3 || rows[1] < 1 || rows[1] > 640) {
+                    throw new IllegalArgumentException("Expected 1 to 640 refined detections");
+                }
+                count = (int) rows[1];
+                boxes = bind(env, out, outputs, "detections", 1, count, 6);
+                scores = null; // Score and class are stored in the last two columns.
+            } else {
+                count = (width / 32) * (height / 32) * (16 + 4 + 1);
+                boxes = bind(env, out, outputs, "boxes", 1, count, 4);
+                scores = bind(env, out, outputs, "scores", 1, count, labels.length);
+            }
             coefficients = masks ? bind(env, out, outputs, "coefficients", 1, count, 32) : null;
             prototypes = masks ? bind(env, out, outputs, "prototypes", 1, 32, height / 4, width / 4) : null;
-            decoder = new Decoder(labels, count, width, height, masks ? 32 : 0);
+            decoder = new Decoder(labels, refined ? 0 : count, width, height, masks ? 32 : 0);
             canvasBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
             canvas = new Canvas(canvasBitmap);
             pixels = new int[width * height];
@@ -117,9 +135,6 @@ public final class SparrowDetector implements Detector {
     }
 
     private static String[] classNames(Map<String, String> metadata) {
-        if (!"npu-pure-conv".equals(metadata.get("export_variant"))) {
-            throw new IllegalArgumentException("Use a fixed-size Sparrow ONNX model exported with --format onnx-npu");
-        }
         try {
             JSONArray names = new JSONArray(metadata.getOrDefault("class_names", "[]"));
             if (names.length() == 0) throw new IllegalArgumentException("Missing Sparrow class names");
@@ -197,8 +212,9 @@ public final class SparrowDetector implements Detector {
         input.rewind();
         input.put(rgb);
         try (OrtSession.Result ignored = session.run(inputs, outputs)) {
-            return decoder.decode(layout, confidence, boxes, scores, masks ? coefficients : null,
-                    masks ? prototypes : null);
+            FloatBuffer proto = masks ? prototypes : null;
+            if (scores == null) return decoder.decodeRefined(layout, confidence, boxes, coefficients, proto);
+            return decoder.decode(layout, confidence, boxes, scores, coefficients, proto);
         } catch (OrtException e) {
             throw new IllegalStateException("Sparrow prediction failed", e);
         }

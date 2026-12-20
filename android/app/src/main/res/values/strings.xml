@@ -29,6 +29,7 @@
         <item quantity="other">%1$d objects</item>
     </plurals>
     <string name="detail">%1$s  ·  %2$d ms on %3$s</string>
+    <string name="refined">%1$s  ·  Refined</string>
     <string name="confidence">Confidence   %1$d%%</string>
     <string name="size">Box   %1$d × %2$d px</string>
 </resources>

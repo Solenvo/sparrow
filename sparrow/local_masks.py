@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from .cpu_masks import decode_roi_masks
+from .cpu_masks import _parse_input_hw, decode_roi_masks
 
 
 def local_logits_numpy(controller, features, box, extent, input_size, hidden=8):
@@ -13,8 +13,9 @@ def local_logits_numpy(controller, features, box, extent, input_size, hidden=8):
         raise ValueError("Conditional mask controller has incorrect size")
     width, height = np.maximum(box[2:] - box[:2], 1.)
     center = (box[:2] + box[2:]) * .5
-    xs = ((np.arange(x0, x1, dtype=np.float32) + .5) * input_size / pw - center[0]) / width
-    ys = ((np.arange(y0, y1, dtype=np.float32) + .5) * input_size / ph - center[1]) / height
+    in_h, in_w = _parse_input_hw(input_size)
+    xs = ((np.arange(x0, x1, dtype=np.float32) + .5) * in_w / pw - center[0]) / width
+    ys = ((np.arange(y0, y1, dtype=np.float32) + .5) * in_h / ph - center[1]) / height
     coordinates = np.stack(np.broadcast_arrays(xs[None, :], ys[:, None]))
     inputs = np.concatenate((features, coordinates), axis=0)
     count = channels * hidden
@@ -30,7 +31,7 @@ def decode_local_masks(controllers, features, boxes, transform, original_size, i
                             logit_function=lambda *args: local_logits_numpy(*args, hidden=hidden))
 
 
-def expand_roi_boxes(boxes, pad_frac: float, size: int):
+def expand_roi_boxes(boxes, pad_frac: float, size: int | tuple[int, int]):
     """Expand xyxy boxes symmetrically by ``pad_frac`` of (w, h) per side, clipped to ``[0, size]``."""
     import torch
 
@@ -39,8 +40,13 @@ def expand_roi_boxes(boxes, pad_frac: float, size: int):
     boxes_f = boxes.float()
     wh = (boxes_f[:, 2:] - boxes_f[:, :2]).clamp(min=1.0)
     pad = wh * float(pad_frac)
-    x1y1 = (boxes_f[:, :2] - pad).clamp(min=0.0, max=float(size))
-    x2y2 = (boxes_f[:, 2:] + pad).clamp(min=0.0, max=float(size))
+    in_h, in_w = _parse_input_hw(size)
+    if in_h != in_w:
+        limits = boxes_f.new_tensor([in_w, in_h, in_w, in_h])
+        padded = torch.cat((boxes_f[:, :2] - pad, boxes_f[:, 2:] + pad), 1)
+        return torch.minimum(padded.clamp_min(0), limits).to(dtype=boxes.dtype)
+    x1y1 = (boxes_f[:, :2] - pad).clamp(min=0.0, max=float(in_w))
+    x2y2 = (boxes_f[:, 2:] + pad).clamp(min=0.0, max=float(in_w))
     return torch.cat((x1y1, x2y2), dim=-1).to(dtype=boxes.dtype)
 
 

@@ -1,12 +1,35 @@
 # Sparrow in a mobile browser
 
-Extract [Sparrow-Web.zip](https://github.com/Solenvo/sparrow/releases/download/v1.1.0/Sparrow-Web.zip) and run the command below inside the folder. From a source checkout, run `python mobile/build.py` first and serve `build/mobile/web`. The worker loads the model and ONNX Runtime from the same directory on the first request.
+Extract [Sparrow-Web.zip](https://github.com/Solenvo/sparrow/releases/download/v1.2.0/Sparrow-Web.zip) and run the command below inside the folder. From a source checkout, run `python mobile/build.py` first and serve `build/mobile/web`. The worker loads the model and ONNX Runtime from the same directory on the first request.
 
 ```sh
 python -m http.server 8080 --bind 127.0.0.1
 ```
 
 Open [the example](http://127.0.0.1:8080/) in a browser with WebAssembly SIMD and Web Workers. Choose a picture or try the skater and skateboard. The file picker and Save PNG link use the browser's normal controls.
+
+## Use TypeScript or a bundler
+
+Install the package from the release. Run the second command from the root of your application to copy the worker, model and runtime into your static folder. Use Node.js 18 or later for this step.
+
+```sh
+npm install https://github.com/Solenvo/sparrow/releases/download/v1.2.0/solenvo-sparrow-1.2.0.tgz
+npx sparrow-assets public/sparrow
+```
+
+This example assumes the app serves `public/` at its root. Adjust the worker URL for a different base path. To upgrade, use a fresh directory if the files have changed. The copy command leaves existing files intact.
+
+```ts
+import {Sparrow, type Detection} from "@solenvo/sparrow";
+
+const model = new Sparrow({workerURL: "/sparrow/worker.js"});
+async function detect(photo: HTMLImageElement): Promise<Detection[]> {
+  await photo.decode();
+  return (await model.detect(photo)).objects;
+}
+```
+
+Wait for each request before submitting the next frame and call `model.close()` when the view is destroyed. The package includes the model, so a separate model download is unnecessary. The plain JavaScript example works without npm.
 
 ## Integrate a photo or video frame
 

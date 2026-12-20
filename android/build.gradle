@@ -2,3 +2,10 @@ plugins {
     id 'com.android.application' version '8.6.0' apply false
     id 'com.android.library' version '8.6.0' apply false
 }
+
+// A local Maven repository keeps transitive dependencies intact for offline distribution.
+subprojects { library ->
+    plugins.withId('com.android.library') {
+        library.apply from: rootProject.file('library.gradle')
+    }
+}

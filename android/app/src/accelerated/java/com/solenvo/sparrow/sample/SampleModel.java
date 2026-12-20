@@ -9,4 +9,8 @@ final class SampleModel {
     static Detector open(Context context) throws IOException {
         return SparrowLite.open(context);
     }
+
+    static Detector forPhotos(Context context, Detector camera) {
+        return camera;
+    }
 }

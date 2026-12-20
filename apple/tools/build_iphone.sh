@@ -6,6 +6,9 @@ bash tools/prepare.sh
 output="${RUNNER_TEMP:-$PWD/DerivedData}/Sparrow-iOS"
 xcodebuild -project SparrowField.xcodeproj -scheme SparrowField -configuration Release \
     -destination 'generic/platform=iOS' -derivedDataPath "$output" CODE_SIGNING_ALLOWED=NO -quiet build
+xcodebuild -project SparrowField.xcodeproj -scheme SparrowPhoto -configuration Release \
+    -destination 'generic/platform=iOS' -derivedDataPath "$output" CODE_SIGNING_ALLOWED=NO -quiet build
+test -d "$output/Build/Products/Release-iphoneos/SparrowPhoto.app/Objects640.mlmodelc"
 app="$output/Build/Products/Release-iphoneos/SparrowField.app"
 for file in Models/*.mlpackage; do
     test -d "$app/$(basename "$file" .mlpackage).mlmodelc"

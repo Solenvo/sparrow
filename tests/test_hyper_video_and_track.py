@@ -420,6 +420,10 @@ def test_multi_shape_cpu_engine_and_rect_onnx_export(tmp_path: Path):
 
     sp_rect_seg = Sparrow(rect_seg, device="cpu", quiet=True)
     assert sp_rect_seg.engine._static_hw == (192, 320)
+    bench = sp_rect_seg.benchmark(runs=1, warmup=0)
+    assert bench["input_hw"] == [192, 320] and bench["p95_ms"] == bench["p50_ms"]
+    with pytest.raises(ValueError, match="Fixed input"):
+        sp_rect_seg.benchmark(imgsz=640, runs=1)
     assert sp_rect_seg.predict(bgr, bgr=True, conf=0.05, quiet=True)[0].orig_shape == (360, 640)
     assert sp_rect_seg.predict(Image.fromarray(bgr[:, :, ::-1]), conf=0.05, quiet=True)[0].orig_shape == (360, 640)
 

@@ -12,19 +12,37 @@ settings:
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     GENERATE_INFOPLIST_FILE: YES
     INFOPLIST_KEY_CFBundleDisplayName: Sparrow
-    INFOPLIST_KEY_NSCameraUsageDescription: "Detect people in live video and measure performance. Camera frames stay on your iPhone."
     INFOPLIST_KEY_UILaunchScreen_Generation: YES
-    INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationLandscapeRight
-    INFOPLIST_KEY_UIRequiresFullScreen: YES
-    INFOPLIST_KEY_UIStatusBarHidden: YES
-    INFOPLIST_KEY_UIViewControllerBasedStatusBarAppearance: NO
 targets:
+  SparrowPhoto:
+    type: application
+    platform: iOS
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1"
+        PRODUCT_BUNDLE_IDENTIFIER: com.solenvo.sparrow.photo
+        INFOPLIST_KEY_CFBundleDisplayName: Sparrow Photo
+    sources:
+      - Photo
+      - Sources/SparrowCamera
+      - Resources
+      - path: PhotoModels/Objects640.mlpackage
+        type: file
+        buildPhase: sources
+    scheme:
+      run:
+        config: Release
   SparrowField:
     type: application
     platform: iOS
     settings:
       base:
         TARGETED_DEVICE_FAMILY: "1"
+        INFOPLIST_KEY_NSCameraUsageDescription: "Detect people in live video and measure performance. Camera frames stay on your iPhone."
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationLandscapeRight
+        INFOPLIST_KEY_UIRequiresFullScreen: YES
+        INFOPLIST_KEY_UIStatusBarHidden: YES
+        INFOPLIST_KEY_UIViewControllerBasedStatusBarAppearance: NO
     sources:
       - App
       - Sources/SparrowCamera

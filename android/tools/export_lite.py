@@ -384,7 +384,7 @@ def main():
     dest = root / "accelerated/src/main/assets/sparrow"
     model = Plan().convert(src)
     # Pin the graph and its output layout. Updating it also requires qualifying the mobile kernels.
-    if hashlib.sha256(model).hexdigest() != "701814ad68bc7218b3aeb60010abd2d1337389e951ce4539fecb416a63d9e888":
+    if hashlib.sha256(model).hexdigest() != "d9715f05eb411104d9a42e549d0045933170b681346445d241c225c406c59406":
         raise ValueError("This build requires the reference Sparrow416 model and pinned conversion dependencies")
     packed = pack(model)
     if unpack(packed) != model:

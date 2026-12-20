@@ -109,6 +109,30 @@ sparrow export --model sparrow --format tensorrt --half
 
 ## 3. Running Exported Models (`Sparrow` SDK & Zero-PyTorch Edge Script)
 
+### Check an export on your photos
+
+These commands use the source checkout. Install it with `python -m pip install -e '.[export,coco]'`. Pick a few easy examples, some difficult ones and a photo with no target.
+
+```sh
+sparrow export --model sparrow --format onnx --output camera.onnx --verify ./photos
+```
+
+Open `camera.check/index.html`. The report shows the largest differences first, with a draggable divider between the source and export. Use the arrow keys to move the divider. A match needs box IoU of at least 0.50. Each box can match once, with same-label matches first. The report also checks mask overlap where both graphs produce masks. Agreement tells you how faithfully the export behaves. Both models can miss the same object.
+
+- **Sharing results.** The HTML embeds preview photos and their filenames. Share `summary.json` for numbers only, or pass `--numbers-only` to skip HTML. Use `--report another-check` to keep reports separate.
+- **Using labels.** Add `--verify-data dataset.yaml` to measure box AP, mask AP when available, and precision and recall at each model’s best F1. The default split is `val`. Use `--verify-split test` for a held-out test. Labeled comparisons require square inputs with all original classes. Select your deployment threshold on a separate validation split.
+- **Interpreting time.** Session setup and the first call are separate. Prediction includes resizing and decoding, starting with an image already in memory. Forward timing uses a prepared input. The report runs at least 20 warm predictions, repeating photos for small folders, and reports the active backend. Linux peak memory covers both models and the whole process.
+
+Use fixed-size ONNX exports. In the CLI, dimensions are width × height. Python tuples use `(height, width)`. A benchmark without `--imgsz` uses the graph's shape.
+
+```sh
+sparrow export --model sparrow --format onnx-npu --no-masks --onnx-class person \
+  --imgsz 512x288 --output people.onnx --verify ./photos --numbers-only
+sparrow benchmark --model people.onnx
+```
+
+Start with the same resolution and refinement on both sides. The Dense example above deliberately removes refinement. A class-specific export also changes the candidate pool. Check the printed confidence and input dimensions before interpreting a change in count. The current SDK and standalone runner use 0.38 for the standard COCO checkpoint and 0.25 for a single-class export unless overridden. The older standalone example used 0.38 for both.
+
 ### Load a model with the Sparrow SDK
 ONNX embeds the class names and task. When copying a TensorRT engine, keep its matching `.metadata.json` beside it. Copy the full OpenVINO folder, including `sparrow_metadata.json`.
 
@@ -156,6 +180,34 @@ SPARROW_CPU_THREADS=4 python onnx_standalone.py --device cpu --model sparrow.onn
 ```
 
 For a lighter model, run `sparrow export --model sparrow --format onnx-npu --imgsz 416 --output Sparrow416.onnx` on your development machine. Copy the file to the Pi and change the model filename above. This dense export also runs on CPU. Compare it with the 640 model on distant objects before choosing a size. For video, keep one `StandaloneSparrowOnnx` session open across frames.
+
+### Measure a Raspberry Pi or Jetson
+
+Use [benchmark_device.py](examples/benchmark_device.py) beside the [standalone runner](examples/onnx_standalone.py) from the same checkout. Both run without PyTorch. From the repository root, copy your 416 and 640 models into the current directory and run each on the same decoded image.
+
+```sh
+for model in Sparrow416.onnx sparrow-dense.onnx sparrow.onnx; do
+  python examples/benchmark_device.py --model "$model" --threads 4 --masks \
+    --photo docs/media/scene_skate_raw.jpg > "$model.cpu.json"
+done
+```
+
+The default is ten warmups and 100 measured calls on CPU. Omit `--masks` to time boxes. On a Jetson with a compatible ONNX Runtime GPU build, add `--provider CUDAExecutionProvider` and record the actual power profile with `--power-mode`. This field records a description only. It does not change board settings. The script rejects a missing provider. Check the runtime profile for operations that still run on the CPU.
+
+The JSON includes the device, model digest, dimensions, thread count, first call, warm median and p95 for inference and prediction, detection counts and Linux peak process memory. Measure on the target board under sustained load before budgeting a frame rate. We have no physical Pi 5 or Jetson results for this checkout.
+
+### C++ without Python at runtime
+
+[The native example](examples/dense_boxes.cpp) takes a fixed FP32 Dense ONNX model and an 8-bit RGB PPM image. Set `ORT` to an unpacked ONNX Runtime C++ distribution for the target system. On Linux, build and run with the following commands. Pillow is only used to prepare the sample PPM.
+
+```sh
+g++ -std=c++17 -O3 examples/dense_boxes.cpp -I"$ORT/include" -L"$ORT/lib" \
+  -Wl,-rpath,"$ORT/lib" -lonnxruntime -o dense_boxes
+python -c 'from PIL import Image; Image.open("docs/media/scene_skate_raw.jpg").convert("RGB").save("skate.ppm")'
+./dense_boxes sparrow-dense.onnx skate.ppm
+```
+
+Each row gives the class index, score and the left, top, right and bottom edges in original pixels. The example uses bilinear resizing, confidence 0.45 and per-class NMS at 0.65. It omits mask decoding and voting. The SDK and this minimal example can return different boxes.
 
 ### Choose a confidence cutoff
 

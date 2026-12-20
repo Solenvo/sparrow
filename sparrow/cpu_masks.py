@@ -11,6 +11,12 @@ from functools import lru_cache
 import numpy as np
 
 
+def _parse_input_hw(input_size: int | tuple[int, int]) -> tuple[int, int]:
+    if np.isscalar(input_size):
+        return int(input_size), int(input_size)
+    return int(input_size[0]), int(input_size[1])
+
+
 @lru_cache(maxsize=1)
 def _opencv():
     try:
@@ -66,7 +72,8 @@ def decode_roi_masks(coefficients, prototypes, boxes, transform, original_size, 
     scaled_w, scaled_h = round(width * sx), round(height * sy)
     _, ph, pw = prototypes.shape
     prototypes = np.asarray(prototypes, dtype=np.float32)
-    inv_in = 1.0 / float(input_size)
+    in_h, in_w = _parse_input_hw(input_size)
+    inv_h, inv_w = 1.0 / in_h, 1.0 / in_w
     result = []
     for coefficient, box in zip(coefficients, boxes):
         bx0, by0, bx1, by1 = float(box[0]), float(box[1]), float(box[2]), float(box[3])
@@ -82,8 +89,8 @@ def decode_roi_masks(coefficients, prototypes, boxes, transform, original_size, 
         if scaled_w == width and scaled_h == height:
             u = np.arange(u0, u1, dtype=np.float32)
             v = np.arange(v0, v1, dtype=np.float32)
-            px_abs = ((u + 0.5) * (pw * inv_in) - 0.5).clip(0.0, pw - 1.0)
-            py_abs = ((v + 0.5) * (ph * inv_in) - 0.5).clip(0.0, ph - 1.0)
+            px_abs = ((u + 0.5) * (pw * inv_w) - 0.5).clip(0.0, pw - 1.0)
+            py_abs = ((v + 0.5) * (ph * inv_h) - 0.5).clip(0.0, ph - 1.0)
             x0, x1 = max(0, int(np.floor(px_abs[0]))), min(pw, int(np.floor(px_abs[-1])) + 2)
             y0, y1 = max(0, int(np.floor(py_abs[0]))), min(ph, int(np.floor(py_abs[-1])) + 2)
             if logit_function is None:
@@ -113,8 +120,8 @@ def decode_roi_masks(coefficients, prototypes, boxes, transform, original_size, 
 
         u = np.arange(ax, bx, dtype=np.float32)
         v = np.arange(ay, by, dtype=np.float32)
-        px_abs = ((u + 0.5) * (pw * inv_in) - 0.5).clip(0.0, pw - 1.0)
-        py_abs = ((v + 0.5) * (ph * inv_in) - 0.5).clip(0.0, ph - 1.0)
+        px_abs = ((u + 0.5) * (pw * inv_w) - 0.5).clip(0.0, pw - 1.0)
+        py_abs = ((v + 0.5) * (ph * inv_h) - 0.5).clip(0.0, ph - 1.0)
         x0, x1 = max(0, int(np.floor(px_abs[0]))), min(pw, int(np.floor(px_abs[-1])) + 2)
         y0, y1 = max(0, int(np.floor(py_abs[0]))), min(ph, int(np.floor(py_abs[-1])) + 2)
         if logit_function is None:

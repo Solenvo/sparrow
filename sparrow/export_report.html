@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>Sparrow · Export check</title>
+<style>
+:root{color-scheme:light dark;--ink:#172634;--muted:#526272;--blue:#174eae;--rule:#d8e0e6;--paper:#fff;--soft:#f4f7fa}
+@media(prefers-color-scheme:dark){:root{--ink:#f6f7fa;--muted:#b3c2d0;--blue:#9fc5ff;--rule:#374554;--paper:#111b24;--soft:#192635}}
+*{box-sizing:border-box}
+body{margin:0 auto;width:min(94%,990px);padding:0 12px 64px;background:var(--paper);color:var(--ink);font:16px/1.55 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header,.row,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.row{justify-content:space-between}
+header{height:68px;border-bottom:1px solid var(--rule);font-size:14px}
+header b{font:600 19px Georgia,serif;letter-spacing:-.4px;margin-right:10px}
+h1,h2{font:normal clamp(30px,4vw,47px)/1.07 Georgia,serif;letter-spacing:-.035em;margin:36px 0 12px;text-wrap:balance}
+h2{font-size:30px;margin:32px 0 8px}h3{font-size:15px;margin:0 0 10px;overflow-wrap:anywhere}
+p{margin:6px 0;color:var(--muted);text-wrap:pretty}strong,b{color:var(--ink)}
+a{color:var(--blue);text-decoration-thickness:1px;text-underline-offset:4px}
+.meta,summary,details,button{font-size:14px}
+.row{margin:22px 0 13px;border-top:1px solid var(--rule);padding-top:18px}
+button{color:inherit;cursor:pointer;background:var(--paper);min-height:42px;padding:8px 13px;border:1px solid var(--rule);border-radius:7px}
+button:hover,button[aria-pressed=true]{color:var(--blue);background:var(--soft);border-color:var(--blue)}
+button:disabled{opacity:.45;cursor:default}
+.actions[hidden]{display:none}.actions{gap:7px}output{min-width:45px;text-align:center;font-size:14px}
+.pair{position:relative;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:0 0 12px;--reveal:50%}
+figure{margin:0;position:relative;min-width:0}img{width:100%;display:block;max-height:62vh;object-fit:contain;background:var(--soft);border-radius:6px}
+figcaption{position:absolute;top:10px;left:10px;color:white;background:#101b2cda;padding:3px 9px;border-radius:4px;font-size:13px;font-weight:600}
+figure+figure figcaption{right:10px;left:auto}
+input,.divider{display:none}
+.split .pair{display:block}
+.split figure+figure{position:absolute;inset:0;clip-path:inset(0 0 0 var(--reveal))}
+.split figure:first-child{clip-path:inset(0 calc(100% - var(--reveal)) 0 0)}
+.split input{display:block;position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize}
+.split .divider{display:grid;place-items:center;position:absolute;inset:0 auto 0 var(--reveal);width:2px;background:#fff;pointer-events:none;box-shadow:0 0 3px #0006}
+.divider:after{content:"↔";position:absolute;background:white;color:#18324a;font-size:21px;border-radius:50%;width:35px;line-height:35px;text-align:center;box-shadow:0 2px 6px #0004}
+.pair:has(input:focus-visible){outline:3px solid var(--blue);outline-offset:3px}
+section{margin-bottom:20px}section p{font-size:15px}.meta{font-size:14px;color:var(--muted)}
+details{margin-top:16px}summary{cursor:pointer;color:var(--blue);padding:8px 0}
+.scroll{overflow:auto}table{width:100%;font-size:15px;border-collapse:collapse;white-space:nowrap;margin:12px 0}
+td,th{font-weight:400;text-align:right;padding:10px 12px;border-bottom:1px solid var(--rule)}
+thead th{font-weight:500;color:var(--muted);font-size:14px}th:first-child{text-align:left;padding-left:0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}footer{margin-top:32px;border-top:1px solid var(--rule);padding-top:16px}
+@media(max-width:620px){body{width:100%;padding-inline:16px}h1{margin-top:25px}header{height:58px}.pair{grid-template-columns:1fr}.actions{gap:5px}button{padding-inline:10px;min-height:44px}}
+@media print{section[hidden]{display:block}.row{display:none}.split .pair{display:grid}.split figure+figure{position:relative}.split .pair figure{clip-path:none}.split .divider{display:none}section{break-inside:avoid}}
+</style>
+<header><span><b>Sparrow</b> Export check</span><a href="#timings">Timings ↓</a></header>
+<main>
+<h1>$headline</h1>
+<p><strong>$only_source</strong> only in the source &nbsp;·&nbsp; <strong>$only_export</strong> only in ONNX &nbsp;·&nbsp; <strong>$changed</strong> changed labels</p>
+<p class="meta">$photos · $settings</p>
+<div class="row"><strong>Largest differences first</strong><div class="actions" hidden>
+<button id="layout" aria-pressed="true" type="button">Compare</button>
+<button id="prev" aria-label="Previous photo" type="button">←</button>
+<output aria-live="polite"></output><button id="next" aria-label="Next photo" type="button">→</button></div></div>
+<div id="photos">$samples</div>
+<details><summary>How detections are matched</summary>
+<p>Boxes can match once at IoU 0.50 or higher. Same-label matches take priority. A label change counts separately.
+A higher IoU means closer overlap. Mask overlap excludes pairs where both masks are empty. Photos without detections add no matches.</p>
+<p>Agreement measures how well the export reproduces the source. Both can miss the same object. Supply a labeled split to measure accuracy.</p></details>
+$labels
+<h2 id="timings">ONNX timings</h2>
+<p>$engine</p><p class="meta">Session setup $session ms · First prediction $first ms$memory</p>
+<div class="scroll"><table><thead><tr><th>Warm runs</th><th>Count</th><th>Median</th><th>p95</th></tr></thead><tbody>$timings</tbody></table></div>
+<p class="meta">Prediction includes image preparation and decoding. Model time uses a separate run with prepared inputs. Both exclude file loading.</p>
+<details><summary>Technical details</summary><pre>$technical</pre></details>
+</main>
+<footer class="meta">This file contains preview photos and filenames. Share <code>summary.json</code> for numbers alone.</footer>
+<script>
+const gallery=document.querySelector('#photos'), scenes=[...gallery.children], controls=document.querySelector('.actions');
+const prev=document.querySelector('#prev'), next=document.querySelector('#next'), layout=document.querySelector('#layout');
+let index=0;
+function show(i){
+  scenes.forEach((s,j)=>s.hidden=j!==i);
+  index=i; prev.disabled=i===0; next.disabled=i===scenes.length-1;
+  controls.querySelector('output').textContent=(i+1)+' / '+scenes.length;
+}
+if(scenes.length){
+  controls.hidden=false;
+  gallery.classList.add('split');
+  show(0);
+  prev.onclick=()=>show(index-1);next.onclick=()=>show(index+1);
+  layout.onclick=()=>layout.setAttribute('aria-pressed',String(gallery.classList.toggle('split')));
+  layout.title='Switch between a draggable divider and separate images';
+  gallery.oninput=e=>e.target.parentElement.style.setProperty('--reveal',e.target.value+'%');
+}
+</script>
+</html>

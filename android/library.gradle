@@ -1,0 +1,49 @@
+apply plugin: 'maven-publish'
+
+group = 'com.solenvo.sparrow'
+version = providers.gradleProperty('sparrowVersion').getOrElse('1.2.0')
+
+android.publishing.singleVariant('release') {
+    withSourcesJar()
+    withJavadocJar()
+}
+publishing {
+    repositories {
+        maven {
+            name = 'starter'
+            url = rootProject.layout.buildDirectory.dir('repository')
+        }
+    }
+}
+afterEvaluate {
+    publishing.publications.create('release', MavenPublication) {
+        from components.release
+        pom {
+            name = "Sparrow ${project.name}"
+            description = [
+                core: 'Image processing, camera frames and masks for Sparrow on Android.',
+                camera: 'On-device Sparrow detection and segmentation using ONNX Runtime.',
+                accelerated: 'GPU and CPU inference with a bundled Sparrow model using LiteRT.'
+            ][project.name]
+            url = 'https://github.com/Solenvo/sparrow'
+            licenses {
+                license {
+                    name = 'Apache License, Version 2.0'
+                    url = 'https://www.apache.org/licenses/LICENSE-2.0'
+                }
+            }
+            developers {
+                developer {
+                    id = 'solenvo'
+                    name = 'Solenvo'
+                    url = 'https://solenvo.com'
+                }
+            }
+            scm {
+                connection = 'scm:git:https://github.com/Solenvo/sparrow.git'
+                developerConnection = 'scm:git:ssh://git@github.com/Solenvo/sparrow.git'
+                url = 'https://github.com/Solenvo/sparrow'
+            }
+        }
+    }
+}

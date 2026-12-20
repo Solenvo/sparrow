@@ -20,8 +20,9 @@ final class LiteSession implements AutoCloseable {
     private static native void closeInspector(long pointer);
     private static native int[] readInspector(long pointer);
     private static native void pixels(Bitmap bitmap, ByteBuffer out);
-    private static native int select(ByteBuffer coords, ByteBuffer scores, int count, int classes,
-            int l, int t, float sx, float sy, int iw, int ih, float threshold, float[] out);
+    private static native int selectInstances(ByteBuffer coords, ByteBuffer scores, int count,
+            int classes, int l, int t, float sx, float sy, int iw, int ih, float threshold,
+            float[] out, ByteBuffer coeff, ByteBuffer pooled);
     private static native float[] mask(ByteBuffer coeff, ByteBuffer proto, int anchor, int width,
             int height, int l, int t, int r, int b);
     private static final class Inspector implements Delegate {
@@ -38,6 +39,7 @@ final class LiteSession implements AutoCloseable {
     private final Matrix transform = new Matrix();
     private final Object[] inputs = new Object[1];
     private final float[] detections = new float[700];
+    private ByteBuffer pooled;
     private final int h, w, count;
     private final ByteBuffer input, flat;
     private final Bitmap scaled;
@@ -49,7 +51,7 @@ final class LiteSession implements AutoCloseable {
     private static final String ASSET = "sparrow/Sparrow416.sp";
     private static final int MODEL_BYTES = 13_340_996;
     private static final String DIGEST =
-            "701814ad68bc7218b3aeb60010abd2d1337389e951ce4539fecb416a63d9e888";
+            "d9715f05eb411104d9a42e549d0045933170b681346445d241c225c406c59406";
 
     private static ByteBuffer map(Context app) throws IOException {
         try (AssetFileDescriptor fd = app.getAssets().openFd(ASSET);
@@ -176,11 +178,12 @@ final class LiteSession implements AutoCloseable {
         ByteBuffer boxes = output(0), scores = output(1);
         ByteBuffer coeff = null, proto = null;
         if (withMasks) {
+            if (pooled == null) pooled = ByteBuffer.allocateDirect(100 * 32 * Float.BYTES);
             coeff = output(2);
             proto = output(3);
         }
-        int n = select(boxes, scores, count, classes.length, l.left, l.top, l.sx, l.sy, l.width,
-                l.height, conf, detections);
+        int n = selectInstances(boxes, scores, count, classes.length, l.left, l.top, l.sx, l.sy,
+                l.width, l.height, conf, detections, coeff, withMasks ? pooled : null);
         List<Detection> result = new ArrayList<>(n);
         for (int j = 0; j < n; j++) {
             int k = j * 7, label = (int) detections[k + 5];
@@ -193,7 +196,7 @@ final class LiteSession implements AutoCloseable {
                 int x1 = Math.min(w / 4, (int) Math.ceil((r * l.sx + l.left) / 4) + 1);
                 int y1 = Math.min(h / 4, (int) Math.ceil((d * l.sy + l.top) / 4) + 1);
                 float[] probs =
-                        mask(coeff, proto, (int) detections[k + 6], w / 4, h / 4, x0, y0, x1, y1);
+                        mask(pooled, proto, j, w / 4, h / 4, x0, y0, x1, y1);
                 m = new Detection.Mask(x1 - x0, y1 - y0, l.x(x0 * 4), l.y(y0 * 4), l.x(x1 * 4),
                         l.y(y1 * 4), probs);
             }

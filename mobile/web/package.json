@@ -1,0 +1,36 @@
+{
+  "name": "@solenvo/sparrow",
+  "version": "1.2.0",
+  "description": "On-device object detection and mask cutouts for browsers",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./sparrow.d.ts",
+      "import": "./sparrow.js"
+    }
+  },
+  "files": [
+    "sparrow.js",
+    "sparrow.d.ts",
+    "worker.js",
+    "preprocess.js",
+    "decoder.js",
+    "ort",
+    "sparrow_web.onnx",
+    "NOTICE",
+    "assets.mjs"
+  ],
+  "homepage": "https://sparrow.solenvo.com/docs/mobile/web/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Solenvo/sparrow.git",
+    "directory": "mobile/web"
+  },
+  "bin": {
+    "sparrow-assets": "./assets.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

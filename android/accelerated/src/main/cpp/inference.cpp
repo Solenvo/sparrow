@@ -104,12 +104,40 @@ struct Record {
 };
 struct Box {
     float x, y, r, b, score, cls, idx;
+
+    bool overlaps(const Box& other, float cutoff) const {
+        if (other.cls != cls) return false;
+        float w = std::min(r, other.r) - std::max(x, other.x);
+        float h = std::min(b, other.b) - std::max(y, other.y);
+        if (w <= 0 || h <= 0) return false;
+        float u = (r - x) * (b - y) + (other.r - other.x) * (other.b - other.y) - w * h;
+        return w * h > cutoff * u;
+    }
 };
 static_assert(sizeof(Box) == 7 * sizeof(float));
+
+// Average only the 32 coefficients. The dense decoder in core uses the same vote.
+static void poolMask(const Box& best, const std::vector<Box>& candidates,
+                     const float* coeff, float* mixed) {
+    std::copy_n(coeff + int(best.idx) * 32, 32, mixed);
+    if (best.score == 0) return;
+    float total = 1.f;
+    for (const auto& c : candidates) {
+        if (c.idx == best.idx || !best.overlaps(c, .70f)) continue;
+        float ratio = c.score / best.score;
+        float weight = ratio * ratio;
+        const auto* src = coeff + int(c.idx) * 32;
+        for (int k = 0; k < 32; ++k) mixed[k] += weight * src[k];
+        total += weight;
+    }
+    for (int k = 0; k < 32; ++k) mixed[k] /= total;
+}
+
 METHOD()
-jint JNICALL API(select)(JNIEnv* e, jclass, jobject coords, jobject scores, jint count,
-                         jint classes, jint left, jint top, jfloat sx, jfloat sy, jint iw, jint ih,
-                         jfloat threshold, jfloatArray result) {
+jint JNICALL API(selectInstances)(JNIEnv* e, jclass, jobject coords, jobject scores, jint count,
+                                  jint classes, jint left, jint top, jfloat sx, jfloat sy,
+                                  jint iw, jint ih, jfloat threshold, jfloatArray result,
+                                  jobject coeff, jobject pooled) {
     if (count <= 0 || count > 100000 || classes <= 0 || classes > 1024 ||
         e->GetArrayLength(result) < 700) {
         fail(e);
@@ -117,7 +145,9 @@ jint JNICALL API(select)(JNIEnv* e, jclass, jobject coords, jobject scores, jint
     }
     auto* boxes = direct(e, coords, count * 4);
     auto* s = direct(e, scores, count * classes);
-    if (!boxes || !s) {
+    auto* weights = coeff ? direct(e, coeff, count * 32) : nullptr;
+    auto* mixed = pooled ? direct(e, pooled, 100 * 32) : nullptr;
+    if (!boxes || !s || ((coeff || pooled) && (!weights || !mixed))) {
         fail(e);
         return 0;
     }
@@ -150,8 +180,10 @@ jint JNICALL API(select)(JNIEnv* e, jclass, jobject coords, jobject scores, jint
         return a.score != b.score ? a.score > b.score : a.idx < b.idx;
     });
     Box kept[100];
+    std::vector<Box> candidates;
+    if (mixed) candidates.reserve(limit);
     int n = 0;
-    for (size_t i = 0; i < limit && n < 100; ++i) {
+    for (size_t i = 0; i < limit; ++i) {
         auto c = hits[i];
         auto* d = boxes + 4 * c.idx;
         if (!std::isfinite(d[0]) || !std::isfinite(d[1]) || !std::isfinite(d[2]) ||
@@ -165,20 +197,20 @@ jint JNICALL API(select)(JNIEnv* e, jclass, jobject coords, jobject scores, jint
               float(c.cls),
               float(c.idx)};
         if (a.x >= a.r || a.y >= a.b) continue;
+        if (mixed) candidates.push_back(a);
+        if (n == 100) continue;
         bool skip = false;
         for (int j = 0; j < n; ++j) {
-            auto b = kept[j];
-            if (b.cls != a.cls) continue;
-            float w = std::min(a.r, b.r) - std::max(a.x, b.x),
-                  h = std::min(a.b, b.b) - std::max(a.y, b.y);
-            if (w <= 0 || h <= 0) continue;
-            float u = (a.r - a.x) * (a.b - a.y) + (b.r - b.x) * (b.b - b.y) - w * h;
-            if (w * h > .65f * u) {
+            if (a.overlaps(kept[j], .65f)) {
                 skip = true;
                 break;
             }
         }
         if (!skip) kept[n++] = a;
+        if (n == 100 && !mixed) break;
+    }
+    if (mixed) {
+        for (int j = 0; j < n; ++j) poolMask(kept[j], candidates, weights, mixed + j * 32);
     }
     if (n) e->SetFloatArrayRegion(result, 0, 7 * n, reinterpret_cast<float*>(kept));
     return n;

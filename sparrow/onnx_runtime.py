@@ -196,7 +196,7 @@ def _session_metadata(sess: Any) -> dict[str, Any]:
                     out[k] = int(v)
                 except Exception:
                     out[k] = v
-            elif k in ("nms_iou",):
+            elif k in ("nms_iou", "predict_conf", "predict_iou", "mask_threshold"):
                 try:
                     out[k] = float(v)
                 except Exception:
@@ -571,44 +571,30 @@ def nms_and_decode_onnx_numpy(
                     flags=cv2.WARP_INVERSE_MAP | cv2.INTER_LINEAR,
                     borderMode=cv2.BORDER_REPLICATE,
                 )
-                fg_mask = warped > logit_thr
-                masks_out.append(RoiMask(ix1, iy1, fg_mask, (orig_w, orig_h)))
-                if need_m_scores:
-                    if np.any(fg_mask):
-                        w_prob = 1.0 / (1.0 + np.exp(-np.clip(warped, -30.0, 30.0)))
-                        fg_f = fg_mask.astype(np.float32)
-                        inter_m = float((w_prob * fg_f).sum())
-                        denom_m = float((fg_f + 0.50 * w_prob * (1.0 - fg_f)).sum())
-                        q_m = max(0.0, min(1.0, inter_m / max(1e-6, denom_m))) ** 1.15
-                        mask_scores[i] = float(k_scores[i]) * q_m
-                    else:
-                        mask_scores[i] = 0.0
             else:
-                sub_prob = 1.0 / (1.0 + np.exp(-np.clip(sub_logits, -30.0, 30.0)))
                 u0 = (ix1 * sx + left) * p_scale_x - px1
                 v0 = (iy1 * sy + top) * p_scale_y - py1
                 u1 = (ix2 * sx + left) * p_scale_x - px1
                 v1 = (iy2 * sy + top) * p_scale_y - py1
-                prob_img = Image.fromarray((sub_prob * 255.0).astype(np.uint8))
-                warped = prob_img.transform(
+                warped = Image.fromarray(sub_logits).transform(
                     (rw, rh),
                     Image.Transform.EXTENT,
                     (u0, v0, u1, v1),
                     resample=Image.Resampling.BILINEAR,
                 )
-                warped_u8 = np.asarray(warped)
-                fg_mask = warped_u8 > 120
-                masks_out.append(RoiMask(ix1, iy1, fg_mask, (orig_w, orig_h)))
-                if need_m_scores:
-                    if np.any(fg_mask):
-                        w_prob = warped_u8.astype(np.float32) * (1.0 / 255.0)
-                        fg_f = fg_mask.astype(np.float32)
-                        inter_m = float((w_prob * fg_f).sum())
-                        denom_m = float((fg_f + 0.50 * w_prob * (1.0 - fg_f)).sum())
-                        q_m = max(0.0, min(1.0, inter_m / max(1e-6, denom_m))) ** 1.15
-                        mask_scores[i] = float(k_scores[i]) * q_m
-                    else:
-                        mask_scores[i] = 0.0
+                warped = np.asarray(warped)
+            fg_mask = warped > logit_thr
+            masks_out.append(RoiMask(ix1, iy1, fg_mask, (orig_w, orig_h)))
+            if need_m_scores:
+                if np.any(fg_mask):
+                    w_prob = 1.0 / (1.0 + np.exp(-np.clip(warped, -30.0, 30.0)))
+                    fg_f = fg_mask.astype(np.float32)
+                    inter_m = float((w_prob * fg_f).sum())
+                    denom_m = float((fg_f + 0.50 * w_prob * (1.0 - fg_f)).sum())
+                    q_m = max(0.0, min(1.0, inter_m / max(1e-6, denom_m))) ** 1.15
+                    mask_scores[i] = float(k_scores[i]) * q_m
+                else:
+                    mask_scores[i] = 0.0
 
     if return_separate_segm and want_masks:
         n_box = min(int(max_det), len(nat_boxes))

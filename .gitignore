@@ -109,6 +109,7 @@ dist/
 /.swiftpm/
 apple/.build/
 apple/Models/
+apple/PhotoModels/
 apple/*.xcodeproj/
 apple/DerivedData/
 apple/Resources/

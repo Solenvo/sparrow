@@ -17,6 +17,8 @@ def test_numpy_and_torch_conditional_kernel_agree():
     controller = rng.normal(size=97).astype(np.float32)
     box = np.array([8., 12., 36., 36.], dtype=np.float32)
     actual = local_logits_numpy(controller, feature, box, (2, 3, 9, 9, 16, 16), 64)
+    rectangular = local_logits_numpy(controller, feature, box, (2, 3, 9, 9, 16, 10), (40, 64))
+    np.testing.assert_array_equal(rectangular, actual)
     xx, yy = np.meshgrid((np.arange(2, 9) + .5) * 4, (np.arange(3, 9) + .5) * 4)
     coords = np.stack(((xx - 22) / 28, (yy - 24) / 24)).astype(np.float32)
     expected = local_logits_torch(torch.tensor(controller)[None], torch.tensor(feature)[None],

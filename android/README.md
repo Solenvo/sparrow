@@ -5,7 +5,7 @@ Open **app** in Android Studio and run it on a phone. Tap the skateboard to see 
 | Build variant | Best for | Model | Requires |
 | --- | --- | --- | --- |
 | `acceleratedDebug` | Ready-to-use detection and masks | Bundled Sparrow416 · GPU with CPU fallback | Android 8+, arm64 or x86-64 |
-| `onnxDebug` | Custom classes, person detection, older devices | Dense ONNX export · CPU | Android 7+ |
+| `onnxDebug` | Detailed photo cutouts, custom classes, older devices | Dense or refined ONNX · CPU | Android 7+ |
 
 Both variants show boxes on live video and soft masks on photos. Sparrow416 recognizes 80 COCO classes at 416 × 416. The kit also includes a 512 × 288 person detector for landscape video. These models use the dense head. Desktop refinement benchmarks describe a different inference path.
 
@@ -14,6 +14,55 @@ Both variants show boxes on live video and soft masks on photos. Sparrow416 reco
 Unzip **Sparrow-Android.zip** and open the folder containing `settings.gradle`. Use JDK 17 and Android SDK 35. Let Gradle sync, choose the build variant and run **app**. The first build downloads dependencies. The ZIP already contains the models and native libraries.
 
 Tap **Use camera** and then **Stats** to inspect the latest 120 results. Analysis fps counts completed predictions. A smooth 30 fps preview can still show only ten new predictions per second. The app checks capture timestamps before reporting skipped frames. If they cannot be matched reliably, it displays “unknown”.
+
+### Photo or camera?
+
+The 1.2 Android Studio project includes two ONNX models. In **onnxDebug**, the app uses Refined 640 for still photos. Tap **Use camera** to switch to Dense 416 and **Stop camera** to return to the photo. The accelerated variant uses its bundled model throughout. Camera permission is optional.
+
+## Add Sparrow to your app
+
+For a first result, use the same skatepark photo and Refined 640 model as the sample. This path runs on the CPU on Android 7 or later. Use JDK 17 and compile SDK 35.
+
+1. Extract the [Android Maven ZIP](https://github.com/Solenvo/sparrow/releases/download/v1.2.0/Sparrow-Android-Maven-1.2.0.zip) beside `settings.gradle.kts`. You should see `repository/com/`.
+2. Copy [sparrow.onnx](https://github.com/Solenvo/sparrow/releases/download/v1.2.0/sparrow.onnx) and the [skatepark photo](https://raw.githubusercontent.com/Solenvo/sparrow/v1.2.0/docs/media/scene_skate_raw.jpg) into `app/src/main/assets/`. Name the photo `skate.jpg`.
+3. Inside `dependencyResolutionManagement.repositories` in `settings.gradle.kts`, keep `google()` and `mavenCentral()` and add the following.
+
+```kotlin
+maven {
+    url = uri("repository")
+    content { includeGroup("com.solenvo.sparrow") }
+}
+```
+
+Add the following to `app/build.gradle.kts` and sync Gradle.
+
+```kotlin
+android { androidResources { noCompress += "onnx" } }
+dependencies { implementation("com.solenvo.sparrow:camera:1.2.0") }
+```
+
+Run this once from your activity, after `super.onCreate`. Put the imports at the top of the file.
+
+```kotlin
+import android.graphics.BitmapFactory
+import android.util.Log
+import com.solenvo.sparrow.SparrowDetector
+
+// Inside onCreate
+val context = applicationContext
+Thread {
+    val photo = context.assets.open("skate.jpg").use { BitmapFactory.decodeStream(it) }
+    SparrowDetector.open(context, "sparrow.onnx").use { detector ->
+        for (item in detector.detect(requireNotNull(photo))) {
+            Log.i("Sparrow", "${item.label} ${item.score}")
+        }
+    }
+}.start()
+```
+
+Filter Logcat for `Sparrow`. Look for `person` and `skateboard`. A detection includes its box and an optional soft mask. For video, reuse a single session on one worker and close it when the stream ends.
+
+For automatic GPU selection, use `com.solenvo.sparrow:accelerated:1.2.0`, set `noCompress += "sp"` and follow the device requirements below. This library includes the model. The two sections below also show how to integrate using local AARs. Choose either Maven or AARs to avoid duplicate classes.
 
 ## GPU and CPU with LiteRT
 
@@ -75,7 +124,7 @@ If you prefer the source module, copy `core/` and `camera/` into your project, a
 
 ### Bring your own model
 
-The library reads class names from a fixed-size dense ONNX export. Export your own checkpoint with `sparrow-vision[export]` installed.
+The library reads class names from fixed-size Dense and single-view Refined ONNX exports. Export your own checkpoint with `sparrow-vision[export]` installed.
 
 ```sh
 sparrow export --model best.pt --format onnx-npu --imgsz 416 --output custom.onnx
@@ -136,7 +185,7 @@ Timing starts when the analyzer receives the RGBA image and includes the pixel c
 
 ## Build from a source checkout
 
-Skip this section if you downloaded the ZIP. To build just the ONNX sample, install Sparrow with `python -m pip install -e '.[export]'`, run `python android/tools/export_models.py` from the repository root and select `onnxDebug`. The exporter compares the outputs against PyTorch. The person model goes into the ONNX test assets.
+Skip this section if you downloaded the ZIP. To build just the ONNX sample, install Sparrow with `python -m pip install -e '.[export]'`, run `python android/tools/export_models.py` from the repository root and select `onnxDebug`. The exporter compares the outputs against PyTorch. For Refined photos, save the standard `sparrow.onnx` as `app/src/main/assets/photos/sparrow.onnx` under `android/`. Without it the app uses Sparrow416 for photos too. The person model goes into the ONNX test assets.
 
 To build the accelerated variant too, use the reference COCO checkpoint and Android NDK 27.1.12297006. After exporting the ONNX assets, run the following from the repository root.
 

@@ -187,6 +187,8 @@ class Sparrow:
                 "source": str(p_cand.resolve()),
                 "preset": str(ext_meta.get("preset") or p_cand.stem),
                 "status": "exported",
+                "export_variant": ext_meta.get("export_variant"),
+                "predict_conf": ext_meta.get("predict_conf"),
                 "task": eff_task,
                 "num_classes": len(c_names),
                 "class_names": c_names,
@@ -269,6 +271,9 @@ class Sparrow:
 
     def _default_conf(self) -> float:
         """Return calibrated default `conf` (`0.38` for pretrained COCO-80 presets, `0.25` for custom/scratch-init)."""
+        threshold = self.metadata.get("predict_conf")
+        if isinstance(threshold, (float, int)) and 0 <= threshold <= 1:
+            return float(threshold)
         if self.metadata.get("source") == "scratch-init":
             return 0.25
         preset_low = str(self.metadata.get("preset", "")).strip().lower()
@@ -909,6 +914,9 @@ class Sparrow:
             "imgsz": [in_h, in_w] if in_h != in_w else int(in_w),
             "max_det": eff_max_det,
             "nms_iou": 0.60 if use_tta else 0.65,
+            "predict_conf": 0.25 if onnx_class is not None or coreml_class is not None else self._default_conf(),
+            "predict_iou": 0.50,
+            "mask_threshold": 0.47,
         }
         if use_npu:
             export_meta["export_variant"] = "npu-pure-conv"
@@ -1150,7 +1158,7 @@ class Sparrow:
     def benchmark(
         self,
         *,
-        imgsz: int | tuple[int, int] = 640,
+        imgsz: int | tuple[int, int] | None = None,
         batch: int = 1,
         warmup: int = 20,
         runs: int = 100,
@@ -1160,9 +1168,17 @@ class Sparrow:
         The timer includes any static graph input copy. It excludes image preprocessing
         and any postprocessing performed later by predict().
         """
-        al = align_imgsz(imgsz)
-        in_h, in_w = al if isinstance(al, tuple) else (int(al), int(al))
+        if runs < 1 or warmup < 0 or batch < 1:
+            raise ValueError("runs and batch must be positive and warmup must be nonnegative")
         eng = self.engine
+        fixed = getattr(eng, "_static_hw", None)
+        requested = imgsz if imgsz is not None else (fixed or 640)
+        hw = (requested, requested) if isinstance(requested, int) else requested
+        if min(hw) <= 0:
+            raise ValueError("Both input dimensions must be positive")
+        if fixed and tuple(hw) != tuple(fixed):
+            raise ValueError(f"Fixed input is {fixed[1]}x{fixed[0]} (width x height). Omit imgsz to use it.")
+        in_h, in_w = fixed or align_imgsz(tuple(hw))
         # Only the native engine reuses CUDA graph output buffers. Exported
         # runtimes do not accept its private cloning option.
         exported = bool(getattr(eng, "is_exported_runtime", False))
@@ -1180,7 +1196,7 @@ class Sparrow:
             x = torch.rand((batch, 3, in_h, in_w), device=self.device, dtype=torch.float16 if use_fp16 else torch.float32)
         else:
             x = torch.rand((batch, 3, in_h, in_w), dtype=torch.float32)
-        for _ in range(max(2, warmup)):
+        for _ in range(warmup):
             _ = eng.forward_tensor(x, allow_graph=True, **forward_options)
         if use_cuda_events:
             torch.cuda.synchronize(self.device)
@@ -1227,7 +1243,12 @@ class Sparrow:
                 "and subsequent predict() postprocessing are excluded."
             ),
             "batch": batch,
-            "imgsz": imgsz,
+            "imgsz": in_h if in_h == in_w else (in_h, in_w),
+            "input_hw": [in_h, in_w],
+            "warmup": warmup,
+            "runs": runs,
+            "fallback_reason": getattr(eng, "fallback_reason", None),
+            "p95_ms": round(float(np.percentile(arr, 95)), 3),
             "p10_ms": round(float(np.percentile(arr, 10)), 3),
             "p50_ms": round(p50_ms, 3),
             "mean_ms": round(mean_ms, 3),
@@ -1253,6 +1274,10 @@ class Sparrow:
             "deployed_parameters": int(dep_p),
             "device": str(self.device),
             "active_backend": self.engine.active_tier,
+            "fixed_input_hw": getattr(self.engine, "_static_hw", None),
+            "predict_conf": self._default_conf(),
+            "predict_iou": 0.50,
+            "export_variant": self.metadata.get("export_variant"),
             "fallback_reason": getattr(self.engine, "fallback_reason", None),
             "available_presets": {
                 k: {

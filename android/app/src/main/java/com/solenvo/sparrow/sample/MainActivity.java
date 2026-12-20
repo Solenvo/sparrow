@@ -53,7 +53,7 @@ public final class MainActivity extends ComponentActivity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private ProcessCameraProvider provider;
     private ImageAnalysis analysis;
-    private Detector detector;
+    private Detector detector, photoDetector;
     private PreviewView preview;
     private SceneView scene;
     private InstanceStrip strip;
@@ -123,10 +123,12 @@ public final class MainActivity extends ComponentActivity {
         worker.execute(() -> {
             try {
                 if (detector == null) detector = SampleModel.open(this);
+                if (photoDetector == null) photoDetector = SampleModel.forPhotos(this, detector);
                 var image = Photo.load(this, uri);
                 long start = SystemClock.elapsedRealtime();
-                var detections = detector.detect(image);
+                var detections = photoDetector.detect(image);
                 long ms = SystemClock.elapsedRealtime() - start;
+                String engine = photoDetector.engine();
                 runOnUiThread(() -> {
                     if (generation != request) return;
                     selected = uri;
@@ -137,7 +139,8 @@ public final class MainActivity extends ComponentActivity {
                         inspect(image, detections.get(index));
                         if (original) compare.performClick();
                     });
-                    status.setText(getString(R.string.detail, count(detections.size()), ms, detector.engine()));
+                    String text = getString(R.string.detail, count(detections.size()), ms, engine);
+                    status.setText(photoDetector == detector ? text : getString(R.string.refined, text));
                     compare.setVisibility(detections.isEmpty() ? View.INVISIBLE : View.VISIBLE);
                     camera.setEnabled(true);
                     photo.setEnabled(true);
@@ -150,7 +153,7 @@ public final class MainActivity extends ComponentActivity {
                 Log.e("Sparrow", "Photo analysis failed", failure);
                 runOnUiThread(() -> {
                     if (generation != request) return;
-                    if (detector == null) status.setText(R.string.model_error);
+                    if (photoDetector == null) status.setText(R.string.model_error);
                     else if (uri != null) {
                         Toast.makeText(this, R.string.photo_error, Toast.LENGTH_LONG).show();
                         showPhoto(null);
@@ -282,7 +285,13 @@ public final class MainActivity extends ComponentActivity {
     @Override protected void onDestroy() {
         generation++;
         stopCamera();
-        worker.execute(() -> { if (detector != null) detector.close(); });
+        worker.execute(() -> {
+            try {
+                if (photoDetector != null && photoDetector != detector) photoDetector.close();
+            } finally {
+                if (detector != null) detector.close();
+            }
+        });
         worker.shutdown();
         super.onDestroy();
     }

@@ -4,6 +4,11 @@ import {prepare} from "./preprocess.js";
 export class Sparrow {
   #worker;
   #pending;
+  #workerURL;
+
+  constructor({workerURL = new URL("./worker.js", import.meta.url)} = {}) {
+    this.#workerURL = workerURL;
+  }
   #closed = false;
 
   detect(source, {confidence = 0.45} = {}) {
@@ -24,7 +29,7 @@ export class Sparrow {
       image.getContext("2d").drawImage(source, 0, 0, image.width, image.height);
       const {inputArr, geom} = prepare(image);
       if (!this.#worker) {
-        this.#worker = new Worker(new URL("./worker.js", import.meta.url));
+        this.#worker = new Worker(this.#workerURL);
         this.#worker.onmessage = ({data}) => {
           const pending = this.#pending;
           this.#pending = null;

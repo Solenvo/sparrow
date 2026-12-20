@@ -243,6 +243,7 @@ def evaluate(model, loader, device, amp=False, output=None, max_detections=100, 
     try:
         with ThreadPoolExecutor(max_workers=num_rle_workers) as rle_pool:
             for images, targets in loader:
+                input_hw = tuple(images.shape[-2:])
                 images = images.to(device, non_blocking=True)
                 with torch.autocast(
                     device_type=device.type, dtype=torch.float16, enabled=amp and device.type == "cuda"
@@ -313,7 +314,7 @@ def evaluate(model, loader, device, amp=False, output=None, max_detections=100, 
 
                             miou80 = None
                             if use_v3_sil and cur_boxes.shape[0] > 1:
-                                miou80 = proto_silhouette_iou_torch(sel_coef, prototypes_gpu[batch_index], cur_boxes, images.shape[-1])
+                                miou80 = proto_silhouette_iou_torch(sel_coef, prototypes_gpu[batch_index], cur_boxes, input_hw)
                                 if silhouette_bayes_alpha > 0.0:
                                     kiou = box_iou(cur_boxes, cur_boxes)
                                     same_sil = (
@@ -336,7 +337,7 @@ def evaluate(model, loader, device, amp=False, output=None, max_detections=100, 
                             if mask_crop_pad > 0.0:
                                 from .local_masks import expand_roi_boxes
 
-                                crop_boxes = expand_roi_boxes(crop_boxes, mask_crop_pad, images.shape[-1])
+                                crop_boxes = expand_roi_boxes(crop_boxes, mask_crop_pad, input_hw)
 
                             if use_direct_logit:
                                 dec_out = direct_original_masks(
@@ -345,7 +346,7 @@ def evaluate(model, loader, device, amp=False, output=None, max_detections=100, 
                                     crop_boxes,
                                     target["transform"],
                                     target["original_size"],
-                                    images.shape[-1],
+                                    input_hw,
                                     threshold=float(direct_logit_thresh),
                                     return_maskness=mask_rescore,
                                     jaccard_fn_beta=jaccard_fn_beta,
@@ -358,7 +359,7 @@ def evaluate(model, loader, device, amp=False, output=None, max_detections=100, 
                                     crop_boxes,
                                     target["transform"],
                                     target["original_size"],
-                                    images.shape[-1],
+                                    input_hw,
                                     return_maskness=mask_rescore,
                                 )
                             if mask_rescore:
@@ -522,7 +523,7 @@ def evaluate(model, loader, device, amp=False, output=None, max_detections=100, 
                                 s_sc_d = prediction[:, 4]
                                 s_cl_d = prediction[:, 5]
                                 proto_d = prototypes[batch_index]
-                            miou80 = proto_silhouette_iou_torch(s_coef_d, proto_d, s_box_d, images.shape[-1])
+                            miou80 = proto_silhouette_iou_torch(s_coef_d, proto_d, s_box_d, input_hw)
                             if silhouette_bayes_alpha > 0.0:
                                 kiou = box_iou(s_box_d, s_box_d)
                                 same_sil = (
@@ -545,7 +546,8 @@ def evaluate(model, loader, device, amp=False, output=None, max_detections=100, 
 
                         segm_prediction, segm_boxes = prediction, boxes
                         maskness = None
-                        if segmentation and use_gpu_masks:
+                        masks = None
+                        if use_gpu_masks:
                             if len(keep) > 0:
                                 keep_gpu = keep.to(device)
                                 sel_coef = coefficients_gpu[batch_index, keep_gpu] if voted_coefficients is None else voted_coefficients
@@ -553,7 +555,7 @@ def evaluate(model, loader, device, amp=False, output=None, max_detections=100, 
                                 if mask_crop_pad > 0.0:
                                     from .local_masks import expand_roi_boxes
 
-                                    sel_boxes = expand_roi_boxes(sel_boxes, mask_crop_pad, images.shape[-1])
+                                    sel_boxes = expand_roi_boxes(sel_boxes, mask_crop_pad, input_hw)
                                 if use_direct_logit:
                                     dec_all = direct_original_masks(
                                         sel_coef,
@@ -561,7 +563,7 @@ def evaluate(model, loader, device, amp=False, output=None, max_detections=100, 
                                         sel_boxes,
                                         target["transform"],
                                         target["original_size"],
-                                        images.shape[-1],
+                                        input_hw,
                                         threshold=float(direct_logit_thresh),
                                         return_maskness=mask_rescore,
                                         jaccard_fn_beta=jaccard_fn_beta,
@@ -577,7 +579,7 @@ def evaluate(model, loader, device, amp=False, output=None, max_detections=100, 
                                         sel_boxes,
                                         target["transform"],
                                         target["original_size"],
-                                        images.shape[-1],
+                                        input_hw,
                                         return_maskness=mask_rescore,
                                     )
                                     if mask_rescore:
@@ -612,18 +614,15 @@ def evaluate(model, loader, device, amp=False, output=None, max_detections=100, 
                                 rle_futures.append(_submit_staged_masks(rle_pool, _stage_gpu_masks(dec_all), rle_nat_cpu))
                             else:
                                 rle_futures.append(None)
-                            batch_items.append((batch_index, box_prediction, box_nat, segm_prediction, segm_boxes, target, None, maskness))
-                        else:
-                            masks = None
-                            if segmentation:
-                                selected_coefficients = (
-                                    coefficients[batch_index, keep] if voted_coefficients is None else voted_coefficients.cpu()
-                                )
-                                crop_all_cpu = segm_prediction[:, :4]
+                        elif segmentation:
+                            selected_coefficients = (
+                                coefficients[batch_index, keep] if voted_coefficients is None else voted_coefficients.cpu()
+                            )
+                            crop_all_cpu = segm_prediction[:, :4]
                             if mask_crop_pad > 0.0:
                                 from .local_masks import expand_roi_boxes
 
-                                crop_all_cpu = expand_roi_boxes(crop_all_cpu, mask_crop_pad, images.shape[-1])
+                                crop_all_cpu = expand_roi_boxes(crop_all_cpu, mask_crop_pad, input_hw)
                             if use_direct_logit:
                                 decoded_all = direct_original_masks(
                                     selected_coefficients,
@@ -631,7 +630,7 @@ def evaluate(model, loader, device, amp=False, output=None, max_detections=100, 
                                     crop_all_cpu,
                                     target["transform"],
                                     target["original_size"],
-                                    images.shape[-1],
+                                    input_hw,
                                     threshold=float(direct_logit_thresh),
                                     return_maskness=mask_rescore,
                                     jaccard_fn_beta=jaccard_fn_beta,
@@ -670,7 +669,7 @@ def evaluate(model, loader, device, amp=False, output=None, max_detections=100, 
                                         crop_boxes_cpu,
                                         target["transform"],
                                         target["original_size"],
-                                        images.shape[-1],
+                                        input_hw,
                                     )
                                     if getattr(model.config, "mask_type", "linear") == "conditional":
                                         from .local_masks import decode_local_masks

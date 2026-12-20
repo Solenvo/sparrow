@@ -30,6 +30,13 @@ from .ui import Style, supports_ansi, supports_unicode
 from .workflows import is_video_or_stream_source
 
 
+def _input_size(value: str) -> int | tuple[int, int]:
+    parts = value.lower().split("x")
+    if len(parts) not in (1, 2) or not all(p.isdigit() and int(p) > 0 for p in parts):
+        raise argparse.ArgumentTypeError("Use a side length or WIDTHxHEIGHT, e.g. 416 or 512x288")
+    return int(parts[0]) if len(parts) == 1 else (int(parts[1]), int(parts[0]))
+
+
 def _resume_arg(value: str) -> bool | str:
     if value.lower() in ("true", "yes", "1"):
         return True
@@ -77,6 +84,7 @@ def _normalize_argv(argv: list[str]) -> list[str]:
         "save-crop",
         "npu",
         "no-masks",
+        "numbers-only",
         "yolo-json",
     }
 
@@ -298,7 +306,12 @@ def main(argv: list[str] | None = None) -> int:
         ],
         default="onnx",
     )
-    p_exp.add_argument("--imgsz", type=int, default=640)
+    p_exp.add_argument("--imgsz", type=_input_size, default=640)
+    p_exp.add_argument("--verify", metavar="PHOTOS", help="Compare an ONNX export with the source on local photos")
+    p_exp.add_argument("--report", metavar="DIR", help="New verification directory (default <model>.check)")
+    p_exp.add_argument("--verify-data", metavar="YAML", help="Also evaluate a labeled validation split")
+    p_exp.add_argument("--verify-split", choices=("val", "test"), help="Labeled split (default val)")
+    p_exp.add_argument("--numbers-only", action="store_true", help="Skip the HTML report containing photos")
     p_exp.add_argument("--opset", type=int, default=17)
     p_exp.add_argument("--max-det", type=int, default=640)
     p_exp.add_argument("--half", action="store_true", help="Export FP16 weights/precision (ONNX, OpenVINO, TensorRT, CoreML)")
@@ -319,7 +332,7 @@ def main(argv: list[str] | None = None) -> int:
     # 7. benchmark
     p_bench = subs.add_parser("benchmark", help="Measure latency & FPS on the current hardware")
     p_bench.add_argument("--model", default="sparrow")
-    p_bench.add_argument("--imgsz", type=int, default=640)
+    p_bench.add_argument("--imgsz", type=_input_size, help="Side or WIDTHxHEIGHT. Defaults to the fixed input or 640.")
     p_bench.add_argument("--batch", type=int, default=1)
     p_bench.add_argument("--warmup", type=int, default=20)
     p_bench.add_argument("--runs", type=int, default=100)
@@ -574,8 +587,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "export":
+        if args.verify and args.format not in ("onnx", "onnx-npu", "onnx-tta", "npu"):
+            raise ValueError("--verify supports ONNX exports")
+        if args.verify_split and not args.verify_data:
+            raise ValueError("--verify-split requires --verify-data")
+        if args.verify and args.dynamic:
+            raise ValueError("--verify requires a fixed-size ONNX export")
+        if not args.verify and (args.verify_data or args.report or args.numbers_only):
+            raise ValueError("--report, --verify-data and --numbers-only require --verify PHOTOS")
         exp_dev = args.device if args.format in ("tensorrt", "engine", "trt") else "cpu"
-        sp = Sparrow(args.model, pretrained=not args.no_pretrained, device=exp_dev, quiet=True)
+        sp = Sparrow(
+            args.model, pretrained=not args.no_pretrained, device=exp_dev, quiet=True,
+            backend="pytorch" if args.verify else "auto",
+        )
         exported = sp.export(
             format=args.format,
             output=args.output,
@@ -595,6 +619,17 @@ def main(argv: list[str] | None = None) -> int:
             data=args.data,
         )
         print(f"Exported {args.format.upper()} artifact -> {exported}")
+        if args.verify:
+            from .verification import verify_export
+
+            report_dir = Path(args.report) if args.report else Path(exported).with_suffix(".check")
+            result = verify_export(
+                sp, exported, args.verify, output=report_dir, data=args.verify_data, split=args.verify_split or "val",
+                device="cpu" if args.device == "auto" else args.device, previews=0 if args.numbers_only else 4,
+            )
+            print(json.dumps(result["counts"], indent=2))
+            print(f"{result['backend']} · {result['input_wh']} · confidence {result['confidence']}")
+            print(f"Local report -> {report_dir.resolve()}")
         return 0
 
     if args.command == "benchmark":

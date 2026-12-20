@@ -105,15 +105,20 @@ class StandaloneSparrowOnnx:
         self.names: dict[int, str] = {i: nm for i, nm in enumerate(self.class_names)}
         self.task = meta.get("task", "segment")
         self.max_det = int(meta.get("max_det", 100))
+        default = 0.38 if len(self.class_names) == 80 else 0.25
+        self.predict_conf = float(meta.get("predict_conf", default))
+        if not 0 <= self.predict_conf <= 1:
+            self.predict_conf = default
 
     def __call__(
         self,
         image: str | Path | Image.Image,
-        conf: float = 0.38,
+        conf: float | None = None,
         iou: float = 0.50,
         masks: bool = True,
         max_det: int = 100,
     ) -> dict:
+        conf = self.predict_conf if conf is None else float(conf)
         cap = max(1, int(max_det))
         if isinstance(image, Image.Image):
             raw_im = image
@@ -246,16 +251,16 @@ class StandaloneSparrowOnnx:
             mask_arr = np.zeros((len(nat), orig_h, orig_w), dtype=bool)
             phwc = protos.transpose(1, 2, 0)
             for i in range(len(nat)):
-                ix1, iy1, ix2, iy2 = max(0, int(nat[i, 0])), max(0, int(nat[i, 1])), min(orig_w, int(np.ceil(nat[i, 2]))), min(orig_h, int(np.ceil(nat[i, 3])))
+                ix1, iy1, ix2, iy2 = [int(np.ceil(float(v) - 0.5)) for v in nat[i]]
                 px1, py1, px2, py2 = max(0, int(kb[i, 0] * psx) - 1), max(0, int(kb[i, 1] * psy) - 1), min(pw, int(np.ceil(kb[i, 2] * psx)) + 1), min(ph, int(np.ceil(kb[i, 3] * psy)) + 1)
                 if ix2 > ix1 and iy2 > iy1 and px2 > px1 and py2 > py1:
-                    prob = 1.0 / (1.0 + np.exp(-np.clip(phwc[py1:py2, px1:px2] @ kk[i], -30.0, 30.0)))
-                    warped = Image.fromarray((prob * 255.0).astype(np.uint8)).transform(
+                    logits = phwc[py1:py2, px1:px2] @ kk[i]
+                    warped = Image.fromarray(logits.astype(np.float32)).transform(
                         (ix2 - ix1, iy2 - iy1), Image.Transform.EXTENT,
                         ((ix1 * sx + left) * psx - px1, (iy1 * sy + top) * psy - py1, (ix2 * sx + left) * psx - px1, (iy2 * sy + top) * psy - py1),
                         resample=Image.Resampling.BILINEAR,
                     )
-                    mask_arr[i, iy1:iy2, ix1:ix2] = np.asarray(warped) > 127
+                    mask_arr[i, iy1:iy2, ix1:ix2] = np.asarray(warped) > np.log(0.47 / 0.53)
 
         return {
             "boxes": nat,
@@ -291,13 +296,15 @@ def main() -> None:
     ap.add_argument("--model", required=True, help="Path to exported .onnx file")
     ap.add_argument("--source", required=True, help="Input image file")
     ap.add_argument("--device", default="auto", help="Execution device: auto, cpu or tensorrt")
-    ap.add_argument("--conf", type=float, default=0.38)
+    ap.add_argument("--conf", type=float, help="Use the graph default unless specified")
     ap.add_argument("--iou", type=float, default=0.50)
     ap.add_argument("--max-det", type=int, default=100)
     ap.add_argument("--output", default="onnx_prediction.jpg")
     args = ap.parse_args()
 
     runner = StandaloneSparrowOnnx(args.model, device=args.device)
+    conf = runner.predict_conf if args.conf is None else args.conf
+    print(f"{runner.in_w}x{runner.in_h} · confidence {conf:g} · NMS IoU {args.iou:g}")
     out = runner(args.source, conf=args.conf, iou=args.iou, max_det=args.max_det)
     im = runner.render(out["image"], out)
     im.save(args.output)

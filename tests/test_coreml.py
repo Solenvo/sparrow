@@ -1,5 +1,6 @@
 """Keep the optional Core ML path testable on Linux and macOS."""
 
+from copy import deepcopy
 import json
 from pathlib import Path
 
@@ -37,6 +38,13 @@ def test_single_class_keeps_dense_boxes_and_scores(model, channel):
     shape = (128, 224)
     x = torch.rand(1, 3, *shape, generator=torch.Generator().manual_seed(765))
     boxes, scores = SparrowNpuOnnxModel(base, size=shape, include_masks=False).eval()(x)
+    if channel == 0:
+        # The Core ML and ONNX wrappers share geometry code. Check it against the native head.
+        native = deepcopy(base).eval()
+        native.head.vernier = native.head.proto_solver = None
+        raw = native(x)["one"]
+        torch.testing.assert_close(boxes, raw["boxes"], atol=0.05, rtol=0)
+        torch.testing.assert_close(scores, raw["logits"].sigmoid(), atol=1e-4, rtol=0)
     projected = _dense_detector(base, shape, channel)
     selected_boxes, selected_scores = projected(x)
     torch.testing.assert_close(selected_boxes, boxes, atol=1e-4, rtol=1e-5)
