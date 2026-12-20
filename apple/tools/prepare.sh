@@ -23,4 +23,8 @@ for graph in Person Refined; do
         }
     done
 done
+test -f PhotoModels/Objects640.mlpackage/Manifest.json || {
+    echo "Missing Objects640. See the photo model export in apple/README.md." >&2
+    exit 1
+}
 xcodegen generate

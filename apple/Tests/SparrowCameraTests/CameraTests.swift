@@ -1,4 +1,5 @@
 import CoreML
+import ImageIO
 import XCTest
 @testable import SparrowCamera
 
@@ -63,3 +64,61 @@ final class CameraTests: XCTestCase {
         XCTAssertEqual(Latency([17])?.p95, 17)
     }
 }
+
+extension CameraTests {
+    func testCustomLabelsAndCroppedMask() throws {
+        func array(_ shape: [NSNumber], _ values: [Float]) throws -> MLMultiArray {
+            let a = try MLMultiArray(shape: shape, dataType: .float32)
+            for (i, v) in values.enumerated() { a[i] = NSNumber(value: v) }
+            return a
+        }
+        let out = try MLDictionaryFeatureProvider(dictionary: [
+            "boxes": array([1, 2, 4], [0, 0, 4, 2, 0, 0, 4, 2]),
+            "scores": array([1, 2, 2], [0.2, 0.9, 0.8, 0.1]),
+            "coefficients": array([1, 2, 1], [1, -1]),
+            "prototypes": array([1, 1, 1, 2], [-2, 2])
+        ])
+        let size = CGSize(width: 4, height: 2)
+        let objects = try ObjectDecoder.decode(out, labels: ["red", "blue"],
+                                               geometry: Letterbox(source: size, size: size),
+                                               refined: false, confidence: 0.5, masks: true)
+        XCTAssertEqual(objects.map(\.label), ["blue", "red"])
+        XCTAssertEqual(objects.first?.mask?.pixels, [0, 0, 255, 255, 0, 0, 255, 255])
+        XCTAssertEqual(objects.last?.mask?.pixels, [255, 255, 0, 0, 255, 255, 0, 0])
+    }
+}
+
+#if os(macOS)
+extension CameraTests {
+    func testRealPhotoPackage() throws {
+        guard let root = ProcessInfo.processInfo.environment["SPARROW_PHOTO_TEST_ROOT"] else {
+            throw XCTSkip("Set SPARROW_PHOTO_TEST_ROOT to the checkout after exporting Objects640.")
+        }
+        let base = URL(fileURLWithPath: root)
+        let package = base.appendingPathComponent("apple/PhotoModels/Objects640.mlpackage")
+        let compiled = try MLModel.compileModel(at: package)
+        defer { try? FileManager.default.removeItem(at: compiled) }
+        let detector = try ObjectDetector(compiledModelAt: compiled)
+        XCTAssertEqual(detector.labels.count, 80)
+        XCTAssertTrue(detector.hasMasks)
+        let url = base.appendingPathComponent("docs/media/scene_skate_raw.jpg")
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+        let photo = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let result = try detector.detect(photo, masks: true)
+        XCTAssertEqual(result.frameSize, CGSize(width: photo.width, height: photo.height))
+        for name in ["person", "skateboard"] {
+            let item = try XCTUnwrap(result.objects.first { $0.label == name }, name)
+            let mask = try XCTUnwrap(item.mask)
+            XCTAssertTrue(mask.pixels.contains(255))
+            XCTAssertTrue(mask.pixels.contains(0))
+            XCTAssertEqual(mask.pixels.count, mask.width * mask.height)
+            XCTAssertGreaterThanOrEqual(min(mask.x, mask.y), 0)
+            XCTAssertLessThanOrEqual(mask.x + mask.width, photo.width)
+            XCTAssertLessThanOrEqual(mask.y + mask.height, photo.height)
+        }
+        let boxes = try detector.detect(photo)
+        XCTAssertFalse(boxes.objects.isEmpty)
+        XCTAssertTrue(boxes.objects.allSatisfy { $0.mask == nil })
+    }
+}
+#endif

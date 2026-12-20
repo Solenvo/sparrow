@@ -1,4 +1,35 @@
-# Sparrow for iPhone cameras
+# Sparrow for iPhone
+
+Start with a still photo if you need labels or masks. For live person detection, go to [the camera example](#run-on-your-iphone-ios-16-or-later). Both apps run on the device.
+
+## Your first photo
+
+In the two-app Xcode project, choose the **SparrowPhoto** scheme, pick an iPhone simulator with iOS 16 or later and press **Run**. Tap **Skateboard** in the list. A yellow overlay should follow the board. The photo and model are bundled. This sample needs no camera access or signing on the simulator.
+
+### Add detection to your app
+
+1. In Xcode choose **File → Add Package Dependencies → Add Local**. Select the project's `apple/` directory and link **SparrowCamera** to your app.
+2. Drag `apple/PhotoModels/Objects640.mlpackage` and `apple/Resources/scene_skate_raw.jpg` into your app. Enable **Copy items if needed** and check your app's target. Keep the model package intact.
+3. Add this function in a Swift file. Call it with `try await inspectSample()` from a task. Xcode compiles the package to `mlmodelc` during the build.
+
+```swift
+import UIKit
+import SparrowCamera
+
+func inspectSample() async throws -> [DetectedObject] {
+    guard let url = Bundle.main.url(forResource: "Objects640", withExtension: "mlmodelc"),
+          let photo = UIImage(named: "scene_skate_raw.jpg")?.cgImage
+    else { throw CameraError.incompatibleModel }
+    let detector = try ObjectDetector(compiledModelAt: url)
+    let result = try detector.detect(photo, masks: true)
+    for item in result.objects { print(item.label, item.score, item.rect) }
+    return result.objects
+}
+```
+
+Look for `person` and `skateboard` in the Xcode console. Replace the sample with an upright CGImage. Keep the detector on one background queue for repeated use. The [complete SwiftUI app](Photo/SparrowPhoto.swift) shows how to place a mask over the photo. The eight camera models below return boxes only.
+
+## Camera framing
 
 Find people in a live camera feed with `PersonDetector.detect(_:confidence:)`. Pass a `CVPixelBuffer` from AVFoundation and get boxes in the original frame's coordinates. The Swift package handles resizing, padding and duplicate suppression. Each Core ML model accepts an 8-bit image and applies normalization once.
 
@@ -55,6 +86,37 @@ Pass the compiled model URL from `Bundle.main.url(forResource: "Refined512", wit
 Discard stale results using the presentation timestamp before steering the camera. The sample app displays the entire frame with `.resizeAspect`. If your preview uses `.resizeAspectFill`, account for the preview crop when drawing boxes. Keep the steering calculation in frame coordinates.
 
 Core ML can choose among CPU, GPU and Neural Engine. Selecting CPU + NE still allows CPU fallback. On iOS 18 and later, after timing ends, the app requests a compute plan. When available, the results and JSON report show how many operations prefer each device. These counts say nothing about the time spent on each chip. To inspect placement, use [Xcode’s Core ML performance report](https://developer.apple.com/documentation/coreml/analyzing-a-core-ml-model-s-performance-in-xcode) on the target device.
+
+## Custom labels and masks
+
+For this API, add the Swift package from the local checkout in Xcode and link `SparrowCamera`. The 1.1 sample downloads use `PersonDetector` for sports framing. Existing `PersonDetector` calls still work.
+
+Export a custom detector with image input. Replace `last.pt` with the weights from your training run.
+
+```sh
+sparrow export --model last.pt --format coreml --coreml-input image --npu \
+  --imgsz 192 --no-masks --half --output Raccoon.mlpackage
+```
+
+Add the package to your app target. Xcode compiles it into an `mlmodelc` resource. Create the detector once, then call it on a serial background queue with upright frames.
+
+```swift
+import CoreVideo
+import SparrowCamera
+
+let detector = try ObjectDetector(compiledModelAt: modelURL)
+
+func analyze(_ frame: CVPixelBuffer) throws {
+    let result = try detector.detect(frame, confidence: 0.45, masks: false)
+    for object in result.objects {
+        print(object.label, object.score, object.rect)
+    }
+}
+```
+
+Here `modelURL` is the URL returned by `Bundle.main.url(forResource: "Raccoon", withExtension: "mlmodelc")` after checking it exists. Labels come from the model. The same code handles an 80-class export.
+
+To extract masks, export segmentation weights using `--model sparrow --imgsz 416` and omit `--no-masks`. Check `detector.hasMasks` before requesting `masks: true`. Each `object.mask` is a crop whose `x` and `y` locate its upper-left corner in the original frame. The `pixels` array stores one byte per pixel in row order, with 255 for foreground. Request masks only on frames where the app needs them. The timings below cover people detection.
 
 ## Export a model
 
@@ -154,6 +216,8 @@ On a Mac with Xcode and XcodeGen, run these commands from the repository root af
 
 ```sh
 python apple/tools/export_models.py --verify
+sparrow export --model sparrow --format coreml --coreml-input image --half \
+  --imgsz 640 --output apple/PhotoModels/Objects640.mlpackage
 bash apple/tools/prepare.sh
 cd apple
 swift test -c release

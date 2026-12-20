@@ -48,7 +48,8 @@ Issues = "https://github.com/Solenvo/sparrow/issues"
 Models = "https://huggingface.co/Solenvo/sparrow"
 
 [project.optional-dependencies]
-coreml = ["coremltools>=9.0"]
+# coremltools 9 converts 1D arrays to scalars during tracing, rejected since NumPy 2.4.
+coreml = ["coremltools>=9.0", "numpy<2.4"]
 coco = ["pycocotools>=2.0.7; platform_system != 'Windows' or platform_machine != 'ARM64'"]
 export = ["onnx>=1.15", "onnxruntime>=1.17", "onnxslim>=0.1.30"]
 openvino = ["openvino>=2024.0; (platform_system != 'Darwin' or platform_machine != 'x86_64') and (platform_system != 'Windows' or platform_machine != 'ARM64')"]

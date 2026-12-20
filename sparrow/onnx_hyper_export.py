@@ -1037,8 +1037,10 @@ class SparrowNpuOnnxModel(nn.Module):
 
         c_coef = self.c_coef
         c_dfl = 4 * self.reg_max
-        inv_w = 2.0 / float(self.in_w)
-        inv_h = 2.0 / float(self.in_h)
+        # Match NextHeadBranch._encode_box_geom. x1 + x2 is already twice
+        # the center. Width and height are fractions of the input dimensions.
+        inv_w = 1.0 / float(self.in_w)
+        inv_h = 1.0 / float(self.in_h)
         pooled_proto = protos
 
         boxes_all = []

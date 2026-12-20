@@ -187,6 +187,8 @@ class Sparrow:
                 "source": str(p_cand.resolve()),
                 "preset": str(ext_meta.get("preset") or p_cand.stem),
                 "status": "exported",
+                "export_variant": ext_meta.get("export_variant"),
+                "predict_conf": ext_meta.get("predict_conf"),
                 "task": eff_task,
                 "num_classes": len(c_names),
                 "class_names": c_names,
@@ -269,6 +271,9 @@ class Sparrow:
 
     def _default_conf(self) -> float:
         """Return calibrated default `conf` (`0.38` for pretrained COCO-80 presets, `0.25` for custom/scratch-init)."""
+        threshold = self.metadata.get("predict_conf")
+        if isinstance(threshold, (float, int)) and 0 <= threshold <= 1:
+            return float(threshold)
         if self.metadata.get("source") == "scratch-init":
             return 0.25
         preset_low = str(self.metadata.get("preset", "")).strip().lower()
@@ -909,6 +914,9 @@ class Sparrow:
             "imgsz": [in_h, in_w] if in_h != in_w else int(in_w),
             "max_det": eff_max_det,
             "nms_iou": 0.60 if use_tta else 0.65,
+            "predict_conf": 0.25 if onnx_class is not None or coreml_class is not None else self._default_conf(),
+            "predict_iou": 0.50,
+            "mask_threshold": 0.47,
         }
         if use_npu:
             export_meta["export_variant"] = "npu-pure-conv"
