@@ -14,7 +14,8 @@
 
 <p align="center">
   <a href="https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/01_quickstart_and_modes.ipynb"><img alt="Open in Colab" src="https://colab.research.google.com/assets/colab-badge.svg"></a>
-  <a href="https://pypi.org/project/sparrow-vision/"><img alt="PyPI version" src="https://img.shields.io/pypi/v/sparrow-vision.svg?label=PyPI&amp;color=326B92"></a>
+  <a href="https://pypi.org/project/sparrow-vision/"><img alt="PyPI version" src="https://img.shields.io/pypi/v/sparrow-vision?label=PyPI&amp;color=326B92"></a>
+  <a href="https://www.npmjs.com/package/@solenvo/sparrow"><img alt="@solenvo/sparrow on npm" src="https://img.shields.io/npm/v/@solenvo/sparrow.svg?label=npm&amp;logo=npm&amp;logoColor=white&amp;color=CB3837"></a>
   <a href="https://huggingface.co/Solenvo/sparrow"><img alt="Weights on Hugging Face" src="https://img.shields.io/badge/Hugging%20Face-weights-C48D2D?logo=huggingface&amp;logoColor=FFD21E"></a>
   <a href="https://github.com/Solenvo/sparrow/releases/latest/download/Sparrow-Offline.zip"><img alt="Download Sparrow Offline" src="https://img.shields.io/badge/Offline-download-21746A?logo=files&amp;logoColor=white"></a>
   <a href="https://github.com/Solenvo/sparrow/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/Solenvo/sparrow/actions/workflows/ci.yml/badge.svg?branch=main"></a>
@@ -28,6 +29,8 @@ With the reference PyTorch evaluator, Sparrow scores **34.86 mask AP** and **40.
 [Quickstart](#quickstart) · [Tracking](#showcase) · [Models](#models) · [Training](#workflows) · [Architecture](#architecture) · [Benchmarks](#cross-domain) · [Speed](#speed-matrix) · [Guides](#guides) · [What’s new](https://sparrow.solenvo.com/docs/whats-new/)
 
 ## Quickstart
+
+### Python
 
 [Cut out a bird in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/01_quickstart_and_modes.ipynb) or install Sparrow with Python 3.10 or later on Linux, Windows or macOS.
 
@@ -48,9 +51,20 @@ cutouts = result.crops(
 )
 ```
 
-The [browser demo](https://sparrow.solenvo.com/#inspection) and [Sparrow Offline](offline/README.md) process photos on your device without Python.
+### JavaScript and TypeScript
 
-For mobile apps, [choose a starter](mobile/README.md) or jump straight to [Android and CameraX](android/README.md), [Swift and Core ML](apple/README.md) or [JavaScript](mobile/web/README.md).
+[`@solenvo/sparrow`](https://www.npmjs.com/package/@solenvo/sparrow) runs in the browser. From your app directory, use Node.js 18 or later to install the package and copy the worker, model and WebAssembly runtime into your static assets.
+
+```sh
+npm install @solenvo/sparrow
+npx sparrow-assets public/sparrow
+```
+
+[Cut out objects in your app](mobile/web/README.md#use-typescript-or-a-bundler) · [Try a photo](https://sparrow.solenvo.com/examples/web/) · [Download Sparrow Offline](offline/README.md)
+
+### Android and iOS
+
+[Choose a starter](mobile/README.md) or go straight to [Android and CameraX](android/README.md) or [Swift and Core ML](apple/README.md).
 
 <h2 id="showcase">Tracking and counting</h2>
 
