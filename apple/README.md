@@ -4,11 +4,11 @@ Start with a still photo if you need labels or masks. For live person detection,
 
 ## Your first photo
 
-Download the [Xcode project](https://github.com/Solenvo/sparrow/releases/download/v1.2.0/Sparrow-Xcode.zip) and open `apple/SparrowField.xcodeproj`. Choose the **SparrowPhoto** scheme, pick an iPhone simulator with iOS 16 or later and press **Run**. Tap **Skateboard** in the list. A yellow overlay should follow the board. The photo and model are bundled. This sample needs no camera access or signing on the simulator.
+Download the [Xcode project](https://github.com/Solenvo/sparrow/releases/download/v1.2.1/Sparrow-Xcode.zip) and open `apple/SparrowField.xcodeproj`. Choose the **SparrowPhoto** scheme, pick an iPhone simulator with iOS 16 or later and press **Run**. Tap **Skateboard** in the list. A yellow overlay should follow the board. The photo and model are bundled. This sample needs no camera access or signing on the simulator.
 
 ### Add detection to your app
 
-1. In Xcode choose **File → Add Package Dependencies → Add Local**. Select the project's `apple/` directory and link **SparrowCamera** to your app. For Swift Package Manager, use `https://github.com/Solenvo/sparrow.git` and version **1.2.0**.
+1. In Xcode choose **File → Add Package Dependencies → Add Local**. Select the project's `apple/` directory and link **SparrowCamera** to your app. For Swift Package Manager, use `https://github.com/Solenvo/sparrow.git` and version **1.2.1**.
 2. Drag `apple/PhotoModels/Objects640.mlpackage` and `apple/Resources/scene_skate_raw.jpg` into your app. Enable **Copy items if needed** and check your app's target. Keep the model package intact.
 3. Add this function in a Swift file. Call it with `try await inspectSample()` from a task. Xcode compiles the package to `mlmodelc` during the build.
 
@@ -35,7 +35,7 @@ Find people in a live camera feed with `PersonDetector.detect(_:confidence:)`. P
 
 ## Run on your iPhone (iOS 16 or later)
 
-Download **[Sparrow-Xcode.zip](https://github.com/Solenvo/sparrow/releases/download/v1.2.0/Sparrow-Xcode.zip)** on your Mac. The archive includes the Swift source and eight FP16 Core ML models in `apple/Models`. You can skip the Python export step.
+Download **[Sparrow-Xcode.zip](https://github.com/Solenvo/sparrow/releases/download/v1.2.1/Sparrow-Xcode.zip)** on your Mac. The archive includes the Swift source and eight FP16 Core ML models in `apple/Models`. You can skip the Python export step.
 
 1. Open `apple/SparrowField.xcodeproj` and select **SparrowField** for the camera.
 2. Select your team under **Signing & Capabilities** and set a unique bundle identifier.

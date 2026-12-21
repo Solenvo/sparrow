@@ -129,6 +129,10 @@ Use `--imgsz 416` for the 416 export. The versioned Refined result uses the 1.1.
 
 ---
 
+### Python runtime on NVIDIA GPUs
+
+On the same 5,000 validation images, the 1.2.1 wheel scored 40.35 box AP and 34.85 mask AP using `cuda-triton-graph` in FP16. Use `scorer="runtime"` to measure a deployment. See [runtime accuracy and complete prediction times](runs/README.md#python-predictions) for the other checkpoints and the timing method.
+
 ## 2. Architecture Summary
 
 The compact model uses a multiscale backbone, a feature pyramid and two refinement stages. [Inspect three examples from the released checkpoint](https://sparrow.solenvo.com/docs/architecture/).

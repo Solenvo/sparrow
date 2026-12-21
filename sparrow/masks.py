@@ -148,21 +148,25 @@ def fast_roi_masks(
     input_size: int | tuple[int, int],
     *,
     threshold: float = 0.47,
-) -> list[RoiMask]:
-    """Commuted exact ROI mask decoder producing compact `RoiMask` crops with zero full-frame allocations."""
+    native_boxes: np.ndarray | None = None,
+    return_stats: bool = False,
+) -> list[RoiMask] | tuple[list[RoiMask], torch.Tensor]:
+    """Decode compact crops and optionally return foreground probability sum, total and area."""
     from .data import restore_boxes
 
     orig_w, orig_h = int(original_size[0]), int(original_size[1])
     in_h, in_w = _parse_input_hw(input_size)
     n = int(len(coefficients))
     if n == 0:
-        return []
+        return ([], prototypes.new_zeros((0, 3), dtype=torch.float32)) if return_stats else []
 
     dev = prototypes.device
     ph, pw = int(prototypes.shape[-2]), int(prototypes.shape[-1])
     logits_p = (coefficients.to(device=dev, dtype=torch.float32) @ prototypes.float().flatten(1)).reshape(n, 1, ph, pw)
 
-    nat_boxes = restore_boxes(boxes.detach().cpu().float(), transform, (orig_w, orig_h)).numpy()
+    nat_boxes = native_boxes
+    if nat_boxes is None:
+        nat_boxes = restore_boxes(boxes.detach().cpu().float(), transform, (orig_w, orig_h)).numpy()
     sx, sy, left, top = [float(v) for v in transform]
     gx_all = (left + (torch.arange(orig_w, device=dev, dtype=torch.float32) + 0.5) * sx) * (2.0 / float(in_w)) - 1.0
     gy_all = (top + (torch.arange(orig_h, device=dev, dtype=torch.float32) + 0.5) * sy) * (2.0 / float(in_h)) - 1.0
@@ -181,10 +185,56 @@ def fast_roi_masks(
         roi_specs.append((ix1, iy1, rh, rw, off, off + rw * rh))
 
     if total_area == 0:
-        return [RoiMask(0, 0, np.zeros((0, 0), dtype=bool), (orig_w, orig_h)) for _ in range(n)]
+        empty = [RoiMask(0, 0, np.zeros((0, 0), dtype=bool), (orig_w, orig_h)) for _ in range(n)]
+        return (empty, logits_p.new_zeros((n, 3))) if return_stats else empty
 
     logit_thr = math.log(threshold / max(1e-6, 1.0 - threshold))
     flat_u8 = torch.empty((total_area,), device=dev, dtype=torch.uint8)
+    stats = logits_p.new_zeros((n, 3)) if return_stats else None
+    if not _try_cuda_crops(logits_p, roi_specs, gx_all, gy_all, flat_u8, logit_thr, stats):
+        _torch_crops(logits_p, roi_specs, gx_all, gy_all, flat_u8, logit_thr, stats)
+
+    slab_bool = flat_u8.cpu().numpy().view(bool)
+    out: list[RoiMask] = []
+    for ix1, iy1, rh, rw, off, end in roi_specs:
+        if rh <= 0 or rw <= 0:
+            out.append(RoiMask(0, 0, np.zeros((0, 0), dtype=bool), (orig_w, orig_h)))
+        else:
+            out.append(RoiMask(ix1, iy1, slab_bool[off:end].reshape(rh, rw), (orig_w, orig_h)))
+    return (out, stats) if return_stats else out
+
+
+_unavailable_devices: set[torch.device] = set()
+
+
+def _try_cuda_crops(logits, specs, gx, gy, output, threshold, stats):
+    dev = logits.device
+    if dev.type != "cuda" or torch.version.hip or dev in _unavailable_devices:
+        return False
+    if max(output.numel(), logits.numel()) >= 2**31 or torch.cuda.get_device_capability(dev)[0] < 8:
+        return False
+    try:
+        from ._cuda_image import sample_crops
+
+        sample_crops(logits, specs, gx, gy, output, threshold, stats)
+        return True
+    except Exception:
+        _unavailable_devices.add(dev)
+        return False
+
+
+def _torch_crops(logits_p, roi_specs, gx_all, gy_all, flat_u8, logit_thr, stats):
+    dev = logits_p.device
+    orig_w, orig_h = len(gx_all), len(gy_all)
+
+    def store(i, samples):
+        off, end = roi_specs[i][4:]
+        mask = samples > logit_thr
+        flat_u8[off:end] = mask.reshape(-1)
+        if stats is not None:
+            p = samples.sigmoid()
+            stats[i] = torch.stack(((p * mask).sum(), p.sum(), mask.sum()))
+
     small_ids = [i for i, (_, _, rh, rw, _, _) in enumerate(roi_specs) if 0 < rh <= 224 and 0 < rw <= 224]
     large_ids = [i for i, (_, _, rh, rw, _, _) in enumerate(roi_specs) if rh > 224 or rw > 224]
     if len(small_ids) == 1:
@@ -206,19 +256,12 @@ def fast_roi_masks(
             ),
             dim=-1,
         )
-        sampled_b = (
-            F.grid_sample(
-                logits_p[small_idx_t],
-                grid_b,
-                mode="bilinear",
-                padding_mode="border",
-                align_corners=False,
-            )
-            > logit_thr
-        ).to(torch.uint8)
+        sampled_b = F.grid_sample(
+            logits_p[small_idx_t], grid_b, mode="bilinear", padding_mode="border", align_corners=False
+        )
         for k, i in enumerate(small_ids):
-            _, _, rh, rw, off, end = roi_specs[i]
-            flat_u8[off:end] = sampled_b[k, 0, :rh, :rw].reshape(-1)
+            rh, rw = roi_specs[i][2:4]
+            store(i, sampled_b[k, 0, :rh, :rw])
 
     for i in large_ids:
         ix1, iy1, rh, rw, off, end = roi_specs[i]
@@ -235,13 +278,4 @@ def fast_roi_masks(
             padding_mode="border",
             align_corners=False,
         )
-        flat_u8[off:end] = (sampled.reshape(-1) > logit_thr).to(torch.uint8)
-
-    slab_bool = flat_u8.cpu().numpy().view(bool)
-    out: list[RoiMask] = []
-    for ix1, iy1, rh, rw, off, end in roi_specs:
-        if rh <= 0 or rw <= 0:
-            out.append(RoiMask(0, 0, np.zeros((0, 0), dtype=bool), (orig_w, orig_h)))
-        else:
-            out.append(RoiMask(ix1, iy1, slab_bool[off:end].reshape(rh, rw), (orig_w, orig_h)))
-    return out
+        store(i, sampled)

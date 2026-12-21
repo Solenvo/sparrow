@@ -8,13 +8,13 @@ Sparrow (`pip install -U sparrow-vision`, imported as `import sparrow`) is engin
 
 ## 1. Automatic Backend Waterfall (`backend="auto"`)
 
-When you initialize `Sparrow("sparrow", device="auto", backend="auto")`, `sparrow/backends.py` probes your hardware and activates the fastest verified backend automatically:
+Start with `Sparrow("sparrow")`. The wheel includes the Python code and the sources for the optional native kernels. Sparrow downloads the selected weights on first use and tries compatible backends in order. The first call can take longer while kernels compile.
 
 1. **`cuda-turbo` (`Silicon-Turbo v6.5`)**:
    - **Requirements**: Linux/WSL2, NVIDIA Ampere or newer (`sm_80+`: RTX 30xx, A100, L4, G4, RTX 40xx, H100, RTX 50xx / Blackwell), `nvcc` + `triton` installed, FP16 `640×640`.
-   - **Under the hood**: Halo-cached SMEM depthwise kernels, horizontal head fusion, single-CTA Vernier + Solver, `CUDAGraph` replay, and L2 SRAM weight pinning (`~0.56 ms` `B=1` on `sparrow`).
+   - Sparrow compiles the bundled CUDA source locally and caches the result. The [streaming benchmark](runs/README.md#nvidia-rtx-pro-6000) times a graph with preprocessed input and up to 32 masks at 160 × 160.
 2. **`cuda-triton-graph` / `cuda-graph`**:
-   - **Requirements**: Any CUDA-capable NVIDIA GPU on **Windows or Linux** (including `Tesla T4` `sm_75`, RTX 20xx, or systems without `nvcc`). Replays an algebraically folded FP16 `CUDAGraph` with zero host launch overhead.
+   - A CUDA build of PyTorch on Windows or Linux can replay a graph without `nvcc`. On Ampere and newer GPUs, Sparrow can use Triton for RGB resizing and mask sampling. If those kernels are unavailable, Sparrow uses Pillow and PyTorch.
 3. **`rocm-graph` / `rocm-eager`**:
    - **Requirements**: AMD Radeon / Instinct GPU with PyTorch ROCm (`torch.version.hip`).
 4. **`mps-fast`**:
@@ -26,7 +26,7 @@ When you initialize `Sparrow("sparrow", device="auto", backend="auto")`, `sparro
    - Seamless fallback on systems without a C++ compiler (`onnxruntime` multi-threaded `MLAS` / `OpenVINO` / `DirectML` / `CoreML`) or `ARM64` CPU.
    - **Qualcomm QNN NPU support**: Pass `backend="qnn"` (or run on Windows/Linux ARM64 with `onnxruntime-qnn` installed) to target `QNNExecutionProvider`. Sparrow automatically locates `QnnHtp.dll` on Windows ARM64 when available and falls back safely to `CPUExecutionProvider` if hardware EP initialization fails.
 
-Inspect your active hardware tier anytime:
+Check the installed runtimes and measure a warmed forward pass.
 
 ```bash
 sparrow doctor
@@ -38,7 +38,7 @@ Run one prediction before checking the backend. Some engines compile or choose a
 ```python
 from sparrow import Sparrow
 
-model = Sparrow("sparrow.onnx", device="auto")
+model = Sparrow("sparrow")
 result = model("photo.jpg")[0]
 info = model.info()
 print(info["active_backend"])
@@ -46,7 +46,13 @@ if info["fallback_reason"]:
     print(info["fallback_reason"])
 ```
 
-On a machine with two visible GPUs, `model.to("cuda:1")` opens a new ONNX Runtime session on the second GPU. This requires an accelerator-enabled ONNX Runtime installation. If the provider cannot start, Sparrow reports the fallback and tries the CPU. Call `model.to("cpu")` to switch back.
+For an ONNX export, load `Sparrow("sparrow.onnx")`. On a machine with two visible GPUs, `model.to("cuda:1")` opens a new ONNX Runtime session on the second GPU. This requires an accelerator-enabled ONNX Runtime installation. If the provider cannot start, Sparrow reports the fallback and tries the CPU. Call `model.to("cpu")` to switch back.
+
+### Measuring predictions in an application
+
+Time [a complete Python prediction](runs/README.md#python-predictions) if your application starts with decoded photos. Reading `result.masks.data` also allocates a full image for every mask. Use `result.masks.iter_crops()` if you only need the region around each object.
+
+For ordinary use, keep the default confidence threshold. To inspect low-confidence detections with the native PyTorch or CUDA segmentation model, use `model("photo.jpg", conf=0.001, iou=0.60)[0]`. At `conf <= 0.01`, the standard single-view decoder considers additional classes and ranks boxes and masks separately. This costs more time. The COCO-80 model also applies its box score calibrator. Each mask stays paired with its box. A duplicate mask gets zero mask confidence while the box keeps its own score. `result.masks.conf` returns the mask scores when available and `None` otherwise.
 
 > **What the timer covers.** `model.benchmark()` times `forward_tensor` after warmup. Native CUDA and MPS inputs start on the device. The timer includes any static graph input copy and excludes image preprocessing and later `predict()` steps. See `harness`, `input_device`, `input_dtype` and `input_layout` in the result. The [RTX 4090 mask benchmark](runs/README.md#nvidia-geforce-rtx-4090) uses a separate graph that also decodes masks.
 >

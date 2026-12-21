@@ -277,6 +277,13 @@ class Masks:
             return Masks([self._roi_masks[int(k)] for k in indices], self.orig_shape)
         return Masks(self.data[idx_any], self.orig_shape)
 
+    @property
+    def conf(self) -> np.ndarray | None:
+        """Per-mask confidence when available. Duplicate masks have zero confidence."""
+        if not self._roi_masks or self._roi_masks[0].score is None:
+            return None
+        return np.asarray([m.score for m in self._roi_masks], dtype=np.float32)
+
     def iter_crops(self) -> list[tuple[np.ndarray, int, int]]:
         """Return `(bool_crop, ox, oy)` per instance without allocating dense `[N, H, W]` when ROI-backed."""
         h, w = self.orig_shape

@@ -132,15 +132,6 @@ def decode_raw_output(
             sil_prob = 1.0 - torch.prod(1.0 - scores_all, dim=-1, keepdim=True)
             scores_all = (scores_all ** (1.0 - sil_alpha)) * (sil_prob ** sil_alpha)
 
-        max_s, best_c = scores_all.max(dim=-1)
-        cand_mask = max_s >= min(conf_thres, 0.05)
-        if not bool((max_s >= conf_thres).any()):
-            empty_b = boxes.new_zeros((0, 4))
-            empty_s = boxes.new_zeros((0,))
-            empty_l = torch.zeros((0,), device=boxes.device, dtype=torch.long)
-            batch_results.append((empty_b, empty_s, empty_l, None))
-            continue
-
         # Multi-label candidate expansion for high-recall evaluation when conf_thres <= 0.01, else top-1 fast path
         if conf_thres <= 0.01 and num_classes > 1:
             anch_idx, cls_idx = torch.nonzero(scores_all >= conf_thres, as_tuple=True)
@@ -151,7 +142,8 @@ def decode_raw_output(
             c_boxes = boxes[anch_idx]
             c_coefs = coefs[anch_idx] if coefs is not None else None
         else:
-            anch_idx = torch.nonzero(cand_mask, as_tuple=False).squeeze(-1)
+            max_s, best_c = scores_all.max(dim=-1)
+            anch_idx = torch.nonzero(max_s >= min(conf_thres, 0.05), as_tuple=False).squeeze(-1)
             c_scores = max_s[anch_idx]
             cls_idx = best_c[anch_idx]
             if c_scores.numel() > 1500:
@@ -169,7 +161,7 @@ def decode_raw_output(
         k_cls = cls_idx[keep]
         k_coefs = c_coefs[keep] if c_coefs is not None else None
 
-        # Exact Scorer-v4 s^4 * IoU^4 cluster box voting + s^6 mask-coefficient voting
+        # A vote at confidence 0.001 can weigh as little as 1e-18.
         if len(keep) > 0 and len(c_boxes) > 1:
             same_c = k_cls[:, None] == cls_idx[None, :]
             ix1 = torch.maximum(k_boxes[:, None, 0], c_boxes[None, :, 0])
@@ -182,14 +174,105 @@ def decode_raw_output(
             ious = inter / (area_k + area_c - inter).clamp(min=1e-6)
             bw = torch.where(same_c & (ious >= 0.65), (c_scores[None, :] ** 4) * (ious ** 4), 0.0)
             bw_sum = bw.sum(dim=1, keepdim=True)
-            k_boxes = torch.where(bw_sum > 0.0, (bw @ c_boxes) / bw_sum.clamp(min=1e-9), k_boxes)
+            k_boxes = torch.where(bw_sum > 0.0, (bw @ c_boxes) / bw_sum.clamp(min=1e-30), k_boxes)
             if k_coefs is not None and c_coefs is not None:
                 cw = torch.where(same_c & (ious >= 0.75), c_scores[None, :] ** 6, 0.0)
                 cw_sum = cw.sum(dim=1, keepdim=True)
-                k_coefs = torch.where(cw_sum > 0.0, (cw @ c_coefs) / cw_sum.clamp(min=1e-9), k_coefs)
+                k_coefs = torch.where(cw_sum > 0.0, (cw @ c_coefs) / cw_sum.clamp(min=1e-30), k_coefs)
 
         batch_results.append((k_boxes, k_scores, k_cls, k_coefs))
     return batch_results
+
+
+def _high_recall_masks(
+    raw, transforms, sizes, input_hw, conf, iou, max_det, return_mask_scores=False, *, calibrate_boxes=False
+):
+    """Rank the same compact instances for low-threshold prediction and validation.
+
+    Unlike the reference evaluator, the prediction API needs each mask to stay
+    aligned with its own box, class and score after duplicate suppression.
+    """
+    from .coco_eval import InferenceModel, scorer_settings
+    from .results import Masks
+    from .selection import (
+        calibrate_coco80_box_scores_numpy,
+        greedy_mask_nms_np,
+        nms_vote_torch,
+        roi_masks_tight_bboxes_and_areas,
+        silhouette_scores,
+    )
+
+    settings = scorer_settings("v4")
+    budget = max(settings["pre_nms_topk"], max_det)
+    rows, coefficients, prototypes = InferenceModel.select(raw, budget, iou)
+    results = []
+    for i, (transform, size) in enumerate(zip(transforms, sizes)):
+        pool = rows[i].float()
+        clipped = restore_boxes(pool[:, :4], transform, size)
+        valid = (pool[:, 4] >= conf) & (clipped[:, 2] > clipped[:, 0]) & (clipped[:, 3] > clipped[:, 1])
+        indices = torch.where(valid)[0]
+        if not len(indices):
+            empty = np.empty(0, np.float32)
+            result = (np.empty((0, 4), np.float32), empty, np.empty(0, np.int64))
+            results.append((*result, np.empty((0, size[1], size[0]), bool), empty) if return_mask_scores else (*result, []))
+            continue
+        pool = pool[indices]
+        kept, boxes, coefs, scores = nms_vote_torch(
+            pool[:, :4], pool[:, 4], pool[:, 5], coefficients[i, indices],
+            iou, max_det + settings["pre_mask_nms_extra"],
+            settings["vote_iou"], settings["vote_power"],
+            vote_iou_power=settings["vote_iou_power"], cluster_prior_alpha=settings["cluster_prior_alpha"],
+            coef_vote_iou=settings["coef_vote_iou"], coef_vote_power=settings["coef_vote_power"], return_scores=True,
+        )
+        classes = pool[kept, 5].long()
+        scores, overlap = silhouette_scores(
+            boxes, scores, classes, coefs, prototypes[i], input_hw,
+            settings["silhouette_bayes_alpha"], settings["silhouette_bayes_iou"],
+        )
+        native = restore_boxes(boxes, transform, size).cpu().numpy()
+        crops, stats = fast_roi_masks(
+            coefs, prototypes[i], boxes, transform, size, input_hw,
+            threshold=settings["direct_logit_thresh"], native_boxes=native, return_stats=True,
+        )
+        inside, total, area = stats.unbind(1)
+        denom = area + settings["jaccard_fn_beta"] * (total - inside).clamp(min=0.0)
+        quality = (inside / denom.clamp(min=1.0)).pow(settings["maskness_power"])
+        mask_scores = (scores * quality).cpu().numpy()
+        labels = classes.cpu().numpy()
+        scores_np = scores.cpu().numpy()
+        # A weak or duplicate silhouette should not displace a good detection.
+        # Keep a single set of rows and suppress only the duplicate mask scores.
+        keep = np.argsort(-scores_np, kind="stable")[:max_det]
+        if calibrate_boxes:
+            xyxy, areas = roi_masks_tight_bboxes_and_areas([crops[j] for j in keep])
+            scores_np[keep] = calibrate_coco80_box_scores_numpy(
+                native[keep], scores_np[keep], labels[keep], xyxy, areas, mask_scores[keep], labels[keep], size
+            )
+        keep = keep[scores_np[keep] >= conf]
+        keep = keep[np.argsort(-scores_np[keep], kind="stable")]
+        unique = greedy_mask_nms_np(
+            mask_scores[keep], labels[keep], overlap.cpu().numpy()[np.ix_(keep, keep)],
+            settings["jaccard_mask_nms"], max_det,
+        )
+        duplicate = np.ones(len(keep), dtype=bool)
+        duplicate[unique] = False
+        mask_scores[keep[duplicate]] = 0.0
+        result = (native[keep], scores_np[keep], labels[keep])
+        crops = [crops[j] for j in keep]
+        if return_mask_scores:
+            results.append((*result, Masks(crops, (size[1], size[0])).data, mask_scores[keep]))
+        else:
+            for crop, score in zip(crops, mask_scores[keep]):
+                crop.score = float(score)
+            results.append((*result, crops))
+    return results
+
+
+def _use_high_recall_masks(raw, conf, iou, want_masks, sil_alpha):
+    return (
+        want_masks and conf <= 0.01 and 0 < iou < 1 and sil_alpha == 0.0
+        and "one" in raw and raw["one"].get("coefficients") is not None and raw.get("prototypes") is not None
+    )
 
 
 class AdaptiveInferenceEngine:
@@ -208,6 +291,7 @@ class AdaptiveInferenceEngine:
         self.requested_backend = backend.strip().lower()
         self.fp16 = bool(fp16 and self.device.type in ("cuda", "mps"))
         self.default_size = int(default_size)
+        self._calibrate_boxes = False
 
         # 1. Produce clean algebraically folded Deployed model on CPU first (100% MPS/ROCm/CUDA safe)
         if not hasattr(source_model, "_deploy_inv_std"):
@@ -225,6 +309,9 @@ class AdaptiveInferenceEngine:
             else 0
         )
         self._cuda_cc_maj = cc_maj
+        self._cuda_resize = HAS_TRITON and cc_maj >= 8 and self.requested_backend in (
+            "auto", "cuda-triton-graph", "cuda-turbo", "turbo"
+        )
         use_triton_fast = (
             self.device.type != "cuda"
             or (HAS_TRITON and cc_maj >= 8 and self.requested_backend not in ("cuda-graph", "pytorch", "eager"))
@@ -816,6 +903,11 @@ class AdaptiveInferenceEngine:
 
             x_t = torch.from_numpy(x_1chw) if isinstance(x_1chw, np.ndarray) else x_1chw
             raw = self.forward_tensor(x_t, allow_graph=True, _clone_static=False)
+            if _use_high_recall_masks(raw, conf, iou, want_masks, sil_alpha):
+                return _high_recall_masks(
+                    raw, [transform], [orig_wh], (in_h, in_w), conf, iou, max_det, return_mask_scores,
+                    calibrate_boxes=self._calibrate_boxes,
+                )[0]
             decoded = decode_raw_output(raw, conf_thres=conf, iou_thres=iou, max_det=max_det, sil_alpha=sil_alpha)[0]
             boxes_lb, scores_t, labels_t, coefs_t = decoded
 
@@ -827,7 +919,9 @@ class AdaptiveInferenceEngine:
                 return (eb, es, el, em, es) if return_mask_scores else (eb, es, el, em)
 
             masks_out: Any = None
-            mask_scores_np = scores_t.detach().cpu().numpy().astype(np.float32)
+            nat_boxes = restore_boxes(boxes_lb.detach().cpu(), transform, orig_wh).numpy()
+            box_scores_np = scores_t.detach().cpu().numpy()
+            mask_scores_np = box_scores_np
             if want_masks and coefs_t is not None and "prototypes" in raw and raw["prototypes"] is not None:
                 protos = raw["prototypes"][0]
                 if return_mask_scores:
@@ -856,10 +950,9 @@ class AdaptiveInferenceEngine:
                         orig_wh,
                         (in_h, in_w),
                         threshold=0.47,
+                        native_boxes=nat_boxes,
                     )
 
-            nat_boxes = restore_boxes(boxes_lb.detach().cpu(), transform, orig_wh).numpy().astype(np.float32)
-            box_scores_np = scores_t.detach().cpu().numpy().astype(np.float32)
             labels_np = labels_t.detach().cpu().numpy().astype(np.int64)
             if return_mask_scores:
                 return nat_boxes, box_scores_np, labels_np, masks_out, mask_scores_np
@@ -905,6 +998,10 @@ class AdaptiveInferenceEngine:
                     pad_t = pad_t.contiguous(memory_format=torch.channels_last)
                 x_t = torch.cat((x_t, pad_t), dim=0)
             raw = self.forward_tensor(x_t, allow_graph=True, _clone_static=False)
+            if _use_high_recall_masks(raw, conf, iou, want_masks, sil_alpha):
+                return _high_recall_masks(
+                    raw, transforms, orig_whs, (in_h, in_w), conf, iou, max_det, calibrate_boxes=self._calibrate_boxes
+                )
             decs = decode_raw_output(raw, conf_thres=conf, iou_thres=iou, max_det=max_det, sil_alpha=sil_alpha)[:b]
             protos_b = raw.get("prototypes") if isinstance(raw, dict) else None
 

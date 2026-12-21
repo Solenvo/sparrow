@@ -254,13 +254,25 @@ def infer_pil_advanced(
     static_hw = getattr(engine, "_static_hw", None)
     if static_hw is not None:
         imgsz = (int(static_hw[0]), int(static_hw[1]))
-    rgb = pil_img.convert("RGB")
+    rgb = pil_img if pil_img.mode == "RGB" else pil_img.convert("RGB")
     orig_w, orig_h = rgb.size
     mode_key = mode.strip().lower()
 
     if mode_key in ("standard", "single", "fast"):
-        canvas, tfm = letterbox(rgb, imgsz)
-        x_1chw = image_tensor(canvas)[None]
+        prepared = None
+        if getattr(engine, "_cuda_resize", False):
+            try:
+                from ._cuda_image import prepare_rgb
+
+                prepared = prepare_rgb(rgb, imgsz, engine.device)
+            except Exception:
+                # An optional kernel can be unavailable even on a Triton-capable installation.
+                engine._cuda_resize = False
+        if prepared is None:
+            canvas, tfm = letterbox(rgb, imgsz)
+            x_1chw = image_tensor(canvas)[None]
+        else:
+            x_1chw, tfm = prepared
         return engine.infer_single_letterboxed(
             x_1chw, tuple(float(v) for v in tfm), (orig_w, orig_h),
             conf=conf, iou=iou, max_det=max_det, want_masks=want_masks,
@@ -934,7 +946,6 @@ def _evaluate_reference_scorer_loop(
     quiet: bool,
 ) -> tuple[dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]], list[dict[str, Any]], list[dict[str, Any]], str]:
     """Run exact `coco_eval.py` (`Scorer-v1..v4`) post-processing for reproducible public `.val()`."""
-    from torchvision.ops import box_iou
     from .coco_eval import InferenceModel, scorer_settings
     from .masks import direct_original_masks, original_masks
     from .selection import (
@@ -943,7 +954,7 @@ def _evaluate_reference_scorer_loop(
         greedy_mask_nms_np,
         nms_indices,
         nms_vote_torch,
-        proto_silhouette_iou_torch,
+        silhouette_scores,
     )
 
     ref_model, ref_dev, ref_amp = engine.get_reference_eval_model()
@@ -1072,17 +1083,10 @@ def _evaluate_reference_scorer_loop(
 
             miou80: torch.Tensor | None = None
             if use_sil and sel_coef is not None and proto_b is not None and cur_boxes.shape[0] > 1:
-                miou80 = proto_silhouette_iou_torch(sel_coef, proto_b[bi], cur_boxes, in_hw[1])
-                if silhouette_bayes_alpha > 0.0:
-                    kiou = box_iou(cur_boxes, cur_boxes)
-                    same_sil = (
-                        (cur_cls[:, None] != cur_cls[None, :])
-                        & (cur_scores[None, :] > cur_scores[:, None])
-                        & (kiou >= silhouette_bayes_iou)
-                        & (miou80 >= silhouette_bayes_iou)
-                    )
-                    dom_p = (cur_scores[None, :] * same_sil.float()).amax(dim=1)
-                    cur_scores = cur_scores * (1.0 - silhouette_bayes_alpha * dom_p).clamp(min=0.05)
+                cur_scores, miou80 = silhouette_scores(
+                    cur_boxes, cur_scores, cur_cls, sel_coef, proto_b[bi], in_hw,
+                    silhouette_bayes_alpha, silhouette_bayes_iou,
+                )
 
             cur_nat = restore_boxes(cur_boxes, tfm, orig_wh)
             box_scores_t = cur_scores

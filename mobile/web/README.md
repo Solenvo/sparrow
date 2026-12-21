@@ -1,6 +1,6 @@
 # Sparrow in a mobile browser
 
-Extract [Sparrow-Web.zip](https://github.com/Solenvo/sparrow/releases/download/v1.2.0/Sparrow-Web.zip) and run the command below inside the folder. From a source checkout, run `python mobile/build.py` first and serve `build/mobile/web`. The worker loads the model and ONNX Runtime from the same directory on the first request.
+Extract [Sparrow-Web.zip](https://github.com/Solenvo/sparrow/releases/download/v1.2.1/Sparrow-Web.zip) and run the command below inside the folder. From a source checkout, run `python mobile/build.py` first and serve `build/mobile/web`. The worker loads the model and ONNX Runtime from the same directory on the first request.
 
 ```sh
 python -m http.server 8080 --bind 127.0.0.1
@@ -13,7 +13,7 @@ Open [the example](http://127.0.0.1:8080/) in a browser with WebAssembly SIMD an
 Install the package from the release. Run the second command from the root of your application to copy the worker, model and runtime into your static folder. Use Node.js 18 or later for this step.
 
 ```sh
-npm install https://github.com/Solenvo/sparrow/releases/download/v1.2.0/solenvo-sparrow-1.2.0.tgz
+npm install https://github.com/Solenvo/sparrow/releases/download/v1.2.1/solenvo-sparrow-1.2.1.tgz
 npx sparrow-assets public/sparrow
 ```
 

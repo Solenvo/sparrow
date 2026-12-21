@@ -17,6 +17,36 @@ from sparrow.onnx_runtime import nms_and_decode_onnx_numpy
 from sparrow.video import FastFramePreprocessor, compute_letterbox_shape
 
 
+@pytest.mark.skipif(not torch.cuda.is_available() or torch.version.hip is not None, reason="NVIDIA GPU required")
+def test_cuda_image_kernels_match_pillow_and_grid_sample():
+    pytest.importorskip("triton")
+    if torch.cuda.get_device_capability()[0] < 8:
+        pytest.skip("CUDA resize requires compute capability 8 or later")
+    from sparrow._cuda_image import prepare_rgb, sample_crops
+    from sparrow.data import image_tensor, letterbox
+    from sparrow.masks import _torch_crops
+
+    rng = np.random.default_rng(42)
+    for hw in [(185, 301), (31, 17)]:
+        photo = Image.fromarray(rng.integers(0, 256, (*hw, 3), dtype=np.uint8))
+        canvas, expected = letterbox(photo, (96, 128))
+        actual, transform = prepare_rgb(photo, (96, 128), torch.device("cuda"))
+        np.testing.assert_array_equal(transform, expected)
+        assert torch.equal(actual[0].cpu(), image_tensor(canvas))
+
+    logits = torch.from_numpy(rng.standard_normal((3, 1, 24, 32), dtype=np.float32)).cuda()
+    specs = [(0, 0, 47, 21, 0, 987), (4, 3, 3, 3, 987, 996), (1, 0, 0, 0, 996, 996)]
+    axis = torch.linspace(-1.1, 1.1, 47, device="cuda")
+    a = torch.empty(996, dtype=torch.uint8, device="cuda")
+    b = torch.empty_like(a)
+    s = torch.zeros(3, 3, device="cuda")
+    t = torch.zeros_like(s)
+    _torch_crops(logits, specs, axis, axis, a, -0.12, s)
+    sample_crops(logits, specs, axis, axis, b, -0.12, t)
+    assert torch.equal(a, b)
+    torch.testing.assert_close(s, t)
+
+
 @pytest.fixture(scope="module")
 def late_scoring_model():
     """A one-class head with an initial logit of -4 and a final logit of +2."""

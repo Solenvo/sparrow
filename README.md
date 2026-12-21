@@ -23,7 +23,7 @@
 
 **Sparrow is a 2.72M-parameter model for object detection and instance segmentation.** It recognizes 80 categories, gives each object its own mask and tracks it through video. Code and weights use the [Apache 2.0 license](LICENSE).
 
-Sparrow scores **34.86 mask AP** and **40.37 box AP** on [COCO val2017](#cross-domain). Against YOLO26n-seg with NMS, that’s a **0.54-point lead on masks** and a virtual tie on boxes.
+With the reference PyTorch evaluator, Sparrow scores **34.86 mask AP** and **40.37 box AP** on [COCO val2017](#cross-domain). Against YOLO26n-seg with NMS, that’s a **0.54-point lead on masks** and a virtual tie on boxes.
 
 [Quickstart](#quickstart) · [Tracking](#showcase) · [Models](#models) · [Training](#workflows) · [Architecture](#architecture) · [Benchmarks](#cross-domain) · [Speed](#speed-matrix) · [Guides](#guides) · [What’s new](https://sparrow.solenvo.com/docs/whats-new/)
 
@@ -145,13 +145,13 @@ Start with **sparrow** for real-time use. Choose **sparrow-l** for higher accura
 | [sparrow-l](https://github.com/Solenvo/sparrow/releases/latest/download/sparrow-l.pt) | From scratch | 13.67 | 56.4 | **39.82** | **45.92** |
 | [sparrow-scratch](https://github.com/Solenvo/sparrow/releases/latest/download/sparrow-scratch.pt) | From scratch | 2.79 | 12.1 | 32.73 | 38.32 |
 
-COCO val2017 at 640 × 640. We used PyTorch v5 for `sparrow` and v4 for the other two. The [training recipe](reproduce/README.md) includes the original 16.39M teacher.
+COCO val2017 at 640 × 640. We used PyTorch v5 for `sparrow` and v4 for the other two. See [accuracy in the Python package](runs/README.md#python-predictions) for the same weights on CUDA. The [training recipe](reproduce/README.md) includes the original 16.39M teacher.
 
 <p align="center">
   <img src="assets/showcase_grid.jpg" alt="Sparrow and Sparrow-L segment highway traffic, pedestrians, a skateboarder and a bird in flight." width="100%" />
 </p>
 
-[Choose an ONNX file](DEPLOYMENT.md#run-without-pytorch) · [What’s new in 1.2](.github/releases/v1.2.0.md) · [All release files](https://github.com/Solenvo/sparrow/releases/latest) · [Checkpoint checksums](weights/SHA256SUMS.txt)
+[Choose an ONNX file](DEPLOYMENT.md#run-without-pytorch) · [What’s new in 1.2.1](.github/releases/v1.2.1.md) · [All release files](https://github.com/Solenvo/sparrow/releases/latest) · [Checkpoint checksums](weights/SHA256SUMS.txt)
 
 <details>
 <summary>Load a model from Hugging Face</summary>
@@ -264,7 +264,7 @@ AP<sub>50–95</sub> averages precision over ten overlap thresholds. At 50% over
   </a>
 </p>
 
-Sparrow scored higher on mask AP in **52 of 80 categories** against YOLO26n-seg with NMS. [Explore the categories](https://sparrow.solenvo.com/#categories) · [Verify in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/05_explore_coco.ipynb) · [Download CSV](https://raw.githubusercontent.com/Solenvo/sparrow/v1.2.0/runs/coco-category-scores.csv)
+Sparrow scored higher on mask AP in **52 of 80 categories** against YOLO26n-seg with NMS. [Explore the categories](https://sparrow.solenvo.com/#categories) · [Verify in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/05_explore_coco.ipynb) · [Download CSV](https://raw.githubusercontent.com/Solenvo/sparrow/v1.2.1/runs/coco-category-scores.csv)
 
 We used val2017 to [select the checkpoint from 24 candidates](runs/sparrow-next-s2-max-ceiling-apache/official_sparrow_s2_apache_champion.selection.json).
 
@@ -275,6 +275,7 @@ We used val2017 to [select the checkpoint from 24 candidates](runs/sparrow-next-
 | :--- | :--- | ---: | ---: | ---: |
 | PyTorch | v5 default | 1 | 34.86 | 40.37 |
 | PyTorch | v4 reference | 1 | 34.86 | 40.25 |
+| CUDA FP16 | Triton graph · 1.2.1 | 1 | 34.85 | 40.35 |
 | ONNX | Refined 640 · 1.1.0 download | 1 | 34.53 | 40.11 |
 | ONNX | Dense 640 · 1.1.0 download | 1 | 27.82 | 33.67 |
 | ONNX | Dense 640 · 1.2.0 | 1 | 28.62 | 33.86 |
@@ -335,7 +336,9 @@ We timed each image from decoded RGB pixels to full-resolution masks. The table 
 
 ### GPU · NVIDIA GeForce RTX 4090
 
-**Sparrow Stream64 took 0.550 ms per image, 2.25× as fast as YOLO26n-seg with a 32-result head.** Both CUDA graphs start with the same 640 × 640 image on the GPU and return detections and up to 32 binary masks at 160 × 160.
+**From a photo to a Python result.** On 64 COCO photos, a warmed `model(image)` call took **2.71 ms** at the median with version 1.2.1, down from 4.69 ms in 1.2.0. Reading the full-size mask arrays as well took 2.86 ms in total. Both wheels used the same weights, decoded RGB inputs and FP16 Triton graph. [Timing method, p95 and runtime accuracy](runs/README.md#python-predictions)
+
+**CUDA graph timing.** Both models start with the same 640 × 640 image on the GPU and return detections and up to 32 binary masks at 160 × 160. In a separate full-resolution evaluation, Stream64 scored 34.35 mask AP and Exact512 scored 34.86. The graph timer excludes image preparation and transfer of the results to the CPU.
 
 | Model | FP16 graph, batch 1 | p10 <sup>(ms)</sup> | Median <sup>(ms)</sup> | p90 <sup>(ms)</sup> |
 | :--- | :--- | ---: | ---: | ---: |

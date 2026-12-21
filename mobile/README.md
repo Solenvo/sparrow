@@ -33,17 +33,17 @@ We ran the 1.1 Android app at 416 × 416 on the GPU with Android 16 and confiden
 
 ## Try a prepared example
 
-Choose one ZIP from the [Sparrow 1.2 release](https://github.com/Solenvo/sparrow/releases/tag/v1.2.0). Each includes the models it needs.
+Choose one ZIP from the [Sparrow 1.2.1 release](https://github.com/Solenvo/sparrow/releases/tag/v1.2.1). Each includes the models it needs.
 
-- **[Sparrow-Android.zip](https://github.com/Solenvo/sparrow/releases/download/v1.2.0/Sparrow-Android.zip)**. Open the folder in Android Studio and run **app**. Tap the skateboard to see its mask. Choose `onnxDebug` for detailed photos or `acceleratedDebug` for automatic GPU selection on 64-bit Android 8+. See [integration instructions](../android/README.md).
-- **[Sparrow-Xcode.zip](https://github.com/Solenvo/sparrow/releases/download/v1.2.0/Sparrow-Xcode.zip)**. Run **SparrowPhoto** in the simulator for cutouts. For live person detection, choose **SparrowField**, select your team and bundle identifier and run on your phone. See [measurements on iPhone 16 Pro](https://sparrow.solenvo.com/docs/iphone/).
-- **[Sparrow-Web.zip](https://github.com/Solenvo/sparrow/releases/download/v1.2.0/Sparrow-Web.zip)**. Serve the contents as static files. Import `Sparrow` from `sparrow.js`. For a hosted example, [try a photo](https://sparrow.solenvo.com/#inspection).
+- **[Sparrow-Android.zip](https://github.com/Solenvo/sparrow/releases/download/v1.2.1/Sparrow-Android.zip)**. Open the folder in Android Studio and run **app**. Tap the skateboard to see its mask. Choose `onnxDebug` for detailed photos or `acceleratedDebug` for automatic GPU selection on 64-bit Android 8+. See [integration instructions](../android/README.md).
+- **[Sparrow-Xcode.zip](https://github.com/Solenvo/sparrow/releases/download/v1.2.1/Sparrow-Xcode.zip)**. Run **SparrowPhoto** in the simulator for cutouts. For live person detection, choose **SparrowField**, select your team and bundle identifier and run on your phone. See [measurements on iPhone 16 Pro](https://sparrow.solenvo.com/docs/iphone/).
+- **[Sparrow-Web.zip](https://github.com/Solenvo/sparrow/releases/download/v1.2.1/Sparrow-Web.zip)**. Serve the contents as static files. Import `Sparrow` from `sparrow.js`. For a hosted example, [try a photo](https://sparrow.solenvo.com/#inspection).
 
 Initialize the detector once, keep inference off the UI thread and avoid queuing frames. Check the preview crop, orientation and mirroring before drawing boxes. Use a physical phone for timing. Desktop and emulator results cannot predict sustained speed on a handset.
 
 ## Add Sparrow to an existing app
 
-Follow the [Kotlin](../android/README.md#add-sparrow-to-your-app), [Swift](../apple/README.md#add-detection-to-your-app) or [TypeScript](web/README.md#use-typescript-or-a-bundler) guide. For a smaller download, use the [Swift photo kit](https://github.com/Solenvo/sparrow/releases/download/v1.2.0/Swift-Objects640.zip) with its [short example](Photo.md).
+Follow the [Kotlin](../android/README.md#add-sparrow-to-your-app), [Swift](../apple/README.md#add-detection-to-your-app) or [TypeScript](web/README.md#use-typescript-or-a-bundler) guide. For a smaller download, use the [Swift photo kit](https://github.com/Solenvo/sparrow/releases/download/v1.2.1/Swift-Objects640.zip) with its [short example](Photo.md).
 
 ## Build the local archives
 
@@ -63,7 +63,7 @@ For a release, use the [standard ONNX export](../DEPLOYMENT.md#run-without-pytor
 ```sh
 (cd android && ./gradlew :core:publishReleasePublicationToStarterRepository :camera:publishReleasePublicationToStarterRepository :accelerated:publishReleasePublicationToStarterRepository)
 python mobile/build.py --android --xcode /path/to/Sparrow-Field-Xcode.zip \
-  --photo-onnx build/onnx/sparrow.onnx --maven-version 1.2.0 --npm --individual
+  --photo-onnx build/onnx/sparrow.onnx --maven-version 1.2.1 --npm --individual
 (cd build/mobile && sha256sum -c MOBILE-SHA256SUMS.txt)
 ```
 

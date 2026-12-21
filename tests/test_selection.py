@@ -6,6 +6,63 @@ from torchvision.ops import batched_nms
 from sparrow.selection import nms_indices, nms_vote, nms_vote_torch
 
 
+def test_high_recall_keeps_instance_rows_aligned_and_skips_padding():
+    from sparrow.backends import _high_recall_masks
+    from sparrow.results import Masks
+
+    raw = {
+        "one": {
+            "boxes": torch.tensor([[[0., 0., 12., 3.], [1., 5., 8., 10.], [1., 5., 8., 10.], [9., 5., 15., 11.]]]),
+            "logits": torch.tensor([[[9., -20.], [4., -20.], [3., -20.], [-20., 2.]]]),
+            "coefficients": torch.ones(1, 4, 1),
+        },
+        "prototypes": torch.ones(1, 1, 4, 4),
+    }
+    args = (raw, [(1., 1., 0., 4.)], [(16, 8)], (16, 16), 0.001, 0.60, 2)
+    boxes, scores, classes, crops = _high_recall_masks(*args)[0]
+    np.testing.assert_allclose(boxes, [[1, 1, 8, 6], [9, 1, 15, 7]])
+    assert classes.tolist() == [0, 1]
+    b, s, c, masks, quality = _high_recall_masks(*args, return_mask_scores=True)[0]
+    for left, right in zip((b, s, c, masks), (boxes, scores, classes, [m.to_full() for m in crops])):
+        np.testing.assert_array_equal(left, right)
+    assert masks.sum(axis=(1, 2)).tolist() == [35, 36]
+    np.testing.assert_allclose(quality, scores * torch.sigmoid(torch.tensor(1.)).item() ** 1.15, rtol=1e-5)
+    np.testing.assert_array_equal(Masks(crops, (8, 16))[[1, 0]].conf, quality[::-1])
+    raw["one"]["logits"].fill_(-20.)
+    assert _high_recall_masks(*args, return_mask_scores=True)[0][3].shape == (0, 8, 16)
+
+
+def test_duplicate_silhouettes_do_not_suppress_distinct_boxes():
+    from sparrow.backends import _high_recall_masks
+
+    proto = torch.full((1, 1, 4, 4), -2.)
+    proto[..., 1:3] = 2.
+    raw = {
+        "one": {
+            "boxes": torch.tensor([[[0., 0., 12., 16.], [4., 0., 16., 16.]]]),
+            "logits": torch.tensor([[[4.], [2.]]]),
+            "coefficients": torch.ones(1, 2, 1),
+        },
+        "prototypes": proto,
+    }
+    boxes, scores, _, masks, quality = _high_recall_masks(
+        raw, [(1., 1., 0., 0.)], [(16, 16)], (16, 16), 0.001, 0.60, 2, return_mask_scores=True
+    )[0]
+    np.testing.assert_allclose(boxes, raw["one"]["boxes"][0])
+    np.testing.assert_array_equal(masks[0], masks[1])
+    assert scores[0] > scores[1] > 0 and quality[0] > quality[1] == 0
+
+
+def test_low_score_single_vote_does_not_shrink_coefficients():
+    from sparrow.backends import decode_raw_output
+
+    raw = {"boxes": torch.tensor([[[0., 0., 4., 4.], [6., 6., 9., 9.]]]),
+           "logits": torch.full((1, 2, 1), -5.), "coefficients": torch.ones(1, 2, 1)}
+    boxes, _, _, coefficients = decode_raw_output(raw, conf_thres=0.001)[0]
+    torch.testing.assert_close(boxes, raw["boxes"][0])
+    torch.testing.assert_close(coefficients, raw["coefficients"][0])
+
+
 def test_rectangular_mask_vote_and_decode_use_input_height():
     from sparrow.cpu_masks import decode_roi_masks
     from sparrow.selection import proto_silhouette_iou_torch

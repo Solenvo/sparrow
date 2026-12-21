@@ -58,7 +58,11 @@ from .workflows import autolabel_folder
 
 def _exif_rgb(im: Image.Image) -> Image.Image:
     """Apply smartphone EXIF orientation transpose if present before converting to RGB."""
-    return orient_image(im).convert("RGB")
+    oriented = orient_image(im)
+    # exif_transpose already owns a copy, including for an upright RGB photo.
+    if oriented.mode == "RGB" and oriented is not im:
+        return oriented
+    return oriented.convert("RGB")
 
 
 def _save_image_outputs(
@@ -240,6 +244,7 @@ class Sparrow:
                 backend=self.backend_pref,
                 fp16=self.fp16,
             )
+            self._engine._calibrate_boxes = list(self.names.values()) == COCO80_NAMES
         return self._engine
 
     def to(self, device: str | torch.device) -> "Sparrow":

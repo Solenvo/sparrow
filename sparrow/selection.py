@@ -117,30 +117,32 @@ def nms_vote_torch(boxes, scores, classes, coefficients=None, iou_threshold=.6, 
         return (keep, kept_boxes, kept_coefficients, kept_scores) if return_scores else (keep, kept_boxes, kept_coefficients)
     iou_mat = box_iou(kept_boxes, boxes)
     same_cls = classes[keep][:, None] == classes[None, :]
-    scores_d = scores.double()
+    # Metal has no float64 tensors. Float32 still represents 0.001 ** 6.
+    vote_dtype = torch.float32 if scores.device.type == "mps" else torch.float64
+    vote_scores = scores.to(vote_dtype)
     if vote_iou is not None:
-        base_weight = ((iou_mat >= vote_iou) & same_cls).double() * scores_d.pow(vote_power)[None, :]
+        base_weight = ((iou_mat >= vote_iou) & same_cls).to(vote_dtype) * vote_scores.pow(vote_power)[None, :]
         if cluster_prior_alpha > 0.0:
             w_max = base_weight.amax(dim=1, keepdim=True).clamp(min=1e-12)
             n_eff = (base_weight.sum(1, keepdim=True) / w_max).squeeze(1).float()
             kept_scores = (kept_scores * (1.0 + cluster_prior_alpha * ((n_eff - 1.0).clamp(0.0, 4.0) / 4.0))).clamp(max=0.999)
         weight = (
-            base_weight * iou_mat.double().clamp(min=1e-6).pow(vote_iou_power)
+            base_weight * iou_mat.to(vote_dtype).clamp(min=1e-6).pow(vote_iou_power)
             if vote_iou_power > 0.0
             else base_weight
         )
         total = weight.sum(1, keepdim=True)
         voted = total > 0
-        kept_boxes = torch.where(voted, ((weight @ boxes.double()) / total.clamp(min=1e-30)).float(), kept_boxes)
+        kept_boxes = torch.where(voted, ((weight @ boxes.to(vote_dtype)) / total.clamp(min=1e-30)).float(), kept_boxes)
     if kept_coefficients is not None and c_iou is not None:
         if c_iou == vote_iou and c_pow == vote_power and vote_iou_power == 0.0:
             c_weight, c_total, c_voted = weight, total, voted
         else:
-            c_weight = ((iou_mat >= c_iou) & same_cls).double() * scores_d.pow(c_pow)[None, :]
+            c_weight = ((iou_mat >= c_iou) & same_cls).to(vote_dtype) * vote_scores.pow(c_pow)[None, :]
             c_total = c_weight.sum(1, keepdim=True)
             c_voted = c_total > 0
         kept_coefficients = torch.where(
-            c_voted, ((c_weight @ coefficients.double()) / c_total.clamp(min=1e-30)).float(), kept_coefficients
+            c_voted, ((c_weight @ coefficients.to(vote_dtype)) / c_total.clamp(min=1e-30)).float(), kept_coefficients
         )
     return (keep, kept_boxes, kept_coefficients, kept_scores) if return_scores else (keep, kept_boxes, kept_coefficients)
 
@@ -170,6 +172,23 @@ def proto_silhouette_iou_torch(coefficients, prototypes, boxes, input_size: int 
     areas = m.sum(dim=1)
     union = (areas[:, None] + areas[None, :] - inter).clamp(min=1e-6)
     return inter / union
+
+
+def silhouette_scores(boxes, scores, classes, coefficients, prototypes, input_hw, alpha, threshold):
+    """Reduce competing class scores only when both the box and silhouette agree."""
+    from torchvision.ops import box_iou
+
+    overlaps = proto_silhouette_iou_torch(coefficients, prototypes, boxes, input_hw)
+    if alpha > 0.0:
+        rivals = (
+            (classes[:, None] != classes[None, :])
+            & (scores[None, :] > scores[:, None])
+            & (box_iou(boxes, boxes) >= threshold)
+            & (overlaps >= threshold)
+        )
+        strongest = (scores[None, :] * rivals.float()).amax(dim=1)
+        scores = scores * (1.0 - alpha * strongest).clamp(min=0.05)
+    return scores, overlaps
 
 
 def greedy_mask_nms_np(scores: np.ndarray, classes: np.ndarray, miou: np.ndarray, iou_threshold: float, max_detections: int = 100) -> np.ndarray:

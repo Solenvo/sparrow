@@ -91,16 +91,21 @@ except ImportError:
     mask_utils = _FallbackMaskUtils()  # type: ignore[assignment]
 
 
-def letterbox(image, size):
+def letterbox_geometry(image_size, size):
     dst_h, dst_w = (int(size), int(size)) if isinstance(size, int) else (int(size[0]), int(size[1]))
-    width, height = image.size
+    width, height = image_size
     ratio = min(dst_w / width, dst_h / height)
     new_w, new_h = max(1, round(width * ratio)), max(1, round(height * ratio))
     left, top = (dst_w - new_w) // 2, (dst_h - new_h) // 2
-    canvas = Image.new("RGB", (dst_w, dst_h), (114, 114, 114))
-    canvas.paste(image.resize((new_w, new_h), Image.Resampling.BILINEAR), (left, top))
     # Separate ratios account for integer resize rounding on non-square images.
     transform = np.array([new_w / width, new_h / height, left, top], dtype=np.float32)
+    return (dst_w, dst_h), (new_w, new_h), (left, top), transform
+
+
+def letterbox(image, size):
+    dest, resized, offset, transform = letterbox_geometry(image.size, size)
+    canvas = Image.new("RGB", dest, (114, 114, 114))
+    canvas.paste(image.resize(resized, Image.Resampling.BILINEAR), offset)
     return canvas, transform
 
 

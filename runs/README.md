@@ -58,6 +58,41 @@ print("Higher mask AP", sum(sparrow[k] > yolo[k] for k in sparrow), "of 80")
 
 We timed one image at a time. Lower latency is better. Each section specifies which parts of the pipeline the timer covers.
 
+### Python predictions
+
+**What does a developer wait for?** The timer starts with a decoded RGB Pillow image. It includes resizing, transfer to the GPU, inference, detection selection and masks returned to the CPU. Sparrow stores each mask as a crop. Reading `result.masks.data` puts every mask on a full-size canvas. The second row includes that allocation.
+
+| RTX 4090 · FP16 · 640 × 640 | 1.2.0 median | 1.2.0 p95 | 1.2.1 median | 1.2.1 p95 |
+| :--- | ---: | ---: | ---: | ---: |
+| 64 COCO photos · `model(image)[0]` | 4.69 ms | 6.69 ms | 2.71 ms | 3.87 ms |
+| Same photos · including `result.masks.data` | 5.16 ms | 7.35 ms | 2.86 ms | 4.37 ms |
+| One 1,600 × 1,067 photo · `model(image)[0]` | 11.06 ms | 14.09 ms | 5.11 ms | 6.85 ms |
+
+These are local measurements of two installed wheels with the same `sparrow.pt` weights and `cuda-triton-graph` backend. We used PyTorch 2.9.0+cu128, Pillow 12.3.0, batch one and the default 0.38 confidence threshold. We synchronized CUDA before and after each call. The timer excludes disk access, JPEG decoding, model loading and warmup.
+
+We varied the order of the wheels across three runs. Each run covered ten passes over the [same 64 photos](rtx4090_cuda_validation.json) and 100 calls on the larger photo used by [Models That Run](https://modelsthatrun.dev/models/sparrow/). The table pools the individual calls. Each wheel returned 726 masks per pass and 17 on the larger photo. Boxes, scores, classes and binary masks matched across the two wheels on those inputs.
+
+**Accuracy through the Python runtime.** We tested both wheels locally on the same 5,000 COCO val2017 images as the reference table. We followed the [Python adapter](https://github.com/modelsthatrun/runner/blob/4a12c7272ee4c6493e9323e1ec11a228a9e4d8b9/models/sparrow/adapter.py) with one square 640 view, confidence 0.001, NMS IoU 0.60 and up to 100 detections. We scored native-resolution masks and boxes separately with COCOeval.
+
+| Checkpoint | CUDA backend | Mask AP | Box AP |
+| :--- | :--- | ---: | ---: |
+| Sparrow · 1.2.0 | `cuda-triton-graph` | 34.66 | 40.27 |
+| Sparrow · 1.2.1 | `cuda-triton-graph` | 34.85 | 40.35 |
+| Sparrow · 1.2.1 | `cuda-turbo` | 34.85 | 40.36 |
+| Sparrow Scratch · 1.2.1 | `cuda-triton-graph` | 32.69 | 38.43 |
+| Sparrow L · 1.2.1 | `cuda-triton-graph` | 39.82 | 46.00 |
+
+**Why 40.36 and 40.37?** We repeated the run with the same FP16 `cuda-turbo` model and the v5 reference decoder. It scored 40.37085 box AP and 34.86103 mask AP. The prediction API scored 40.35970 and 34.84936. The reference decoder can select two independent lists of boxes and masks. The API keeps a mask attached to each box, with a separate confidence score for each. The model weights were identical.
+
+**Memory.** Sparrow 1.2.1 samples each mask inside its box on the GPU. On the 1,600 × 1,067 photo, returning 100 full-size masks at confidence 0.001 took peak PyTorch GPU allocations from 2,583 MiB to 102 MiB. At the default threshold, the same photo returned 17 masks and peak allocations rose from 90 to 98 MiB because resizing now runs on the GPU. These figures exclude CPU arrays, the CUDA context and unused memory held by the allocator.
+
+**Reproduce the measurements.** Install the wheel you want to test in a clean environment with CUDA PyTorch. From the repository root, use the validation images from [COCO preparation](../reproduce/README.md) or replace `--coco data/coco-cache/val2017` with `--photos photo.jpg`. Add `--dense` to include full-size arrays. COCO evaluation also requires `pycocotools`.
+
+```bash
+python reproduce/benchmark_predict.py --device cuda --backend cuda-triton-graph --coco data/coco-cache/val2017
+sparrow val --model sparrow --device cuda --backend cuda-triton-graph --data data/coco-full/dataset.yaml --protocol coco --scorer runtime
+```
+
 ### Intel Core i9-13900K
 
 Native C++ AVX2, from decoded RGB pixels to full-resolution masks. Timings use confidence 0.25. We measured COCO AP separately at 0.001. The 256-mode decoder refines more candidates before producing the final masks.

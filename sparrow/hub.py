@@ -154,7 +154,7 @@ HISTORICAL_MODEL_ALIASES: dict[str, str] = {
     "official_sparrow_large_apache_champion.pt": "sparrow-l1-historical",
 }
 
-DEFAULT_GITHUB_RELEASE_BASE = "https://github.com/Solenvo/sparrow/releases/download/v1.2.0"
+DEFAULT_GITHUB_RELEASE_BASE = "https://github.com/Solenvo/sparrow/releases/download/v1.2.1"
 DEFAULT_HF_RESOLVE_BASE = "https://huggingface.co/Solenvo/sparrow/resolve/main"
 
 

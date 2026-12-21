@@ -27,19 +27,24 @@ class InferenceModel(torch.nn.Module):
 
     def forward(self, images: torch.Tensor):
         output = self.model(images)
+        nms_iou = float(getattr(getattr(self.model, "config", None), "nms_iou", 0.0) or 0.0)
+        return self.select(output, self.max_detections, nms_iou)
+
+    @staticmethod
+    def select(output, max_detections: int, nms_iou: float):
+        """Shortlist dense predictions from either an eager model or a deployed graph."""
         result = output["one"]
         logits = result["logits"]
-        nms_iou = float(getattr(getattr(self.model, "config", None), "nms_iou", 0.0) or 0.0)
         k_cls = min(2, logits.shape[-1]) if nms_iou > 0.0 else 1
         if k_cls == 1:
             flat_logits, flat_labels = logits.max(dim=-1)
-            sel_logits, indices = flat_logits.topk(min(self.max_detections, flat_logits.shape[1]), dim=1)
+            sel_logits, indices = flat_logits.topk(min(max_detections, flat_logits.shape[1]), dim=1)
             labels = flat_labels.gather(1, indices)
         else:
             top_logits, top_labels = logits.topk(k_cls, dim=-1)
             flat_logits = top_logits.flatten(1)
             flat_labels = top_labels.flatten(1)
-            sel_logits, flat_indices = flat_logits.topk(min(self.max_detections, flat_logits.shape[1]), dim=1)
+            sel_logits, flat_indices = flat_logits.topk(min(max_detections, flat_logits.shape[1]), dim=1)
             indices = flat_indices.div(k_cls, rounding_mode="floor")
             labels = flat_labels.gather(1, flat_indices)
         scores = sel_logits.sigmoid()
@@ -48,7 +53,7 @@ class InferenceModel(torch.nn.Module):
         detections = torch.cat((boxes, scores[..., None], labels[..., None]), dim=-1)
         if "prototypes" in output:
             coefficients = result["coefficients"].gather(
-                1, indices[..., None].expand(-1, -1, self.model.config.mask_dim)
+                1, indices[..., None].expand(-1, -1, result["coefficients"].shape[-1])
             )
             return detections, coefficients, output["prototypes"]
         return detections

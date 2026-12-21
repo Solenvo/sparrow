@@ -1,7 +1,7 @@
 apply plugin: 'maven-publish'
 
 group = 'com.solenvo.sparrow'
-version = providers.gradleProperty('sparrowVersion').getOrElse('1.2.0')
+version = providers.gradleProperty('sparrowVersion').getOrElse('1.2.1')
 
 android.publishing.singleVariant('release') {
     withSourcesJar()

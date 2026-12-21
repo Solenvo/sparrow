@@ -33,6 +33,7 @@ class RoiMask:
     y: int
     mask: np.ndarray
     original_size: tuple
+    score: float | None = None
 
     @property
     def crop(self) -> np.ndarray:
