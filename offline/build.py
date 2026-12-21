@@ -10,15 +10,9 @@ from pathlib import Path
 import re
 import zipfile
 
-from compat import compatible_model
+from compat import compatible_model, load_runtime
 
 SOURCE = Path(__file__).resolve().parent
-# Browser distribution of onnxruntime-web@1.22.0, MIT.
-RUNTIME = {
-    "ort.webgpu.min.js": "4dec2f5e74de2ec0f496d39ef55ec23762e8c6ca58cb958e691c9f2350a7b1c8",
-    "ort-wasm-simd-threaded.jsep.mjs": "1cbcba8f2c769c1eecbab66a1b1e55ef11704515bf4306373e3db3c37cf6dcd8",
-    "ort-wasm-simd-threaded.jsep.wasm": "b45970d0632383a057c27ca5b660b216f8e00c17cf8db9f6207b5e4abc839368",
-}
 
 
 def sha(data):
@@ -47,12 +41,7 @@ def build(root, ort_dist, out):
     docs = root / "docs"
     media = docs / "media"
     site = (docs / "index.html").read_text(encoding="utf-8")
-    runtime = {}
-    for filename, digest in RUNTIME.items():
-        data = (ort_dist / filename).read_bytes()
-        if sha(data) != digest:
-            raise ValueError(f"{filename} does not match onnxruntime-web 1.22.0")
-        runtime[filename] = data
+    runtime = load_runtime(ort_dist)
 
     def region(begin, end):
         start = site.index(begin)

@@ -52,8 +52,10 @@
         scene.alt = "Your photo";
       }
       await scene.decode();
-      const {image, objects} = await model.detect(scene);
-      status.textContent = objects.length ? "Select an object to inspect its cutout." : "No objects detected at 45% confidence.";
+      const {image, objects, backend} = await model.detect(scene);
+      const device = backend === "webgpu" ? "WebGPU" : "CPU";
+      const message = objects.length ? "Select an object to see its cutout." : "No objects detected at 45% confidence.";
+      status.textContent = device + " · " + message;
       objects.forEach((obj, index) => {
         const button = document.createElement("button");
         button.textContent = obj.name + " " + Math.round(100 * obj.score) + "%";

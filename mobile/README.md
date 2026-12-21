@@ -33,21 +33,30 @@ We ran the 1.1 Android app at 416 × 416 on the GPU with Android 16 and confiden
 
 ## Try a prepared example
 
-Choose one ZIP from the [Sparrow 1.2.1 release](https://github.com/Solenvo/sparrow/releases/tag/v1.2.1). Each includes the models it needs.
+Choose one ZIP from the [Sparrow 1.2.2 release](https://github.com/Solenvo/sparrow/releases/tag/v1.2.2). Each includes the models it needs.
 
-- **[Sparrow-Android.zip](https://github.com/Solenvo/sparrow/releases/download/v1.2.1/Sparrow-Android.zip)**. Open the folder in Android Studio and run **app**. Tap the skateboard to see its mask. Choose `onnxDebug` for detailed photos or `acceleratedDebug` for automatic GPU selection on 64-bit Android 8+. See [integration instructions](../android/README.md).
-- **[Sparrow-Xcode.zip](https://github.com/Solenvo/sparrow/releases/download/v1.2.1/Sparrow-Xcode.zip)**. Run **SparrowPhoto** in the simulator for cutouts. For live person detection, choose **SparrowField**, select your team and bundle identifier and run on your phone. See [measurements on iPhone 16 Pro](https://sparrow.solenvo.com/docs/iphone/).
-- **[Sparrow-Web.zip](https://github.com/Solenvo/sparrow/releases/download/v1.2.1/Sparrow-Web.zip)**. Serve the contents as static files. Import `Sparrow` from `sparrow.js`. For a hosted example, [try a photo](https://sparrow.solenvo.com/#inspection).
+- **[Sparrow-Android.zip](https://github.com/Solenvo/sparrow/releases/download/v1.2.2/Sparrow-Android.zip)**. Open the folder in Android Studio and run **app**. Tap the skateboard to see its mask. Choose `onnxDebug` for detailed photos or `acceleratedDebug` for automatic GPU selection on 64-bit Android 8+. See [integration instructions](../android/README.md).
+- **[Sparrow-Xcode.zip](https://github.com/Solenvo/sparrow/releases/download/v1.2.2/Sparrow-Xcode.zip)**. Run **SparrowPhoto** in the simulator for cutouts. For live person detection, choose **SparrowField**, select your team and bundle identifier and run on your phone. See [measurements on iPhone 16 Pro](https://sparrow.solenvo.com/docs/iphone/).
+- **[Sparrow-Web.zip](https://github.com/Solenvo/sparrow/releases/latest/download/Sparrow-Web.zip)**. Serve the contents as static files or [install Sparrow from npm](web/README.md#use-typescript-or-a-bundler). [Try a photo](https://sparrow.solenvo.com/examples/web/).
 
 Initialize the detector once, keep inference off the UI thread and avoid queuing frames. Check the preview crop, orientation and mirroring before drawing boxes. Use a physical phone for timing. Desktop and emulator results cannot predict sustained speed on a handset.
 
 ## Add Sparrow to an existing app
 
-Follow the [Kotlin](../android/README.md#add-sparrow-to-your-app), [Swift](../apple/README.md#add-detection-to-your-app) or [TypeScript](web/README.md#use-typescript-or-a-bundler) guide. For a smaller download, use the [Swift photo kit](https://github.com/Solenvo/sparrow/releases/download/v1.2.1/Swift-Objects640.zip) with its [short example](Photo.md).
+Follow the [Kotlin](../android/README.md#add-sparrow-to-your-app), [Swift](../apple/README.md#add-detection-to-your-app) or [TypeScript](web/README.md#use-typescript-or-a-bundler) guide. For a smaller download, use the [Swift photo kit](https://github.com/Solenvo/sparrow/releases/download/v1.2.2/Swift-Objects640.zip) with its [short example](Photo.md).
 
 ## Build the local archives
 
-From the repository root, `python mobile/build.py` prepares the browser example under `build/mobile/web`. It reuses the site's model, runtime, preprocessing and mask decoder. To check a phone-sized viewport and the PNG download, install Playwright and its Chromium browser, then run `python mobile/verify_web.py build/mobile/web`.
+From the repository root, `python mobile/build.py` builds the CPU example in `build/mobile/web` using only the files in the checkout. For WebGPU with automatic CPU fallback, use the same runtime as [Sparrow Offline](../offline/README.md).
+
+```sh
+python -m pip install onnx==1.21.0
+mkdir -p build/runtime
+(cd build/runtime && npm pack onnxruntime-web@1.22.0 --ignore-scripts --silent && tar -xzf onnxruntime-web-1.22.0.tgz package/dist)
+python mobile/build.py --ort-dist build/runtime/package/dist --npm
+```
+
+`--npm` looks for this runtime in `build/runtime/package/dist` by default. To check a phone-sized viewport and the PNG download, install Playwright and its Chromium browser, then run `python mobile/verify_web.py build/mobile/web`.
 
 To include Android, [prepare the models and native libraries](../android/README.md#build-from-a-source-checkout) first. Use JDK 17 and Android SDK 35. On Windows run the equivalent Gradle commands with `gradlew.bat`.
 
@@ -63,7 +72,7 @@ For a release, use the [standard ONNX export](../DEPLOYMENT.md#run-without-pytor
 ```sh
 (cd android && ./gradlew :core:publishReleasePublicationToStarterRepository :camera:publishReleasePublicationToStarterRepository :accelerated:publishReleasePublicationToStarterRepository)
 python mobile/build.py --android --xcode /path/to/Sparrow-Field-Xcode.zip \
-  --photo-onnx build/onnx/sparrow.onnx --maven-version 1.2.1 --npm --individual
+  --photo-onnx build/onnx/sparrow.onnx --maven-version 1.2.2 --npm --individual
 (cd build/mobile && sha256sum -c MOBILE-SHA256SUMS.txt)
 ```
 

@@ -46,10 +46,11 @@ def verify(url, example, browser):
         const model = new Sparrow(), source = document.querySelector('#scene');
         const req = model.detect(source, {confidence: 1});
         const busy = await model.detect(source).then(() => false, () => true);
-        const empty = (await req).objects.length === 0;
+        const prediction = await req;
+        const empty = prediction.objects.length === 0;
         model.close();
         const closed = await model.detect(source).then(() => false, () => true);
-        return busy && empty && closed;
+        return busy && empty && closed && ["webgpu", "wasm"].includes(prediction.backend);
     }""")
     assert check and not errors and not external, (errors, external)
 

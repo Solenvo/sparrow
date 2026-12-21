@@ -10,6 +10,7 @@ import re
 import stat
 import subprocess
 import shutil
+import sys
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,7 +32,7 @@ def archive(out: Path, name: str, files: dict[str, bytes]):
     return target
 
 
-def web(out: Path):
+def web(out: Path, ort_dist: Path | None = None):
     # Share the site decoder, preprocessing and names with Sparrow Offline.
     docs = ROOT / "docs"
     site = (docs / "index.html").read_text(encoding="utf-8")
@@ -52,7 +53,8 @@ def web(out: Path):
         + prepare
         + "return {inputArr, geom: {workW, workH, nw, nh, left, top}};\n}\n"
     )
-    files = {n: (WEB / n).read_bytes() for n in ("index.html", "assets.mjs", "worker.js", "sparrow.js", "sparrow.d.ts", "package.json", "README.md")}
+    sources = ("index.html", "assets.mjs", "worker.js", "sparrow.js", "sparrow.d.ts", "package.json", "README.md")
+    files = {n: (WEB / n).read_bytes() for n in sources}
     files.update({"preprocess.js": preprocess.encode(), "decoder.js": decoder.encode()})
     for target, source in (
         ("skate.jpg", "scene_skate_raw.jpg"),
@@ -60,8 +62,38 @@ def web(out: Path):
         ("sparrow_web.onnx", "sparrow_web.onnx"),
     ):
         files[target] = (docs / "media" / source).read_bytes()
-    for name in ("ort.wasm.min.js", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm", "LICENSE"):
-        files[f"ort/{name}"] = (docs / "vendor" / "ort" / name).read_bytes()
+    ort = docs / "vendor" / "ort"
+    if ort_dist is not None:
+        # Ship one graph and runtime for both backends. The standalone app
+        # already checks the pooling, binding-count and MatMul constraints.
+        sys.path.insert(0, str(ROOT))
+        try:
+            from offline.compat import compatible_model, load_runtime
+        finally:
+            sys.path.pop(0)
+        runtime = load_runtime(ort_dist)
+        files["sparrow_web.onnx"], _, _ = compatible_model(files["sparrow_web.onnx"])
+        script = "ort.webgpu.min.js"
+    else:
+        # Keep the no-download CPU example buildable with the standard library.
+        script = "ort.wasm.min.js"
+        names = (script, "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm")
+        runtime = {name: (ort / name).read_bytes() for name in names}
+    runtime["LICENSE"] = (ort / "LICENSE").read_bytes()
+    assets = {f"ort/{key}": data for key, data in runtime.items()}
+    files.update(assets)
+    package = json.loads(files["package.json"])
+    if ort_dist is None:
+        package["private"] = True
+        package["files"] = [p for p in package["files"] if not p.startswith("ort/")] + list(assets)
+        files["package.json"] = json.dumps(package, indent=2).encode()
+    if {p for p in package["files"] if p.startswith("ort/")} != set(assets):
+        raise ValueError("The browser package must include exactly the runtime files used by the worker.")
+    header = (
+        f'const webGPUEnabled = {json.dumps(ort_dist is not None)};\n'
+        f'importScripts("./ort/{script}", "./decoder.js");\n'
+    )
+    files["worker.js"] = header.encode() + files["worker.js"]
     yield archive(out, "Sparrow-Web", files)
     files.update({name: (ROOT / name).read_bytes() for name in ("LICENSE", "NOTICE")})
     folder = out / "web"
@@ -277,14 +309,19 @@ def main():
     )
     parser.add_argument("--maven-version", help="Bundle a version published to android/build/repository")
     parser.add_argument("--photo-onnx", type=Path, help="Bundle the standard Refined 640 model for Android photos")
-    parser.add_argument("--npm", action="store_true", help="Also make the installable browser package")
+    parser.add_argument("--ort-dist", type=Path, help="Enable WebGPU using onnxruntime-web@1.22.0/dist")
+    parser.add_argument("--npm", action="store_true", help="Build the installable browser package with WebGPU")
     args = parser.parse_args()
     if args.photo_onnx and not args.android:
         parser.error("--photo-onnx requires --android")
     if args.maven_version and not args.android:
         parser.error("--maven-version requires --android")
+    if args.npm and args.ort_dist is None:
+        args.ort_dist = ROOT / "build/runtime/package/dist"
+    if args.ort_dist is not None and not args.ort_dist.is_dir():
+        parser.error("Pass --ort-dist pointing to onnxruntime-web@1.22.0/dist (see mobile/README.md)")
     args.out.mkdir(parents=True, exist_ok=True)
-    paths = list(web(args.out))
+    paths = list(web(args.out, args.ort_dist))
     if args.npm:
         paths.append(npm(args.out))
     if args.android:

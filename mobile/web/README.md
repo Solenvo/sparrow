@@ -1,6 +1,6 @@
 # Sparrow in the browser
 
-[Try a photo](https://sparrow.solenvo.com/examples/web/) or add Sparrow to your app. Photos stay in the browser. Detection uses WebAssembly SIMD on a single CPU thread in a Web Worker.
+[Try a photo](https://sparrow.solenvo.com/examples/web/) or add Sparrow to your app. Sparrow detects objects and cuts them out in a Web Worker. Photos stay in the browser. The package includes the model, WebGPU support and a WebAssembly fallback.
 
 ## Use TypeScript or a bundler
 
@@ -22,7 +22,8 @@ photo.src = "/photo.jpg";
 
 try {
   await photo.decode();
-  const { image, objects } = await model.detect(photo);
+  const { image, objects, backend } = await model.detect(photo);
+  console.log(backend, objects.length);
   for (const object of objects) {
     document.body.append(cutout(image, object));
   }
@@ -33,9 +34,15 @@ try {
 
 If you serve your assets under a different path, adjust both URLs. The copy command leaves existing files intact. When upgrading, use a fresh directory if the files have changed and update `workerURL` to match.
 
+## Choose a backend
+
+By default, Sparrow tries hardware WebGPU on HTTPS or localhost. If it’s unavailable, Sparrow uses the CPU. If the GPU fails during a prediction, Sparrow retries the same frame once on the CPU and stays there for the rest of the session.
+
+Each prediction reports `backend` as `"webgpu"` or `"wasm"`. To use the CPU from the start, pass `backend: "wasm"` alongside `workerURL`. For a GPU-only test, pass `backend: "webgpu"`. In that mode, `detect()` rejects if WebGPU fails. The first GPU prediction can take longer while the browser compiles shaders.
+
 ## Run the standalone example
 
-Extract [Sparrow-Web.zip](https://github.com/Solenvo/sparrow/releases/download/v1.2.1/Sparrow-Web.zip) and run the command below inside the folder. From a source checkout, run `python mobile/build.py` first and serve `build/mobile/web`.
+Extract [Sparrow-Web.zip](https://github.com/Solenvo/sparrow/releases/latest/download/Sparrow-Web.zip) and run the command below inside the folder. You can also [build the example from source](https://github.com/Solenvo/sparrow/blob/main/mobile/README.md#build-the-local-archives).
 
 ```sh
 python -m http.server 8080 --bind 127.0.0.1
@@ -69,7 +76,7 @@ For plain HTML without a bundler, copy the extracted contents of `Sparrow-Web.zi
 
 ## Working with images and video
 
-For either setup, serve `.mjs` as JavaScript and `.wasm` as `application/wasm`. Use a same-origin image or one with CORS enabled.
+For either setup, use a browser with Web Workers and WebAssembly SIMD. Serve `.mjs` as JavaScript and `.wasm` as `application/wasm`. Use a same-origin image or one with CORS enabled.
 
 Pass a loaded image, canvas, image bitmap or video element to `detect()`. For video, reuse the client between frames and wait for one result before asking for the next. Call `model.close()` when you finish to stop the worker and reject any pending request.
 

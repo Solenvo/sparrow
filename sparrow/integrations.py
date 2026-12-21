@@ -167,6 +167,8 @@ def create_sahi_detection_model(
     try:
         from sahi.models.base import DetectionModel  # type: ignore
         from sahi.prediction import ObjectPrediction  # type: ignore
+        from sahi.utils.compatibility import fix_full_shape_list, fix_shift_amount_list
+        from sahi.utils.cv import get_coco_segmentation_from_bool_mask
     except ImportError as exc:
         raise ImportError(
             "SAHI adapter requires `sahi` (`pip install sahi`). Tip: Sparrow also includes built-in zero-dependency "
@@ -195,42 +197,35 @@ def create_sahi_detection_model(
             shift_amount_list: list[list[int]] | None = None,
             full_shape_list: list[list[int]] | None = None,
         ) -> None:
-            shift_list = shift_amount_list or [[0, 0]]
-            if shift_list and isinstance(shift_list[0], int):
-                shift_list = [shift_list]  # type: ignore[list-item]
-            full_list = full_shape_list
-            if full_list and isinstance(full_list[0], int):
-                full_list = [full_list]  # type: ignore[list-item]
-
+            shifts = fix_shift_amount_list(shift_amount_list)
+            shapes = fix_full_shape_list(full_shape_list)
             all_preds: list[list[Any]] = []
             for idx, res in enumerate(self._original_predictions):
-                sx, sy = shift_list[idx] if idx < len(shift_list) else (0, 0)
-                fh, fw = (
-                    (int(full_list[idx][0]), int(full_list[idx][1]))
-                    if (full_list and idx < len(full_list) and full_list[idx] is not None)
-                    else res.orig_shape
-                )
-                dense_m = res.masks.data if (res.masks is not None and len(res.masks) == len(res.boxes)) else None
+                sx, sy = shifts[idx] if idx < len(shifts) else (0, 0)
+                shape = shapes[idx] if shapes and idx < len(shapes) else None
+                fh, fw = shape or (res.orig_shape[0] + sy, res.orig_shape[1] + sx)
+                crops = res.masks.iter_crops() if res.masks is not None and len(res.masks) == len(res.boxes) else []
                 frame_objs = []
                 for i in range(len(res.boxes)):
-                    x1, y1, x2, y2 = [float(v) for v in res.boxes.xyxy[i]]
                     cid = int(res.boxes.cls[i])
                     cname = res.names.get(cid, f"class_{cid}")
-                    bool_mask = None
-                    if dense_m is not None:
-                        bool_mask = np.zeros((fh, fw), dtype=bool)
-                        mh, mw = dense_m[i].shape
-                        y_end = min(fh, int(sy) + mh)
-                        x_end = min(fw, int(sx) + mw)
-                        if y_end > int(sy) and x_end > int(sx):
-                            bool_mask[int(sy) : y_end, int(sx) : x_end] = dense_m[i, : y_end - int(sy), : x_end - int(sx)]
+                    # Polygons live in tile coordinates. SAHI adds the tile offset
+                    # when it merges predictions, including disconnected regions.
+                    segmentation = None
+                    if crops:
+                        crop, ox, oy = crops[i]
+                        polygons = get_coco_segmentation_from_bool_mask(crop) if crop.size else []
+                        if polygons:
+                            segmentation = [
+                                (np.asarray(p).reshape(-1, 2) + (ox, oy)).ravel().tolist() for p in polygons
+                            ]
                     frame_objs.append(
                         ObjectPrediction(
-                            bbox=[int(round(x1)), int(round(y1)), int(round(x2)), int(round(y2))],
+                            bbox=res.boxes.xyxy[i].tolist(),
                             category_id=cid,
                             category_name=cname,
                             score=float(res.boxes.conf[i]),
-                            bool_mask=bool_mask,
+                            segmentation=segmentation,
                             shift_amount=[int(sx), int(sy)],
                             full_shape=[int(fh), int(fw)],
                         )

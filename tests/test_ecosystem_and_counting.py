@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import threading
 import types
+from unittest.mock import Mock
 import urllib.request
 
 import numpy as np
@@ -17,7 +18,7 @@ import pytest
 
 from sparrow import LineCounter, PolygonZone, Sparrow
 from sparrow.evaluator import infer_pil_advanced
-from sparrow.integrations import parse_roboflow_spec
+from sparrow.integrations import create_sahi_detection_model, parse_roboflow_spec
 from sparrow.masks import RoiMask
 from sparrow.results import Boxes, Masks, PredictionResult, filter_raw_detections
 from sparrow.server import make_stdlib_http_server
@@ -55,6 +56,27 @@ def _synthetic_prediction(h: int = 200, w: int = 300) -> PredictionResult:
         orig_img=Image.fromarray(orig_rgb),
         speed={"preprocess_ms": 0.5, "inference_ms": 2.0, "postprocess_ms": 0.3, "total_ms": 2.8, "backend": "test"},
     )
+
+
+def test_sahi_tile_offset_applied_once() -> None:
+    pytest.importorskip("sahi")
+    result = _synthetic_prediction()
+    model = Mock(spec=Sparrow, names=result.names)
+    model.predict.return_value = [result]
+    for masks in (True, False):
+        if not masks:
+            result.masks = None
+        adapter = create_sahi_detection_model(model, masks=masks)
+        adapter.perform_inference(np.asarray(result.orig_img))
+        adapter.convert_original_predictions(shift_amount=[101, 37], full_shape=[280, 480])
+        first = adapter.object_prediction_list[0].get_shifted_object_prediction()
+        assert first.bbox.to_xyxy() == [151, 77, 231, 157]
+        if masks:
+            expected = np.zeros((280, 480), dtype=bool)
+            expected[77:157, 151:231] = True
+            np.testing.assert_array_equal(first.mask.bool_mask, expected)
+        else:
+            assert first.mask is None
 
 
 def test_yolo_ergonomics_crops_anonymize_and_hub_exports(tmp_path: Path) -> None:

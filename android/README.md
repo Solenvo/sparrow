@@ -23,8 +23,8 @@ The 1.2 Android Studio project includes two ONNX models. In **onnxDebug**, the a
 
 For a first result, use the same skatepark photo and Refined 640 model as the sample. This path runs on the CPU on Android 7 or later. Use JDK 17 and compile SDK 35.
 
-1. Extract the [Android Maven ZIP](https://github.com/Solenvo/sparrow/releases/download/v1.2.1/Sparrow-Android-Maven-1.2.1.zip) beside `settings.gradle.kts`. You should see `repository/com/`.
-2. Copy [sparrow.onnx](https://github.com/Solenvo/sparrow/releases/download/v1.2.1/sparrow.onnx) and the [skatepark photo](https://raw.githubusercontent.com/Solenvo/sparrow/v1.2.1/docs/media/scene_skate_raw.jpg) into `app/src/main/assets/`. Name the photo `skate.jpg`.
+1. Extract the [Android Maven ZIP](https://github.com/Solenvo/sparrow/releases/download/v1.2.2/Sparrow-Android-Maven-1.2.2.zip) beside `settings.gradle.kts`. You should see `repository/com/`.
+2. Copy [sparrow.onnx](https://github.com/Solenvo/sparrow/releases/download/v1.2.2/sparrow.onnx) and the [skatepark photo](https://raw.githubusercontent.com/Solenvo/sparrow/v1.2.2/docs/media/scene_skate_raw.jpg) into `app/src/main/assets/`. Name the photo `skate.jpg`.
 3. Inside `dependencyResolutionManagement.repositories` in `settings.gradle.kts`, keep `google()` and `mavenCentral()` and add the following.
 
 ```kotlin
@@ -38,7 +38,7 @@ Add the following to `app/build.gradle.kts` and sync Gradle.
 
 ```kotlin
 android { androidResources { noCompress += "onnx" } }
-dependencies { implementation("com.solenvo.sparrow:camera:1.2.1") }
+dependencies { implementation("com.solenvo.sparrow:camera:1.2.2") }
 ```
 
 Run this once from your activity, after `super.onCreate`. Put the imports at the top of the file.
@@ -62,7 +62,7 @@ Thread {
 
 Filter Logcat for `Sparrow`. Look for `person` and `skateboard`. A detection includes its box and an optional soft mask. For video, reuse a single session on one worker and close it when the stream ends.
 
-For automatic GPU selection, use `com.solenvo.sparrow:accelerated:1.2.1`, set `noCompress += "sp"` and follow the device requirements below. This library includes the model. The two sections below also show how to integrate using local AARs. Choose either Maven or AARs to avoid duplicate classes.
+For automatic GPU selection, use `com.solenvo.sparrow:accelerated:1.2.2`, set `noCompress += "sp"` and follow the device requirements below. This library includes the model. The two sections below also show how to integrate using local AARs. Choose either Maven or AARs to avoid duplicate classes.
 
 ## GPU and CPU with LiteRT
 

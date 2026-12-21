@@ -1,13 +1,18 @@
 import {prepare} from "./preprocess.js";
 
-/** One CPU worker per client. Keep it alive across photos, then call close(). */
+/** Keep the worker alive across photos, then call close(). */
 export class Sparrow {
   #worker;
   #pending;
   #workerURL;
+  #backend;
 
-  constructor({workerURL = new URL("./worker.js", import.meta.url)} = {}) {
+  constructor({workerURL = new URL("./worker.js", import.meta.url), backend = "auto"} = {}) {
+    if (!["auto", "webgpu", "wasm"].includes(backend)) {
+      throw new RangeError('Choose "auto", "webgpu" or "wasm" for backend.');
+    }
     this.#workerURL = workerURL;
+    this.#backend = backend;
   }
   #closed = false;
 
@@ -27,22 +32,58 @@ export class Sparrow {
       image.width = Math.max(1, Math.round(w * scale));
       image.height = Math.max(1, Math.round(h * scale));
       image.getContext("2d").drawImage(source, 0, 0, image.width, image.height);
+      this.#pending = {image, confidence, resolve, reject};
+      this.#run();
+    });
+  }
+
+  #run() {
+    try {
+      const {image, confidence} = this.#pending;
       const {inputArr, geom} = prepare(image);
       if (!this.#worker) {
-        this.#worker = new Worker(this.#workerURL);
-        this.#worker.onmessage = ({data}) => {
+        const worker = new Worker(this.#workerURL);
+        this.#worker = worker;
+        worker.onmessage = ({data}) => {
+          if (this.#worker !== worker) return;
+          if (data.error) {
+            this.#fail(data.error, data.backend === "webgpu");
+            return;
+          }
+          // Workers shipped in 1.2.1 only support WebAssembly.
+          if (!data.backend && this.#backend === "webgpu") {
+            this.#stop("Update your Sparrow worker and model files with sparrow-assets.");
+            return;
+          }
           const pending = this.#pending;
           this.#pending = null;
-          if (!pending) return;
-          if (data.error) pending.reject(new Error(data.error));
-          else pending.resolve({image: pending.image, objects: data.objects});
+          pending.resolve({image: pending.image, objects: data.objects, backend: data.backend ?? "wasm"});
         };
-        this.#worker.onerror = () => this.#stop("Could not run Sparrow. Check the worker and runtime files.");
-        this.#worker.onmessageerror = () => this.#stop("Unreadable result from the worker.");
+        worker.onerror = event => {
+          event.preventDefault();
+          if (this.#worker === worker) this.#fail("Could not run Sparrow. Check the worker and runtime files.", true);
+        };
+        worker.onmessageerror = () => {
+          if (this.#worker === worker) this.#stop("Unreadable result from the worker.");
+        };
       }
-      this.#worker.postMessage({inputArr, geom, confidence}, [inputArr.buffer]);
-      this.#pending = {image, resolve, reject};
-    });
+      this.#worker.postMessage({inputArr, geom, confidence, backend: this.#backend}, [inputArr.buffer]);
+    } catch (error) {
+      this.#stop(error.message || String(error));
+    }
+  }
+
+  #fail(message, retry) {
+    if (!retry || this.#backend !== "auto") {
+      this.#stop(message);
+      return;
+    }
+    // Discard the failed GPU session. Retry the original snapshot once, even
+    // if the caller's video or canvas has since advanced to another frame.
+    this.#worker.terminate();
+    this.#worker = null;
+    this.#backend = "wasm";
+    if (this.#pending) this.#run();
   }
 
   #stop(reason) {

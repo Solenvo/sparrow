@@ -1,7 +1,27 @@
-"""Equivalent forms for three operations unsupported by the ORT WebGPU kernels."""
+"""Pinned browser runtime and equivalent graphs for Sparrow Offline and the web SDK."""
+
+import hashlib
+from pathlib import Path
 
 import onnx
 from onnx import helper, TensorProto
+
+# Browser distribution of onnxruntime-web@1.22.0, MIT.
+RUNTIME = {
+    "ort.webgpu.min.js": "4dec2f5e74de2ec0f496d39ef55ec23762e8c6ca58cb958e691c9f2350a7b1c8",
+    "ort-wasm-simd-threaded.jsep.mjs": "1cbcba8f2c769c1eecbab66a1b1e55ef11704515bf4306373e3db3c37cf6dcd8",
+    "ort-wasm-simd-threaded.jsep.wasm": "b45970d0632383a057c27ca5b660b216f8e00c17cf8db9f6207b5e4abc839368",
+}
+
+
+def load_runtime(ort_dist: Path) -> dict[str, bytes]:
+    runtime = {}
+    for filename, digest in RUNTIME.items():
+        data = (ort_dist / filename).read_bytes()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError(f"{filename} does not match onnxruntime-web 1.22.0")
+        runtime[filename] = data
+    return runtime
 
 
 def compatible_model(raw):

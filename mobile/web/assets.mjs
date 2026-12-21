@@ -10,10 +10,8 @@ if (!dir || process.argv.length !== 3) {
   console.error("Usage: sparrow-assets public/sparrow");
   process.exit(1);
 }
-const files = [
-  "worker.js", "decoder.js", "sparrow_web.onnx", "ort/LICENSE",
-  "ort/ort.wasm.min.js", "ort/ort-wasm-simd-threaded.mjs", "ort/ort-wasm-simd-threaded.wasm",
-];
+const manifest = JSON.parse(await readFile(new URL("package.json", import.meta.url), "utf8"));
+const files = ["worker.js", "decoder.js", "sparrow_web.onnx", ...manifest.files.filter(f => f.startsWith("ort/"))];
 const pending = [];
 for (const name of files) {
   const from = fileURLToPath(new URL(name, import.meta.url));

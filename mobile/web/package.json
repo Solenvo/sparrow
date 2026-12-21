@@ -1,7 +1,7 @@
 {
   "name": "@solenvo/sparrow",
-  "version": "1.2.1",
-  "description": "On-device object detection and mask cutouts for browsers",
+  "version": "1.2.2",
+  "description": "Object detection and instance segmentation in the browser with WebGPU and WebAssembly",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
@@ -16,7 +16,10 @@
     "worker.js",
     "preprocess.js",
     "decoder.js",
-    "ort",
+    "ort/LICENSE",
+    "ort/ort.webgpu.min.js",
+    "ort/ort-wasm-simd-threaded.jsep.mjs",
+    "ort/ort-wasm-simd-threaded.jsep.wasm",
     "sparrow_web.onnx",
     "NOTICE",
     "assets.mjs"

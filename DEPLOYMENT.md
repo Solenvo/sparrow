@@ -338,6 +338,24 @@ sparrow predict --source 0 --max-frames 120
 - `mode="sliced"` (`slice_size=640, overlap=0.20`): Built-in `SAHI`-style `N×M` tiled inference for 4K/8K aerial, drone, satellite, and microscopy imagery with IoU + `IoS >= 0.75` border-fragment merging and full `RoiMask` preservation (plus `sparrow.create_sahi_detection_model` when using the `sahi` library directly).
 - `mode="multiscale"`: Multi-scale + exact canvas-space horizontal flip + View-Consensus Weighted Box Fusion (`γ = 0.05`) with matched instance masks for maximum offline evaluation accuracy (`+3.6%` to `+4.0%` `mAP50` with zero retraining).
 
+### Use SAHI for large images
+
+If you already use SAHI, install it with `python -m pip install sahi`. This example runs Sparrow on overlapping tiles and returns detections in the original image coordinates.
+
+```python
+from sahi.predict import get_sliced_prediction
+from sparrow import create_sahi_detection_model
+
+detector = create_sahi_detection_model("sparrow", masks=True)
+result = get_sliced_prediction(
+    "aerial.jpg", detector, slice_height=640, slice_width=640,
+    overlap_height_ratio=0.2, overlap_width_ratio=0.2,
+)
+print(len(result.object_prediction_list))
+```
+
+Use `masks=False` for boxes alone. If you only need tiling, Sparrow also supports `model.predict("aerial.jpg", mode="sliced")` without installing SAHI.
+
 ---
 
 ## 5. Production HTTP Microservice (`sparrow serve`)

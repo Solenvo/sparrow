@@ -53,7 +53,7 @@ cutouts = result.crops(
 
 ### JavaScript and TypeScript
 
-[`@solenvo/sparrow`](https://www.npmjs.com/package/@solenvo/sparrow) runs in the browser. From your app directory, use Node.js 18 or later to install the package and copy the worker, model and WebAssembly runtime into your static assets.
+[`@solenvo/sparrow`](https://www.npmjs.com/package/@solenvo/sparrow) runs locally in the browser. It uses WebGPU when available and falls back to WebAssembly on the CPU. Run these commands in your app directory with Node.js 18 or later.
 
 ```sh
 npm install @solenvo/sparrow
@@ -165,7 +165,7 @@ COCO val2017 at 640 × 640. We used PyTorch v5 for `sparrow` and v4 for the othe
   <img src="assets/showcase_grid.jpg" alt="Sparrow and Sparrow-L segment highway traffic, pedestrians, a skateboarder and a bird in flight." width="100%" />
 </p>
 
-[Choose an ONNX file](DEPLOYMENT.md#run-without-pytorch) · [What’s new in 1.2.1](.github/releases/v1.2.1.md) · [All release files](https://github.com/Solenvo/sparrow/releases/latest) · [Checkpoint checksums](weights/SHA256SUMS.txt)
+[Choose an ONNX file](DEPLOYMENT.md#run-without-pytorch) · [What’s new in 1.2.2](.github/releases/v1.2.2.md) · [All release files](https://github.com/Solenvo/sparrow/releases/latest) · [Checkpoint checksums](weights/SHA256SUMS.txt)
 
 <details>
 <summary>Load a model from Hugging Face</summary>
@@ -278,7 +278,7 @@ AP<sub>50–95</sub> averages precision over ten overlap thresholds. At 50% over
   </a>
 </p>
 
-Sparrow scored higher on mask AP in **52 of 80 categories** against YOLO26n-seg with NMS. [Explore the categories](https://sparrow.solenvo.com/#categories) · [Verify in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/05_explore_coco.ipynb) · [Download CSV](https://raw.githubusercontent.com/Solenvo/sparrow/v1.2.1/runs/coco-category-scores.csv)
+Sparrow scored higher on mask AP in **52 of 80 categories** against YOLO26n-seg with NMS. [Explore the categories](https://sparrow.solenvo.com/#categories) · [Verify in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/05_explore_coco.ipynb) · [Download CSV](https://raw.githubusercontent.com/Solenvo/sparrow/v1.2.2/runs/coco-category-scores.csv)
 
 We used val2017 to [select the checkpoint from 24 candidates](runs/sparrow-next-s2-max-ceiling-apache/official_sparrow_s2_apache_champion.selection.json).
 

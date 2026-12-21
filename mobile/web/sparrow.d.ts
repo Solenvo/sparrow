@@ -17,14 +17,22 @@ export interface Detection {
   roiProb: Float32Array;
 }
 
+export type Backend = "webgpu" | "wasm";
+
 export interface Prediction {
   image: HTMLCanvasElement;
   objects: Detection[];
+  /** The backend that returned this prediction. */
+  backend: Backend;
 }
 
 export class Sparrow {
-  /** Supply a self-hosted worker URL when a bundler moves or rewrites modules. */
-  constructor(options?: {workerURL?: URL | string});
+  constructor(options?: {
+    /** Supply a self-hosted worker URL when a bundler moves or rewrites modules. */
+    workerURL?: URL | string;
+    /** Auto uses hardware WebGPU when available and retries on the CPU if it fails. */
+    backend?: "auto" | Backend;
+  });
   /** One inference at a time. Await completion before sending another frame. */
   detect(
     source: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement | ImageBitmap | OffscreenCanvas,
