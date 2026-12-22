@@ -191,11 +191,12 @@ def test_onnx_session_roundtrip_and_provider_fallback(tmp_path, monkeypatch):
     with torch.random.fork_rng(devices=[]):
         torch.random.default_generator.manual_seed(42)
         model = Sparrow("sparrow-nano", pretrained=False, num_classes=2, task="segment", device="cpu", quiet=True)
-    graph = model.export(format="onnx", output=tmp_path / "small.onnx", imgsz=64, simplify=False)
+    graph = model.export(format="onnx", output=tmp_path / "small.onnx", imgsz=64, simplify=False, conf=0.37)
     with patch.object(ort, "InferenceSession", wraps=ort.InferenceSession) as create:
         exported = Sparrow(graph, device="cpu", backend="onnx", quiet=True)
         assert create.call_count == 1
     assert exported.names == model.names
+    assert exported._default_conf() == pytest.approx(0.37)
     image = np.random.default_rng(42).random((1, 3, 64, 64), dtype=np.float32)
     reference = exported.engine.run_numpy(image)[2]
     assert reference is not None

@@ -17,13 +17,14 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import copy
 import csv
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import shutil
 import time
-from typing import Any
+from typing import Any, Callable
 import warnings
 
 import torch
@@ -31,6 +32,7 @@ from torch import nn
 from torch.nn import functional as F
 from torch.utils.data import DataLoader, RandomSampler
 
+from . import __version__
 from .backends import AdaptiveInferenceEngine, align_imgsz
 from .data import collate, collate_fast, gpu_prepare_batch
 from .datasets import SafeCocoDataset, resolve_dataset
@@ -410,6 +412,14 @@ def filter_min_boxes_packed_(targets: list[dict], min_px: float = 2.0) -> None:
             pre["counts"] = bc.tolist()
 
 
+def _digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _run_location(output_dir: str | Path, resume: str | Path | bool) -> tuple[Path, Path | None]:
     """Keep new runs separate and resolve a full checkpoint before changing any files."""
     root = Path(output_dir).expanduser().resolve()
@@ -425,7 +435,7 @@ def _run_location(output_dir: str | Path, resume: str | Path | bool) -> tuple[Pa
         return root, state
     out = root
     index = 1
-    while any((out / item).exists() for item in ("weights", "progress.json", "summary.json", "results.csv", "results.html")):
+    while any((out / item).exists() for item in ("weights", "run.json", "progress.json", "summary.json", "results.csv", "results.html", "dataset.html")):
         index += 1
         out = root.with_name(f"{root.name}{index}")
     return out, None
@@ -489,11 +499,21 @@ def run_training(
     compile_model: bool = False,
     cache: str | bool = "auto",
     resume: str | Path | bool = False,
+    audit: str = "quick",
+    previews: int = 6,
     limit_train: int | None = None,
     limit_val: int | None = None,
     quiet: bool = False,
+    on_event: Callable[[dict], None] | None = None,
+    dry_run: bool = False,
+    _on_validation: Callable | None = None,
+    _min_train_views: int = 0,
 ) -> dict[str, Any]:
     """Execute end-to-end training & validation for `Sparrow` on any supported dataset."""
+    if audit not in ("quick", "deep", "off"):
+        raise ValueError("audit must be 'quick', 'deep' or 'off'.")
+    if type(previews) is not int or previews < 0:
+        raise ValueError("previews must be a nonnegative integer.")
     out_dir, res_path = _run_location(output_dir, resume)
     weights_dir = out_dir / "weights"
     st_ck = _safe_load_checkpoint(res_path) if res_path else {}
@@ -529,17 +549,19 @@ def run_training(
     if res_path and epochs <= int(st_ck["epoch"]):
         raise ValueError(f"Checkpoint has completed {st_ck['epoch']} epochs. Set epochs to a larger total to continue.")
     imgsz = int(align_imgsz(imgsz))
-    seed_everything(seed)
+    if not dry_run:
+        seed_everything(seed)
     dev = resolve_device(device)
     # Respect the caller's precision and cuDNN settings. Exhaustive algorithm
     # searches can dominate short runs and eat the first batch's memory budget.
-    ds = resolve_dataset(data)
+    ds = resolve_dataset(data, _splits=("train", "val"))
     if "train" not in ds.splits:
         raise ValueError(
             f"Dataset '{ds.name}' has no 'train' split (found: {list(ds.splits.keys())}). "
             "Run `sparrow data split source=<path>` first!"
         )
     has_val = "val" in ds.splits
+    val_images = min(limit_val or ds.splits["val"].num_images, ds.splits["val"].num_images) if has_val else 0
     train_spec = ds.splits["train"]
     eff_task = task.strip().lower()
     if eff_task == "auto":
@@ -562,6 +584,22 @@ def run_training(
             raise ValueError("Resume requires the original training task, class names and category IDs.")
         if saved and saved.get("teacher") != (str(teacher) if teacher else None):
             raise ValueError("Pass the same teacher used for the original training run.")
+    if dry_run:
+        from ._audit import inspect_dataset
+
+        plan = dict(event="plan", device=str(dev), task=eff_task, imgsz=imgsz, batch=batch,
+                    accumulate=accumulate, start_epoch=int(st_ck.get("epoch", 0)) + 1,
+                    epochs=epochs, output_dir=str(out_dir), classes=ds.class_names,
+                    train_images=min(train_spec.num_images, limit_train or train_spec.num_images),
+                    val_images=val_images)
+        if audit != "off":
+            review = inspect_dataset(ds, imgsz, audit == "deep", None, 0)
+            plan.update(issues=review["issues"], recommendations=review["recommendations"],
+                        splits=review["splits"])
+        if on_event:
+            on_event(plan)
+        return plan
+    if res_path:
         # Inference prefers EMA. The optimizer moments belong to the live weights.
         model = SparrowNext(NextConfig(**st_ck["config"]))
         model.load_state_dict(st_ck["model"], strict=True)
@@ -654,7 +692,7 @@ def run_training(
     loader = DataLoader(
         train_data,
         batch_size=batch,
-        sampler=RandomSampler(train_data, generator=gen),
+        sampler=RandomSampler(train_data, generator=gen, num_samples=max(len(train_data), _min_train_views)),
         num_workers=workers,
         pin_memory=(dev.type == "cuda"),
         persistent_workers=(workers > 0),
@@ -754,6 +792,17 @@ def run_training(
             else:
                 warnings.warn("Previous best.pt is missing. Starting checkpoint selection again.", stacklevel=2)
                 best_fitness, best_epoch, best_metrics = -1.0, None, {}
+    # Keep a portable record of the *resolved* inputs, including changes made
+    # on resume. Fingerprinting image contents belongs to the opt-in deep audit.
+    inputs = {
+        key: dict(images=spec.num_images, annotations=spec.num_instances,
+                  annotations_sha256=_digest(spec.annotations_json))
+        for key, spec in ds.splits.items() if key in ("train", "val")
+    }
+    previous = st_ck.get("run_history", [])
+    if previous and previous[-1]["splits"] != inputs:
+        warnings.warn("Annotation files or split membership changed since the saved epoch. "
+                      "Earlier validation scores may no longer be comparable. Check run.json.", stacklevel=2)
     del st_ck
     weights_dir.mkdir(parents=True, exist_ok=True)
 
@@ -764,10 +813,27 @@ def run_training(
     table.print_banner(
         f"{meta['preset']} {dot} {eff_task} {dot} {n_params_m:.2f}M train params {dot} {dev_label}",
         f"{ds.name} {dot} {len(train_data)} train"
-        + (f" / {min(limit_val or ds.splits['val'].num_images, ds.splits['val'].num_images)} val" if has_val else "")
-        + f" {dot} {len(ds.class_names)} classes {dot} {imgsz}px {dot} batch {batch}"
+        + (f" / {val_images} val" if has_val else "")
+        + f" {dot} {len(ds.class_names)} {'class' if len(ds.class_names) == 1 else 'classes'} {dot} {imgsz}px {dot} batch {batch}"
         + (f" {dot} resuming at epoch {start_epoch}" if res_path else ""),
     )
+
+    dataset_report = None
+    findings = {}
+    if audit != "off":
+        from ._audit import inspect_dataset, startup_lines
+
+        try:
+            review = inspect_dataset(ds, imgsz, audit == "deep", out_dir / "dataset.html",
+                                     previews, training=train_data, limit_val=limit_val)
+            dataset_report = review["report"]
+            findings = review["issues"]
+            if not quiet:
+                for line in startup_lines(review):
+                    table.stream.write(line + "\n")
+                table.stream.flush()
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            warnings.warn(f"Dataset review unavailable ({exc}). Continuing training.", stacklevel=2)
 
     prog_writer = ProgressWriter(out_dir)
     csv_path = out_dir / "results.csv"
@@ -776,6 +842,18 @@ def run_training(
                       warmup_epochs=warmup_epochs, close_mosaic=close_mosaic, mosaic=mosaic,
                       multiscale=multiscale, val_every=val_every, seed=seed, limit_train=limit_train,
                       limit_val=limit_val, teacher=str(teacher) if teacher else None)
+    source = res_path or Path(meta["source"])
+    settings = dict(train_args, teacher=Path(str(teacher)).name if teacher else None,
+                    weight_decay=optimizer.param_groups[0]["weight_decay"], workers=workers, cache=cache,
+                    compile_model=compile_model, task=eff_task)
+    entry = dict(first_epoch=start_epoch, settings=settings, splits=inputs,
+                 preset=meta["preset"], source=source.name,
+                 source_sha256=_digest(source) if source.is_file() else None,
+                 sparrow=__version__, torch=str(torch.__version__), device=str(dev), hardware=dev_label,
+                 precision=str(amp_dtype) if use_amp else "torch.float32")
+    run_history = [*previous, entry]
+    manifest_path = out_dir / "run.json"
+    write_json(dict(classes=ds.class_names, category_ids=ds.category_ids, runs=run_history), manifest_path)
     total_steps = max(1, epochs * len(loader))
     warmup_steps = int(round(warmup_epochs * len(loader)))
     ms_choices = [576, 608, 640, 672, 704, 768] if imgsz == 640 else [max(64, imgsz - 64), imgsz, imgsz + 64]
@@ -783,7 +861,8 @@ def run_training(
     def _report(status: str) -> None:
         try:
             write_training_report(report_path, history, status=status, dataset=ds.name, model=meta["preset"],
-                                  task=eff_task, epochs=epochs, best_epoch=best_epoch, imgsz=imgsz, batch=batch)
+                                  task=eff_task, epochs=epochs, best_epoch=best_epoch, imgsz=imgsz, batch=batch,
+                                  dataset_review=bool(dataset_report), manifest=True)
         except OSError as exc:
             warnings.warn(f"Could not update {report_path}: {exc}", stacklevel=2)
 
@@ -801,6 +880,7 @@ def run_training(
             "best_fitness": best_fitness,
         }
         if is_full_state:
+            payload["run_history"] = run_history
             payload["optimizer"] = optimizer.state_dict()
             payload["criterion"] = criterion.state_dict()
             payload["scaler"] = scaler.state_dict()
@@ -827,8 +907,30 @@ def run_training(
             metric_keys += ("mask",)
         metric_cpu = torch.empty(len(metric_keys), dtype=torch.float32, pin_memory=True)
         metric_ready = torch.cuda.Event()
+    def validate(round_number):
+        # The local lesson shows the same runtime predictions it scores, including
+        # an initial check before the first update. Regular training keeps its scorer.
+        options = {}
+        if _on_validation is not None:
+            options = dict(scorer="runtime", conf=0.05, iou=0.5, max_det=60,
+                           _on_boxes=lambda *args: _on_validation(round_number, *args))
+        engine = AdaptiveInferenceEngine(ema.model, device=dev, fp16=dev.type == "cuda", default_size=imgsz)
+        return evaluate_split(
+            engine, ds, split="val", imgsz=imgsz, mode="standard",
+            protocol="yolo" if _on_validation is not None else "auto",
+            task="detect" if is_detect else "segment", model_class_names=ds.class_names,
+            model_category_ids=ds.category_ids, limit=limit_val, quiet=True, **options,
+        )
+
     pbar = None
     try:
+        if on_event:
+            on_event(dict(event="start", epochs=epochs, start_epoch=start_epoch, task=eff_task,
+                          imgsz=imgsz, batch=batch, device=str(dev), train_images=len(train_data),
+                          val_images=val_images, output_dir=str(out_dir), dataset_report=dataset_report,
+                          issues=findings if dataset_report else None))
+        if _on_validation is not None and has_val:
+            validate(start_epoch - 1)
         for epoch in range(start_epoch, epochs + 1):
             t_ep = time.perf_counter()
             model.train()
@@ -983,21 +1085,7 @@ def run_training(
             if run_val_now:
                 prog_writer.update(force=True, status="validating")
                 table.start_validation(epoch, epochs)
-                val_eng = AdaptiveInferenceEngine(ema.model, device=dev, fp16=(dev.type == "cuda"), default_size=imgsz)
-                val_res = evaluate_split(
-                    val_eng,
-                    data,
-                    split="val",
-                    imgsz=imgsz,
-                    mode="standard",
-                    protocol="auto",
-                    task="detect" if is_detect else "segment",
-                    model_class_names=ds.class_names,
-                    model_category_ids=ds.category_ids,
-                    limit=limit_val,
-                    quiet=True,
-                )
-                del val_eng
+                val_res = validate(epoch)
                 val_protocol = val_res["protocol"]
                 val_m50 = float(val_res["mAP50"])
                 val_m95 = float(val_res["mAP50_95"])
@@ -1050,6 +1138,8 @@ def run_training(
                                best_epoch=best_epoch, last_metrics=row_rec)
             if epoch < epochs:
                 _report("running")
+            if on_event:
+                on_event(dict(event="epoch", **row_rec, best_epoch=best_epoch))
 
     except KeyboardInterrupt:
         if pbar:
@@ -1096,6 +1186,8 @@ def run_training(
         "best_epoch": best_epoch,
         "last_state_pt": str(state_path),
         "report": str(report_path),
+        "dataset_report": dataset_report,
+        "manifest": str(manifest_path),
         "task": eff_task,
         "last_pt": str(weights_dir / "last.pt"),
         "deployed_pt": str(weights_dir / "deployed.pt"),
@@ -1107,4 +1199,8 @@ def run_training(
     _report("completed")
     prog_writer.update(force=True, status="completed", best_metrics=best_metrics)
     table.finish(len(history), best_epoch, report_path)
+    if on_event:
+        on_event(dict(event="complete", epochs_completed=len(history), best_epoch=best_epoch,
+                      best_pt=summary["best_pt"], last_state_pt=summary["last_state_pt"],
+                      manifest=summary["manifest"], report=summary["report"]))
     return summary

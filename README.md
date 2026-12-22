@@ -165,7 +165,7 @@ COCO val2017 at 640 × 640. We used PyTorch v5 for `sparrow` and v4 for the othe
   <img src="assets/showcase_grid.jpg" alt="Sparrow and Sparrow-L segment highway traffic, pedestrians, a skateboarder and a bird in flight." width="100%" />
 </p>
 
-[Choose an ONNX file](DEPLOYMENT.md#run-without-pytorch) · [What’s new in 1.2.2](.github/releases/v1.2.2.md) · [All release files](https://github.com/Solenvo/sparrow/releases/latest) · [Checkpoint checksums](weights/SHA256SUMS.txt)
+[Choose an ONNX file](DEPLOYMENT.md#run-without-pytorch) · [What’s new in 1.3.0](.github/releases/v1.3.0.md) · [All release files](https://github.com/Solenvo/sparrow/releases/latest) · [Checkpoint checksums](weights/SHA256SUMS.txt)
 
 <details>
 <summary>Load a model from Hugging Face</summary>
@@ -187,7 +187,16 @@ For a repository with multiple checkpoints, pass `filename="sparrow-l.pt"` to se
 
 [Train on your own images](https://sparrow.solenvo.com/docs/training/) · [Try it in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/02_custom_dataset_finetuning.ipynb) · [Reproduce the COCO models](reproduce/README.md)
 
-Use a [YOLO, COCO, Pascal VOC or LabelMe dataset](CUSTOM_DATA.md). For COCO scoring and ONNX export, run `pip install -U "sparrow-vision[coco,export]"`.
+**Try a first run.** Run [`sparrow learn`](CUSTOM_DATA.md#try-a-first-run) after installing Sparrow. Click **Start training** to teach Sparrow with 25 labeled raccoon photos. Compare its boxes on ten other photos after each round, try a photo of your own and save the best model. You can also draw boxes on your photos or open a small YOLO dataset. Training runs on your computer.
+
+**Already have labels?** [Import boxes from PreAnnotate, Roboflow or CVAT](CUSTOM_DATA.md#bring-your-own-labels), or use a [YOLO, COCO, Pascal VOC or LabelMe dataset](CUSTOM_DATA.md#1-supported-dataset-formats). Check the data first, then start a run. For COCO scoring and ONNX export, install the `coco` and `export` extras.
+
+```sh
+sparrow train --data dataset.yaml --dry-run --audit deep
+sparrow train --data dataset.yaml --epochs 30 --output runs/parts
+```
+
+Use `--jsonl` for progress in scripts. [See the CLI examples](CUSTOM_DATA.md#train-from-the-terminal) for resume, private datasets and validation.
 
 ```python
 from sparrow import Sparrow
@@ -202,6 +211,8 @@ model.export(format="onnx")
 
 Open `results.html` in the run directory to follow training. Sparrow reloads the best checkpoint when training finishes. Use `task="detect"` for boxes alone or `Sparrow("sparrow", pretrained=False)` to start from random weights.
 
+**Which objects did it miss?** The [prediction review](CUSTOM_DATA.md#inspect-mistakes) lets you move the confidence cutoff, compare labels and predictions, and see how many extra boxes each change brings. It runs offline. You can also save a list of mistakes for your annotation tool or [follow the 25-photo raccoon example](reproduce/field.md#review-a-detector-trained-on-25-photos).
+
 [Checkpoints and resume instructions](CUSTOM_DATA.md#training-progress-and-checkpoints) · [Export an ONNX bundle in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/03_fast_export_cpu_gpu.ipynb)
 
 **How we trained the release.** The [160-epoch Sparrow recipe](reproduce/README.md#train-sparrow) uses the original 16.39M teacher. [Sparrow-Scratch and Sparrow-L](reproduce/README.md#train-from-scratch) start from random weights and use only human COCO labels.
@@ -212,10 +223,11 @@ Open `results.html` in the run directory to follow training. Sparrow reloads the
 | :--- | :--- | :--- |
 | Check hardware | `sparrow doctor` | Available backends |
 | Label photos | `sparrow autolabel --source photos/` | YOLO labels to review |
-| Audit labels | `sparrow data audit --data data.yaml` | Class counts |
+| [Review a dataset](CUSTOM_DATA.md#review-labels-and-photos) | `sparrow data audit --data data.yaml --deep --output review.html` | Labeled photos and potential split overlap |
 | [Choose a confidence cutoff](DEPLOYMENT.md#choose-a-confidence-cutoff) | `sparrow val --data data.yaml --target-precision 0.90` | Recall and false positives |
 | Scan in tiles | `sparrow predict --source map.jpg --mode sliced` | Merged predictions |
 | Measure speed | `sparrow benchmark --runs 100` | Latency and throughput |
+| [Compare deployment settings](DEPLOYMENT.md#compare-deployment-settings) | `sparrow optimize --model best.pt --data data.yaml --device cpu` | Recall, latency and a recommended configuration |
 | Serve locally | `sparrow serve --port 8000` | HTTP API on localhost |
 
 <details>
@@ -278,7 +290,7 @@ AP<sub>50–95</sub> averages precision over ten overlap thresholds. At 50% over
   </a>
 </p>
 
-Sparrow scored higher on mask AP in **52 of 80 categories** against YOLO26n-seg with NMS. [Explore the categories](https://sparrow.solenvo.com/#categories) · [Verify in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/05_explore_coco.ipynb) · [Download CSV](https://raw.githubusercontent.com/Solenvo/sparrow/v1.2.2/runs/coco-category-scores.csv)
+Sparrow scored higher on mask AP in **52 of 80 categories** against YOLO26n-seg with NMS. [Explore the categories](https://sparrow.solenvo.com/#categories) · [Verify in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/05_explore_coco.ipynb) · [Download CSV](https://raw.githubusercontent.com/Solenvo/sparrow/v1.3.0/runs/coco-category-scores.csv)
 
 We used val2017 to [select the checkpoint from 24 candidates](runs/sparrow-next-s2-max-ceiling-apache/official_sparrow_s2_apache_champion.selection.json).
 

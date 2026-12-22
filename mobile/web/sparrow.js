@@ -1,38 +1,56 @@
 import {prepare} from "./preprocess.js";
 
+function snapshot(source, width, height, limit, readback) {
+  const scale = Math.min(1, limit / Math.max(width, height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  canvas.getContext("2d", {willReadFrequently: readback}).drawImage(source, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
 /** Keep the worker alive across photos, then call close(). */
 export class Sparrow {
   #worker;
   #pending;
   #workerURL;
+  #modelURL;
   #backend;
+  #closed = false;
 
-  constructor({workerURL = new URL("./worker.js", import.meta.url), backend = "auto"} = {}) {
+  constructor({workerURL = new URL("./worker.js", import.meta.url), modelURL, backend = "auto"} = {}) {
     if (!["auto", "webgpu", "wasm"].includes(backend)) {
       throw new RangeError('Choose "auto", "webgpu" or "wasm" for backend.');
+    }
+    if (modelURL !== undefined) {
+      if (!(modelURL instanceof URL) && (typeof modelURL !== "string" || !modelURL.trim())) {
+        throw new TypeError("Provide the URL of a Sparrow web model.");
+      }
+      const url = new URL(modelURL, document.baseURI);
+      if (!["http:", "https:", "blob:"].includes(url.protocol)) {
+        throw new TypeError("Use HTTP, HTTPS or a blob URL for the model.");
+      }
+      this.#modelURL = url.href;
     }
     this.#workerURL = workerURL;
     this.#backend = backend;
   }
-  #closed = false;
 
-  detect(source, {confidence = 0.45} = {}) {
+  detect(source, {confidence} = {}) {
     if (this.#closed) return Promise.reject(new Error("Sparrow has been closed."));
     if (this.#pending) return Promise.reject(new Error("A frame is already in progress."));
     return new Promise((resolve, reject) => {
       const w = source.videoWidth ?? source.naturalWidth ?? source.width;
       const h = source.videoHeight ?? source.naturalHeight ?? source.height;
       if (!(w > 0 && h > 0)) throw new Error("Wait for the image or video to load first.");
-      if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) {
+      if (confidence !== undefined && (!Number.isFinite(confidence) || confidence < 0 || confidence > 1)) {
         throw new RangeError("Confidence must be in [0, 1].");
       }
-      // Snapshot the frame so boxes, masks and cutouts refer to the same pixels.
-      const image = document.createElement("canvas");
-      const scale = Math.min(1, 1280 / Math.max(w, h));
-      image.width = Math.max(1, Math.round(w * scale));
-      image.height = Math.max(1, Math.round(h * scale));
-      image.getContext("2d").drawImage(source, 0, 0, image.width, image.height);
-      this.#pending = {image, confidence, resolve, reject};
+      // Capture once, including for GPU retries. For custom models the worker
+      // should filter the source pixels, not a browser-resized display image.
+      const frame = snapshot(source, w, h, this.#modelURL ? 4096 : 1280, !!this.#modelURL);
+      const image = Math.max(frame.width, frame.height) > 1280 ? snapshot(frame, w, h, 1280, false) : frame;
+      this.#pending = {image, frame, confidence, resolve, reject};
       this.#run();
     });
   }
@@ -40,12 +58,15 @@ export class Sparrow {
   #run() {
     try {
       const {image, confidence} = this.#pending;
-      const {inputArr, geom} = prepare(image);
       if (!this.#worker) {
         const worker = new Worker(this.#workerURL);
         this.#worker = worker;
         worker.onmessage = ({data}) => {
           if (this.#worker !== worker) return;
+          if (this.#modelURL && !data.task) {
+            this.#stop("Update your Sparrow worker with sparrow-assets to load custom models.");
+            return;
+          }
           if (data.error) {
             this.#fail(data.error, data.backend === "webgpu");
             return;
@@ -57,7 +78,10 @@ export class Sparrow {
           }
           const pending = this.#pending;
           this.#pending = null;
-          pending.resolve({image: pending.image, objects: data.objects, backend: data.backend ?? "wasm"});
+          pending.resolve({
+            image: pending.image, objects: data.objects, task: data.task ?? "segment", backend: data.backend ?? "wasm",
+            confidence: data.confidence ?? pending.confidence ?? (this.#modelURL ? undefined : 0.45),
+          });
         };
         worker.onerror = event => {
           event.preventDefault();
@@ -67,7 +91,19 @@ export class Sparrow {
           if (this.#worker === worker) this.#stop("Unreadable result from the worker.");
         };
       }
-      this.#worker.postMessage({inputArr, geom, confidence, backend: this.#backend}, [inputArr.buffer]);
+      const backend = this.#backend;
+      if (this.#modelURL) {
+        const {frame} = this.#pending;
+        const {width: workW, height: workH} = frame;
+        const rgba = frame.getContext("2d").getImageData(0, 0, workW, workH).data;
+        this.#worker.postMessage({
+          modelURL: this.#modelURL, rgba, workW, workH, snapshotW: image.width, snapshotH: image.height,
+          confidence, backend,
+        }, [rgba.buffer]);
+      } else {
+        const {inputArr, geom} = prepare(image);
+        this.#worker.postMessage({inputArr, geom, confidence: confidence ?? 0.45, backend}, [inputArr.buffer]);
+      }
     } catch (error) {
       this.#stop(error.message || String(error));
     }
@@ -102,6 +138,7 @@ export class Sparrow {
 /** Return a transparent canvas for one object. Keep the original result for the soft probabilities. */
 export function cutout(image, object) {
   const {ix1, iy1, roiW, roiH, roiProb} = object;
+  if (!roiProb) throw new TypeError("Cutouts require an instance segmentation model.");
   const canvas = document.createElement("canvas");
   canvas.width = roiW;
   canvas.height = roiH;

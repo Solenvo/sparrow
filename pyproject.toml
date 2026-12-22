@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sparrow-vision"
-version = "1.2.2"
+version = "1.3.0"
 description = "Sparrow: Fast, Compact Object Detection & Instance Segmentation across NVIDIA, AMD, Apple Silicon, and CPU (Apache-2.0)"
 readme = ".github/PYPI.md"
 license = { file = "LICENSE" }
@@ -78,7 +78,7 @@ all = [
 sparrow = "sparrow.cli:main"
 
 [tool.setuptools.package-data]
-sparrow = ["export_report.html", "*.cu", "*.cpp", "py.typed", "SHA256SUMS.txt"]
+sparrow = ["export_report.html", "learn.html", "*.cu", "*.cpp", "py.typed", "SHA256SUMS.txt"]
 
 [tool.setuptools.packages.find]
 include = ["sparrow*"]

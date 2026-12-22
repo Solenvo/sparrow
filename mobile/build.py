@@ -53,7 +53,7 @@ def web(out: Path, ort_dist: Path | None = None):
         + prepare
         + "return {inputArr, geom: {workW, workH, nw, nh, left, top}};\n}\n"
     )
-    sources = ("index.html", "assets.mjs", "worker.js", "sparrow.js", "sparrow.d.ts", "package.json", "README.md")
+    sources = ("index.html", "inspect.html", "assets.mjs", "worker.js", "sparrow.js", "sparrow.d.ts", "package.json", "README.md")
     files = {n: (WEB / n).read_bytes() for n in sources}
     files.update({"preprocess.js": preprocess.encode(), "decoder.js": decoder.encode()})
     for target, source in (
@@ -93,7 +93,9 @@ def web(out: Path, ort_dist: Path | None = None):
         f'const webGPUEnabled = {json.dumps(ort_dist is not None)};\n'
         f'importScripts("./ort/{script}", "./decoder.js");\n'
     )
-    files["worker.js"] = header.encode() + files["worker.js"]
+    files["worker.js"] = b"\n".join(
+        (header.encode(), (WEB / "metadata.js").read_bytes(), (WEB / "resize.js").read_bytes(), files["worker.js"])
+    )
     yield archive(out, "Sparrow-Web", files)
     files.update({name: (ROOT / name).read_bytes() for name in ("LICENSE", "NOTICE")})
     folder = out / "web"

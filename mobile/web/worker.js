@@ -2,14 +2,22 @@
 let session;
 let backend = "wasm";
 let gpuFailed = false;
+let settings = {task: "segment"};
 
 function failGPU(message) {
   if (gpuFailed) return;
   gpuFailed = true;
-  self.postMessage({error: message, backend: "webgpu"});
+  self.postMessage({error: message, backend: "webgpu", task: settings.task});
 }
 
-async function start(requested) {
+async function start(requested, url) {
+  let source = "./sparrow_web.onnx";
+  if (url) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("Could not load Sparrow model (HTTP " + response.status + ").");
+    source = new Uint8Array(await response.arrayBuffer());
+    settings = modelSettings(source);
+  }
   if (requested !== "wasm" && webGPUEnabled && self.navigator.gpu) {
     backend = "webgpu";
     const adapter = await self.navigator.gpu.requestAdapter();
@@ -28,7 +36,7 @@ async function start(requested) {
   ort.env.wasm.numThreads = 1;
   ort.env.wasm.proxy = false;
   ort.env.logLevel = "error";
-  const engine = await ort.InferenceSession.create("./sparrow_web.onnx", {
+  const engine = await ort.InferenceSession.create(source, {
     executionProviders: [backend],
     logSeverityLevel: 3,
   });
@@ -38,7 +46,32 @@ async function start(requested) {
     device.lost.then(() => failGPU("WebGPU device disconnected."));
     device.addEventListener("uncapturederror", event => failGPU(event.error.message || "WebGPU error."));
   }
+  if (url) validateModel(engine);
   return engine;
+}
+
+function validateModel(engine) {
+  const [input] = engine.inputMetadata;
+  const [batch, channels, height, width] = input.shape;
+  if (engine.inputNames.length !== 1 || input.type !== "float32" || input.shape.length !== 4 ||
+      batch !== 1 || channels !== 3 ||
+      ![height, width].every(n => Number.isInteger(n) && n > 0 && n % 32 === 0)) {
+    throw new Error("Expected a fixed-size FP32 Sparrow model. Export it with --format web.");
+  }
+  const outputs = settings.task === "detect" ? ["detections"] : ["detections", "coefficients", "prototypes"];
+  if (outputs.length !== engine.outputNames.length || outputs.some(key => !engine.outputNames.includes(key))) {
+    throw new Error("The Sparrow model outputs do not match its task.");
+  }
+  settings.width = width;
+  settings.height = height;
+}
+
+function tensorData(tensor, ...shape) {
+  if (tensor?.type !== "float32" || tensor.dims.length !== shape.length ||
+      shape.some((n, i) => n !== tensor.dims[i])) {
+    throw new Error("Unexpected Sparrow output shape. Export the model with --format web.");
+  }
+  return tensor.data;
 }
 
 function allFinite(values) {
@@ -51,20 +84,31 @@ function allFinite(values) {
 self.onmessage = async ({data}) => {
   let input, output;
   try {
-    session ??= await start(data.backend);
-    input = new ort.Tensor("float32", data.inputArr, [1, 3, 640, 640]);
+    session ??= await start(data.backend, data.modelURL);
+    const {inputArr, geom} = data.modelURL ? prepareCustom(data, settings.width, settings.height) : data;
+    const {inputW = 640, inputH = 640} = geom;
+    input = new ort.Tensor("float32", inputArr, [1, 3, inputH, inputW]);
     output = await session.run({[session.inputNames[0]]: input});
     if (gpuFailed) return;
-    const tensors = ["detections", "coefficients", "prototypes"].map(
-      (key, i) => (output[key] ?? output[session.outputNames[i]]).data
-    );
-    if (backend === "webgpu" && !tensors.every(allFinite)) {
+    const rows = output.detections.dims[1];
+    const boxes = tensorData(output.detections, 1, rows, 6);
+    let coefficients, prototypes;
+    if (settings.task === "segment") {
+      const channels = output.coefficients.dims[2];
+      if (!channels) throw new Error("Missing mask coefficients.");
+      coefficients = tensorData(output.coefficients, 1, rows, channels);
+      prototypes = tensorData(output.prototypes, 1, channels, inputH / 4, inputW / 4);
+    }
+    if (backend === "webgpu" && (!allFinite(boxes) ||
+        (coefficients && (!allFinite(coefficients) || !allFinite(prototypes))))) {
       throw new Error("Invalid WebGPU output.");
     }
-    const objects = decodeSparrowOnnx(...tensors, data.geom, data.confidence);
-    self.postMessage({objects, backend}, objects.map(o => o.roiProb.buffer));
+    const threshold = data.confidence ?? settings.confidence;
+    const objects = decodeSparrowOnnx(boxes, coefficients, prototypes, geom, threshold, settings.names);
+    self.postMessage({objects, backend, task: settings.task, confidence: threshold},
+                     coefficients ? objects.map(o => o.roiProb.buffer) : []);
   } catch (error) {
-    if (!gpuFailed) self.postMessage({error: String(error.message || error), backend});
+    if (!gpuFailed) self.postMessage({error: String(error.message || error), backend, task: settings.task});
   } finally {
     input?.dispose();
     if (output) Object.values(output).forEach(t => t.dispose());

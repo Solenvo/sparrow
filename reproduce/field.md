@@ -4,6 +4,8 @@ For a first experiment, label 25 varied photos and keep a separate test folder. 
 
 [Compare predictions from all eight runs](https://sparrow.solenvo.com/docs/field/#predictions) on two additional wildlife photos.
 
+To try a separate run with validation, see [Review a detector trained on 25 photos](#review-a-detector-trained-on-25-photos).
+
 ## From annotations to a phone
 
 We used [Dat Tran’s raccoon dataset](https://github.com/datitran/raccoon_dataset/tree/93938849301895fb73909842ba04af9b602f677a). Its original split has 160 training photos and 40 test photos with 44 labeled animals. The annotations are boxes. This example trains a detector.
@@ -48,6 +50,35 @@ Open `raccoon.check/index.html`. In the 100-photo run with seed 42, the source a
 sparrow export --model "$run/fit/weights/last.pt" --format coreml --coreml-input image \
   --npu --half --no-masks --imgsz 192 --output Raccoon.mlpackage
 ```
+
+## Review a detector trained on 25 photos
+
+This second experiment asks a different question. If you can tolerate a few misses but want to limit false alarms, which predictions should you keep?
+
+Use the same archive and local installation as above. Pick a fresh output directory for each run. The [script](field_review.py) trains on CPU and saves its files locally.
+
+```sh
+python -m reproduce.field_review raccoon.zip --output runs/field-review
+```
+
+The script uses the same first 25 training photos as the earlier study. It draws 52 validation photos from outside the first 100, excluding eight repeated or visually related views. The original 40 test photos stay separate. Here we pick the best validation checkpoint, then choose a cutoff on validation for at least 90% box precision. The earlier table used the last checkpoint and a fixed cutoff.
+
+1. Open `labels.html` to check the photos and boxes. During training, open `fit/results.html` for the curves and settings.
+2. Open `review.html` and lower confidence on a missed animal. Watch the extra boxes across the entire validation set. Use **Reset** to return to the saved cutoff.
+3. Check `test.html` for the result at that fixed cutoff. Every test photo contains a raccoon. This experiment cannot estimate how often a camera would trigger on empty scenes.
+4. Open the [batch review app](../mobile/web/README.md#review-a-batch-of-photos) and choose `raccoon.onnx`. Include photos of other animals and empty backgrounds. Flag the mistakes for your next round of labeling.
+
+Add `--previews 0` to leave photos out of the reports. The run folder still contains the extracted dataset and two JSONL files with image names. Keep the folder private.
+
+On one CPU run with seed 42, Sparrow found 49 of 59 labeled animals on validation with no extra boxes. Lowering confidence from about 0.173 to 0.11 recovered one animal and added six extra boxes. We kept the original validation cutoff. On the 40 test photos that gave 35 matches, nine misses and two extra boxes. Matches require box IoU of at least 0.50.
+
+To compare deployment options on your own hardware, try the six settings below. This uses the validation set. Keep the exported model and the corresponding cutoff together, since the dense model skips refinement and can need a different threshold.
+
+```sh
+sparrow optimize --model runs/field-review/fit/weights/best.pt --data runs/field-review/data.yaml --sizes 192,320 --backends pytorch,onnx,dense --target-precision 0.90 --output runs/field-review/compare
+```
+
+In `compare/index.html`, select a row for the full settings. At 192 pixels, the two ONNX exports both found 49 animals in our validation run. The faster dense export produced four extra boxes. The refined export produced none. On a time budget, add `--max-latency` in milliseconds and use a new output directory.
 
 ## Counting people in a public video
 

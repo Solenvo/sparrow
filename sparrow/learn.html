@@ -1,0 +1,869 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Train a detector · Sparrow</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+:root{--ink:#17202e;--muted:#576375;--blue:#234fc5;--line:#dce1e8;--soft:#f4f6fa;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;color:var(--ink);font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}
+body,h1,h2,h3,p,figure{margin:0}
+body{background:#fff;-webkit-font-smoothing:antialiased}
+main,header,footer{width:min(1150px,91vw);margin:auto}
+header,footer,.row,.tabs,.buttons,.choices,.stamp,.brand{display:flex;align-items:center;gap:12px}
+header,footer,.spread{justify-content:space-between}
+header{height:88px;border-bottom:1px solid var(--line)}
+.brand{font-weight:680;letter-spacing:-.04em;font-size:23px;gap:9px}
+.brand span{margin-left:7px;letter-spacing:0;font-size:15px;font-weight:450;color:var(--muted)}
+main{padding:42px 0 32px}
+h1,h2,h3{letter-spacing:-.04em;line-height:1.13;text-wrap:balance;font-weight:630}
+h1{font-size:clamp(34px,3.8vw,52px);margin-bottom:30px}
+h2{font-size:27px}
+h3{font-size:20px}
+p,small,footer,.sub{color:var(--muted);text-wrap:pretty}
+small,footer,.sub{font-size:14px}
+a{color:var(--blue);text-decoration-thickness:1px;text-underline-offset:4px}
+button,input,.button{font:inherit;color:inherit}
+button,.button{cursor:pointer;min-height:44px;background:white;border:1px solid #cdd4df;padding:9px 16px;font-weight:550;font-size:15px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;gap:9px;line-height:1.25;text-decoration:none}
+button:hover,.button:hover{background:#f4f6fa}
+button:disabled,.disabled{cursor:default;opacity:.5;pointer-events:none}
+:focus-visible{outline:3px solid #88a6fd;outline-offset:3px}
+input[type=text]{min-width:0;width:100%;padding:11px 14px;border:1px solid #b9c3d0;border-radius:9px}
+.primary{min-height:53px;font-size:17px;background:var(--blue);color:white;border-color:transparent;width:100%}
+.primary:hover{background:#173fae}
+.link{border:0;background:none;color:var(--blue);min-height:34px;padding:4px;font-size:14px}
+.tabs{gap:4px}
+.tabs button{font-size:14px;border:0;color:#526174;padding:9px 15px}
+.tabs button[aria-pressed=true]{color:var(--ink);background:#eff2f7}
+.grid{display:grid;grid-template-columns:minmax(0,1.66fr) minmax(330px,1fr);gap:clamp(35px,5.5vw,86px);align-items:start}
+.grid>*{min-width:0}
+#frame{aspect-ratio:3/2;background:#eff1f4;border-radius:15px;overflow:hidden;position:relative;display:grid;place-items:center}
+#frame img{width:100%;height:100%;object-fit:contain;position:absolute;inset:0;user-select:none;pointer-events:none}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+#frame.edit canvas{cursor:crosshair;touch-action:none}
+#frame.edit{user-select:none}
+#caption{margin:10px 0 14px;min-height:34px;gap:6px;flex-wrap:wrap}
+#caption strong{font-weight:550;font-size:15px;overflow-wrap:anywhere}
+#caption button{min-height:36px}
+#rail{display:flex;gap:8px;overflow-x:auto;padding:3px;margin:-3px;scrollbar-width:thin}
+#rail button{padding:0;overflow:hidden;flex-shrink:0;flex-basis:max(50px,calc((100% - 72px)/10));aspect-ratio:1;border:0;border-radius:8px}
+#rail img{width:100%;height:100%;object-fit:cover}
+#rail button[aria-pressed=true]{outline:2px solid var(--blue);outline-offset:1px}
+.column{display:grid;gap:22px;align-content:start}
+.stack{display:grid;gap:9px}
+.stack p{line-height:1.55}
+.buttons{flex-wrap:wrap;gap:9px}
+.buttons>*{flex:1}
+.choices{padding:4px;background:var(--soft);border-radius:11px;gap:3px}
+.choices button{flex:1;color:#586374;border-color:transparent;background:none;min-height:39px;padding:8px}
+.choices button:hover{color:#17202e}
+.choices button[aria-pressed=true]{background:white;color:var(--ink);border-color:#e1e4eb;box-shadow:0 1px 3px #1424480c}
+#setup{padding-top:8px;gap:27px}
+#setup strong,label{font-size:15px;font-weight:600}
+#examples{display:flex;gap:7px;align-items:center}
+#examples img{width:clamp(38px,4.4vw,55px);aspect-ratio:1.2;object-fit:cover;border-radius:7px}
+#examples button{font-size:14px;padding:4px;line-height:1.45}
+.center{text-align:center}
+#error{font-weight:550;color:#9e291c;margin:0 0 21px;overflow-wrap:anywhere}
+#loading{margin:45px 0}
+#run{gap:19px}
+#step{font-size:17px;letter-spacing:-.02em}
+#found{font-size:36px;letter-spacing:-.045em;line-height:1.2}
+#extra{font-size:15px}
+#find{gap:15px;justify-content:center;margin-top:12px}
+#find button{font-weight:500;min-height:40px}
+#repeatRow{font-size:14px;font-weight:450}
+#repeat{width:17px;height:17px;accent-color:var(--blue)}
+#readyZip{font-size:14px}
+#chart{display:block;width:100%;overflow:visible;height:112px}
+#timeline{width:100%;margin:0;cursor:pointer;accent-color:var(--blue);height:22px}
+#compare{gap:6px}
+#compare button{font-size:14px;padding:8px}
+#compare button[aria-pressed=true]{background:#edf2ff;color:#1942a4;border-color:#cddafb}
+#metric{font-size:14px}
+progress{height:6px;appearance:none;border:0;background:#e6eaf1;border-radius:6px;width:100%;overflow:hidden}
+progress::-webkit-progress-bar{background:#e6eaf1}
+progress::-webkit-progress-value{background:var(--blue)}
+progress::-moz-progress-bar{background:var(--blue)}
+#next{margin-top:42px;padding:26px 30px;background:#f5f7fb;border-radius:16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:32px}
+#next>div{align-content:start}
+#next a,#more{font-weight:550;font-size:15px}
+#more{padding:0;min-height:0;line-height:1.5;text-align:left;justify-self:start;text-decoration:underline;text-underline-offset:4px}
+#labelHelp,#exportHelp{font-size:15px;line-height:1.6}
+#labelHelp strong{color:var(--ink)}
+#review{max-width:780px;gap:34px}
+#review h2{font-size:24px}
+#review .row{flex-wrap:wrap;gap:10px 16px}
+#review .primary{width:auto;min-height:45px;font-size:15px}
+#review .link{justify-self:start}
+#reviewStatus,#reviewSummary{font-weight:550;color:var(--ink);font-size:15px}
+#review .stack{gap:12px}
+code{font:14px/1.5 ui-monospace,Consolas,monospace;color:#26334c;overflow-wrap:anywhere}
+footer{padding:10px 0 32px;gap:15px;flex-wrap:wrap;font-size:13px}
+footer a{color:inherit}
+.stamp{gap:7px}
+#pick{padding:36px;background:var(--soft);border-radius:12px;max-width:680px;margin:auto;gap:18px}
+#pick h2{font-size:30px}
+#pick .primary,#pick .button{width:auto;justify-self:start}
+#annotate,#newResult{gap:18px}
+#coords{line-height:1.5}
+#editorActions button{padding:8px}
+#editorActions{gap:8px}
+#private{font-size:13px}
+@media(max-width:900px){
+.grid{grid-template-columns:minmax(0,1.35fr) minmax(306px,1fr);gap:26px}
+#setup{padding-top:0;gap:18px}
+#examples img{width:40px}
+#examples{gap:4px}
+}
+@media(max-width:740px){
+header{height:auto;align-items:stretch;flex-direction:column;gap:12px;padding:13px 0 10px}
+.brand{font-size:21px}
+.brand img{width:30px;height:31px}
+.tabs{justify-content:space-between}
+.tabs button{flex:1;white-space:nowrap;min-height:40px;padding:6px 5px}
+main{padding:22px 0}
+h1{margin-bottom:17px;font-size:clamp(29px,7vw,38px)}
+h2{font-size:23px}
+.grid,#next{grid-template-columns:minmax(0,1fr);gap:26px}
+#examples img{width:13%}
+#examples{gap:6px}
+#caption{margin:5px 0 9px}
+#caption strong{font-size:14px}
+#pick,#next{padding:20px}
+#next{margin-top:27px}
+#found{font-size:30px}
+#rail{padding-bottom:6px}
+#setup .stack{gap:6px}
+#setupTitle,#helpRounds{display:none}
+#setup{gap:12px}
+#rail{gap:6px}
+#examples{gap:8px}
+#run{gap:14px}
+#more{min-height:44px}
+#chart{height:80px}
+}
+</style>
+<header>
+  <div class="brand"><img width="35" height="37" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADwAAABACAMAAABxwuT6AAABgFBMVEUnY9ffol1aWWQwmOgnTKweMGdycHFacNmZWjDm39OjYlijnZkNEV0WOZ0gKDUDcPuqcEkkLDmsXxOgYjoTIz4wXM6yn2gtUK1daprQmWP2x3Tq0KIeWFszWsVXMSRQYKpDasxkpOTCbjAUHy1yKBWckJ7Yo27boGAtNbcH//9IneDYs6QsTKega0rh8eA4RFNdoNufYzuxckSxhmHm3qR0dA96TTV1jq719XoxOEEmaKtJYKRCdtJ09/+/PyrwewzIuqP//wDvyYk2Q1A8iNxSPVVoSTp8TC9EaMyLc5aBd4T/amrEfUPkizkpM0IlP44/P/8qqv8A/wBpPC1/P39ETl13mrZ3lLGAPx27iWS4vsSXxtnDfUT/qgDywXQAAACxZi+WVSskVdXMeDUYJDSJSSYcRLEYOI7VllHLh0aoWygOGit5RCjsuGv8+/crNUhzOBpuOiK3dDgkZdERK3AcSs4oKTIhTMv/AABUNTD////Qgj3w5dQAAP8oVLQvmOfjJnE9AAAAgHRSTlPu9vv89P4JHeD+Ef0O9akD9loJoAieFGr+YP3+E17vFFYY9dgDER+oBAGcD5hVB/5VaJr+GwKPFANEBEGaFQQR/wFNoq/+YufiC/8C4f6HnQQGAYIEr5P0/0z/G6MDsQD+/fr++/78/f79/fz9/v7+/fz+/P79/f4B/gH+/wH9/Kia0I0AAAYySURBVHjapZcHV+JMFIYnISBFiiBNECuWtZd1e+/t673d9AKhhEgX+evfneiKdWHPXj0eT+DJe9vcmSHwDUaufdqBuTn8MxIcvvx0DOLbMDeicu/iwx68s19efeW18NgszFx4GIYx0TXXezQc9uA3Z+H++YczMCu6bg33+wQWx2Dl3MMfVmdFuz9cmsAqwuQSjcpif7g0jTlBRPsCPXZnTKy7XEMTjvB9iBObaoc/12k6DmLddrn+xv+HwGPUSULEaeg5312BJNmOE5S+tRnuDHP7lzwRRRcR43cd11dguini+0SkIbw6rElas2JT7LsIGaM1DkNSrZO3Yn0oTVqwlAaMumn3++j6XeiFYYZT0Rek+0j3sl+C3xnLqz8SQr/aJ2QaYBxhte7QqL3fW73Z7Sj8wywvhQlpNl1oYhzx9fop3ST9l4OstfyPo9FF/zl4CdKSoafzcdEJHH2PT99ZV9GaFLdd8c8FO6Oig4S1NuclnWHSD+v1ZhOrS+xjMv1gnaM4mm1PO+vmNsDmxk4sFtvIA3g6nkkH/oDSlGYCb+t1lTu2CZdKkeSDdTUYRFy1SR7DfgKw493TdaNW8O6cK5UflpEulUpTgZSqBlXOPo7spVTEg1qQ41QxCTMeSMSM0lSJ0aV5Xgm9+PVFaNyBO621jxKPH03hh+85FOTUCMOkgkmkNVU9XsfG8Xv1qSnG8JpvBKVRYdmthRMYV+USI/G8Tt/MGJEUp3HByCcmoCa/1yjNLU2uoa5e43MsW5SLcqVYnDgbQx8gv4zu8BEdg+pKEVbT3JFuCWmU1jRuBg54psYL7YVGo1HE34UsjMOZ8j6k51G8wFOTJJ4NspIxFdCS+BpNS0aVLn6WYwNshQ34Kgv5QW/fhSX9v+f7aS9fKAjUCvw8exiRmKlAkHMfIm3yvMCbgXK57CuX2WIWJgfT0wO7mG1mmTF4pBVq8yxKlzIpzX14eNjGh4J3r3x0hHhq4bsT9hTuRDdjPMV1w6ihiKJYprdNpTOpoNvd9iqmogi+Ix/SgaI8fnHH6MDaLl8zdIZ2QQ1TI5hWVZCkEpNJHVpVyzKVKlPO+I7KvkYxdHm78cDmLkbMRyIRKo2mVE0JvWFK7925XLVqeRl0ufzXVlGeOPV6sFfhyvkz4mBOyKZlmhaPNGMwDMuyJi/pmC22giXOXt3oWi2AJzEv5puy6HWVSvMGFv6TYWD1uz4KY4091+ySHf+d7Ufb27/9nuK44+Njjm1XhflCQTq1roSp9m3Jcui6LbbX8zx09V30lxCbUzWt0i5gHk4bpyv5sFSsPAj58v4cF21C2WNEaYHdSuGk65DtHpWPfKwbCzV+LZyFWZxGOIOclkY7dFdMbLgCdqykY5kzbGUQ8mXlMOzPxgmHQas0bO2QWluhbLfkCxw93XKHzoSvHCvowLkzN3eL2Laoam6nNx3dLpMJsL5ARZ68Gcata2XtISZMpGFj4BWrME+TzZR8bADztZD44oGm15lJouc4/7Sgu13l5/HHKJUyGffTpxV5YuhpCJ7NTLOvXrWt6h9OqnHNZHxbbIaVz0V8A4w7DkSr1BRapy6OVnS6GAjIcnYoDK3JfA5bVKEsrjVdL6EouyfL9yA71O1F+FmhK8RhDUMvBbbkCnsx4JvgRXhtOeMI2VoNvWZld6UiX2avhW+D3xLo4iw4ynsoWUF2YdDUN8N+yL+xTgYCwl4W53SjgYvJcz5XN8BR3ByqAh0nBcFsN4pFmVpoYpRT7yLkvUoV2YJCyRP2WvQK/JMfdZWcadSEMzQ0QcszPhT2t2CDF6wc3zVlhwxN3HNW4PhQ5da/0NmlrFlrF2mKJk6W7uQIJ308LCQiEk+HdKPRboTuOWB2lGtCogWb6Y+Gt2qx7YZlOg2RHe2OcRdPDWncbATFu5FrmyZu+zfEeQVew5GdXtb1iKDs7OcsRQmFbw70AtyhB6Pny4y+xysxPxzgwHtNjz4jXo06iOKxQkAUPMgeYKeMCO8jadS8sY01bK/VA4GPnR3ShsNr6Z2djaU12pkJ8CPbWWx97Y1u8fYzeIz95U20PKNfBzuJpYTf44g9hhifGBwxv+4uGYXd3ZEDvgy3IJFoPfvWW+yI9j9vy95CmecGqAAAAABJRU5ErkJggg==" alt="">Sparrow<span>Training</span></div>
+  <nav class="tabs" aria-label="Choose what to train on">
+    <button id="sample">Raccoons</button><button id="personal">Your photos</button><button id="import">YOLO dataset</button>
+  </nav>
+</header>
+<main>
+  <h1 id="title">Train your first detector</h1>
+  <p id="error" role="alert" hidden></p>
+  <p id="loading" role="status">Opening your local session…</p>
+  <div id="pick" class="column" hidden>
+    <h2 id="pickTitle"></h2><p id="instructions"></p>
+    <button id="choose" class="primary"></button>
+    <small id="hint"></small>
+    <p id="labelHelp" hidden><strong>Need more labeling tools?</strong>
+      You can also draw boxes in <a href="https://www.preannotate.com/app" target="_blank" rel="noopener noreferrer">PreAnnotate</a>, our browser editor.
+      For team labeling and dataset management, try <a href="https://roboflow.com/" target="_blank" rel="noopener noreferrer">Roboflow</a>
+      or <a href="https://www.cvat.ai/" target="_blank" rel="noopener noreferrer">CVAT</a>.</p>
+    <p id="exportHelp" hidden>In <a href="https://www.preannotate.com/app" target="_blank" rel="noopener noreferrer">PreAnnotate</a>, choose <strong>Train with Sparrow</strong>.
+      For <a href="https://docs.roboflow.com/datasets/versions/dataset-versions/exporting-data" target="_blank" rel="noopener noreferrer">Roboflow</a>, export <strong>YOLOv8</strong> boxes.
+      For <a href="https://docs.cvat.ai/docs/dataset_management/formats/format-yolo-ultralytics/" target="_blank" rel="noopener noreferrer">CVAT</a>, choose <strong>Ultralytics YOLO Detection</strong> and include images.</p>
+    <button class="link back" hidden>Back to my run</button>
+  </div>
+  <section id="review" class="column" hidden>
+    <div class="stack">
+      <h2>1. Choose new photos</h2>
+      <p id="batchInfo"></p>
+      <div class="row">
+        <button id="moreRaccoons" class="primary">Use 12 more raccoon photos</button>
+        <button id="morePhotos">Choose my own photos</button>
+      </div>
+      <p id="reviewStatus" role="status"></p>
+      <a id="downloadProject" download="sparrow-review.zip" hidden>Download the review ZIP again</a>
+    </div>
+    <div class="stack">
+      <h2>2. Review the suggestions</h2>
+      <p>Open <a href="https://www.preannotate.com/app" target="_blank" rel="noopener noreferrer">PreAnnotate ↗</a>,
+        choose <strong>Import</strong> and select <strong>sparrow-review.zip</strong>.
+        Click <strong>Check files</strong>, then <strong>Confirm import</strong>.</p>
+      <p>Accept good boxes, adjust or dismiss wrong ones and draw any that Sparrow missed.
+        Check photos with no suggestions too. Choose <strong>Mark reviewed</strong> on each finished photo.</p>
+    </div>
+    <div class="stack">
+      <h2>3. Add reviewed photos to training</h2>
+      <p>In PreAnnotate, choose <strong>Export → Project backup</strong>. Open that ZIP here.
+        Sparrow will keep the same check photos and show you what will change before you start over.</p>
+      <div class="row"><button id="openBackup">Open project backup</button></div>
+      <div class="stack" id="confirmReview" hidden>
+        <p id="reviewSummary"></p>
+        <p>Save your <a href="/best.pt" download>current model</a> and <a href="/dataset.zip" download>original dataset</a>
+          before replacing this run. Training starts only when you choose it.</p>
+        <div class="row"><button id="applyReview" class="primary">Use expanded dataset</button></div>
+      </div>
+    </div>
+    <button class="link back">Back to my run</button>
+  </section>
+  <div id="work" class="grid" hidden>
+    <figure>
+      <div id="frame">
+        <img id="photo" alt="Selected photo" draggable="false">
+        <canvas id="boxes" aria-label="Object boxes on the selected photo"></canvas>
+      </div>
+      <figcaption class="row spread" id="caption">
+        <strong id="captionText"></strong>
+        <button id="toggle" class="link">Show label</button>
+      </figcaption>
+      <div id="rail" aria-label="Choose a photo"></div>
+      <div id="find" class="row" hidden>
+        <button id="miss" class="link">Show a miss</button><button id="falseBox" class="link">Show an extra box</button>
+      </div>
+    </figure>
+    <section id="setup" class="column" hidden>
+      <div class="stack">
+        <h2 id="setupTitle">What will Sparrow learn?</h2>
+        <p id="desc"></p>
+        <div id="examples"></div>
+      </div>
+      <div class="stack">
+        <div class="row spread"><strong>Training rounds</strong><small id="resolution"></small></div>
+        <div class="choices" id="rounds" role="group" aria-label="Training rounds">
+          <button>8</button><button aria-pressed="true">12</button><button>24</button>
+        </div>
+        <small id="helpRounds">After each round, you’ll see which boxes it got right, which it missed and which it added by mistake.</small>
+        <label id="repeatRow" class="row" hidden><input type="checkbox" id="repeat" checked>Repeat training photos with variations to reach 24 views per round.</label>
+      </div>
+      <div class="stack">
+        <button class="primary" id="start"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3 1L15 8L3 15Z"/></svg>Start training</button>
+        <small class="center" id="private">Runs on this computer. Your photos stay here.</small>
+        <div class="row spread" id="datasetTools" hidden>
+          <button id="editLabels" class="link">Edit boxes</button>
+          <a id="readyZip" href="/dataset.zip" download>Save my labeled dataset</a>
+        </div>
+      </div>
+    </section>
+    <section id="run" class="column" hidden>
+      <div class="stack">
+        <div class="row spread"><strong id="step" role="status"></strong><small id="clock"></small></div>
+        <progress id="progress" aria-label="Training progress"></progress>
+        <small id="doing"></small>
+      </div>
+      <div id="score" class="stack" hidden>
+        <div class="row spread"><h2 id="found"></h2><span class="sub" id="extra"></span></div>
+        <small id="previous" hidden></small>
+        <svg id="chart" role="img" aria-label="Objects found after each round, from zero to all objects"></svg>
+        <input id="timeline" type="range" min="0" value="0" step="1" aria-label="View a completed round">
+        <div class="row spread"><strong id="when"></strong><small id="loss"></small></div>
+        <div class="buttons" id="compare">
+          <button id="before">Before</button><button id="best">Best</button><button id="latest">Latest</button>
+        </div>
+        <p id="metric"></p>
+      </div>
+      <button id="stop">Stop after this round</button>
+      <div id="save" class="stack" hidden>
+        <button class="primary" id="try">Try a new photo</button>
+        <div class="buttons"><a class="button" download href="/best.pt">Save model</a><button id="again">Train again</button></div>
+        <small id="savedRound"></small>
+      </div>
+    </section>
+    <section id="newResult" class="column" hidden>
+      <h2 id="resultTitle"></h2><p id="resultDetail"></p>
+      <button id="another" class="primary">Try another photo</button>
+      <button id="return">Back to training results</button>
+    </section>
+    <section id="annotate" class="column" hidden>
+      <div class="stack"><label for="name">What do you want to find?</label>
+        <input id="name" type="text" maxlength="60" placeholder="e.g. coffee cup" autocomplete="off"></div>
+      <div class="stack"><h2>Draw a box</h2>
+        <p>Drag from one corner to the opposite corner. Box every object of this kind. If there are none, mark the photo empty.</p>
+        <div class="row" id="editorActions"><button id="undo">Undo last</button><button id="empty">Mark empty</button></div>
+      </div>
+      <div class="stack"><strong>Use this photo for</strong>
+        <div class="choices"><button id="trainSplit">Training</button><button id="valSplit">Checking</button></div>
+        <small id="counts"></small>
+      </div>
+      <div class="stack"><button id="advance" class="primary">Next photo</button><button class="link back">Cancel</button></div>
+    </section>
+  </div>
+  <section id="next" hidden>
+    <div class="stack"><h3>Keep your work</h3>
+      <p>Save your model and labeled photos before closing Sparrow. For a larger run, unzip the dataset and run this command in its folder.</p>
+      <a href="/dataset.zip" download>Download the YOLO dataset (.zip)</a>
+      <code>sparrow train --data data.yaml --imgsz 640 --epochs 30</code>
+    </div>
+    <div id="morePanel" class="stack"><h3>Improve your dataset</h3>
+      <p>Let Sparrow suggest boxes on new photos. Review them in PreAnnotate and add the corrections to your training set.</p>
+      <button id="more" class="link">Label more photos with this model</button>
+    </div>
+    <div class="stack"><h3>Train on a GPU in Colab</h3>
+      <p>Open the fine-tuning notebook. To use your own data, upload the extracted dataset to Colab and set <code>dataset_yaml</code> to its <code>data.yaml</code> path.</p>
+      <a target="_blank" rel="noopener noreferrer" href="https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/02_custom_dataset_finetuning.ipynb">Open the training notebook ↗</a>
+      <small>Opening the notebook sends no photos.</small>
+    </div>
+  </section>
+  <input hidden type="file" id="photos" multiple accept="image/png,image/jpeg,image/webp">
+  <input hidden type="file" id="zip" accept=".zip">
+  <input hidden type="file" id="unseen" accept="image/png,image/jpeg,image/webp">
+  <input hidden type="file" id="batch" multiple accept="image/png,image/jpeg,image/webp">
+  <input hidden type="file" id="backup" accept=".zip">
+</main>
+<footer><span id="credit"></span><span id="privacy">Temporary session · Files clear when the server stops</span></footer>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+const show = (id, yes) => { $(id).hidden = !yes }
+const text = (id, value) => { $(id).textContent = value }
+const pressed = (el, yes) => el.setAttribute('aria-pressed', String(yes))
+const count = (n, term) => n + ' ' + term + (n === 1 ? '' : 's')
+const clamp = (x, a, b) => Math.min(b, Math.max(x, a))
+let state = {id: 0}, page, split, index, drafts = [], drag, fresh
+let round = 0, rounds = 12, mode = 'latest', labels = false, timer, pending = false
+
+async function request(path, body, download=false) {
+  const options = body === undefined ? {} : {
+    method:'POST', headers:{'X-Sparrow':'__SESSION__', 'X-Dataset':String(state.id)}, body
+  }
+  const response = await fetch('/' + path, options)
+  if (response.status === 403) throw Error('This session has ended. Refresh to open the current session.')
+  if (response.ok && download) return response
+  const result = await response.json()
+  if (!response.ok) throw Error(result.error || 'Please try again.')
+  return result
+}
+function error(message='') {
+  show('error', message)
+  text('error', message)
+  if (message) $('error').scrollIntoView({block:'nearest'})
+}
+async function busy(task) {
+  if (pending) return
+  pending = true
+  error()
+  const sections = [$('work'),$('pick'),$('review'),$('next'),document.querySelector('nav')]
+  for (const section of sections) section.inert = true
+  try { await task() }
+  catch (e) { error(e.message === 'Failed to fetch' ? 'Cannot reach Sparrow. Keep the local terminal open and refresh.' : e.message) }
+  finally {
+    pending = false
+    for (const section of sections) section.inert = false
+  }
+}
+function decide() {
+  return !state.best || confirm('Start over? Save your model and dataset first. This replaces the current run.')
+}
+function panel(name) {
+  page = name
+  show('loading', false)
+  show('work', name !== 'pick' && name !== 'review')
+  show('find',false)
+  for (const id of ['pick','setup','run','annotate','newResult','review']) show(id, id === name)
+  show('next', name === 'run' && state.best && state.status !== 'running')
+  $('frame').classList.toggle('edit', name === 'annotate')
+  const active = name === 'pick' ? choice : name === 'annotate' ? 'photos' : state.kind === 'extend' ? 'zip' : state.kind
+  for (const [id,kind] of [['sample','example'],['personal','photos'],['import','zip']]) {
+    pressed($(id), active === kind)
+    $(id).disabled = state.status === 'running'
+  }
+  show('credit', active === 'example')
+  if (active === 'example') $('credit').innerHTML = 'Photos and boxes from <a target="_blank" rel="noopener noreferrer" href="https://github.com/datitran/raccoon_dataset">datitran/raccoon_dataset</a>'
+}
+let choice
+function picker(kind) {
+  error()
+  choice = kind
+  panel('pick')
+  const words = {
+    example:['Train a raccoon detector','Start with 25 labeled photos',
+      'Download the example once. You can train on this computer and watch Sparrow try ten other photos after each round.',
+      'Get the raccoon photos','About 49 MB from GitHub. Starting weights may also download on your first run.'],
+    photos:['Train on your photos','Pick one thing to find',
+      'Try a mug, a toy or your pet. Choose 15–30 different views, then draw a box around each example. Keep a few different scenes for checking.',
+      'Choose photos','3–100 JPG, PNG or WebP photos. Choose a labeled dataset instead if you already have boxes.'],
+    zip:['Train on a labeled dataset','Bring a YOLO box dataset',
+      'Export boxes with images and separate training and validation sets. Choose the ZIP with data.yaml and one .txt file per photo. Test photos stay out of this run.',
+      'Choose a ZIP','Up to 100 photos and 64 MB unpacked. For masks, COCO, VOC or larger datasets, run sparrow train in the terminal.']
+  }[kind]
+  ;['title','pickTitle','instructions','choose','hint'].forEach((id,i)=>text(id,words[i]))
+  show('choose', true)
+  show('labelHelp', kind === 'photos')
+  show('exportHelp', kind === 'zip')
+  show('pick', true)
+  showBack()
+}
+function showBack(){ const b = document.querySelector('#pick .back'); b.hidden = !state.dataset; b.textContent = 'Back to ' + (state.best ? 'my run' : 'the photos') }
+function load(kind, body='') {
+  if (!decide()) return
+  return busy(async () => {
+    const name = $('choose').textContent
+    text('choose', kind === 'example' ? 'Getting photos…' : 'Checking files…')
+    try {
+      state = await request(kind, body)
+      resetReview()
+      if(kind!=='photos') drafts = []
+      display()
+    } finally {text('choose',name)}
+  })
+}
+$('sample').onclick = () => state.kind === 'example' ? display() : picker('example')
+$('personal').onclick = () => picker('photos')
+$('import').onclick = () => picker('zip')
+function abandonDraft() {
+  if(page==='annotate' && drafts.some(p=>!unfinished(p)) && !confirm('Discard these labels and leave the editor?')) return false
+  drafts=[]
+  return true
+}
+document.querySelector('nav').addEventListener('click',e=>{
+  if (!abandonDraft()) e.stopPropagation()
+},true)
+for (const el of document.querySelectorAll('.back')) el.onclick = () => { if(abandonDraft())display() }
+function selectFile(id){ $(id).value=''; $(id).click() }
+$('choose').onclick = () => choice === 'example' ? load('example') : selectFile(choice)
+$('zip').onchange = e => { if (e.target.files[0]) load('zip',e.target.files[0]) }
+
+function locationFor(group,i) {return '/photo/' + state.id + '/' + group + '/' + i}
+function entries() {
+  if(page === 'annotate') return drafts
+  if(page === 'newResult') return [fresh]
+  return state.dataset[split]
+}
+function selectPhoto(i) {
+  index = i; drag = null
+  const p = entries()[i]
+  $('photo').src = p.image || locationFor(split,i)
+  $('photo').alt = page==='newResult' ? 'New photo' : (split === 'train' ? 'Training' : 'Check') + ' photo ' + (i+1)
+  for(const [j,btn] of [...$('rail').children].entries()) pressed(btn,j === i)
+  const rail=$('rail'), item=rail.children[i]
+  if(item) {
+    const dx=item.getBoundingClientRect().left-rail.getBoundingClientRect().left
+    if(dx<0 || dx+item.offsetWidth>rail.clientWidth) rail.scrollLeft+=dx-rail.clientWidth/2+item.offsetWidth/2
+  }
+  if (page === 'annotate') editInfo()
+  caption()
+}
+function gallery(group, i=0) {
+  split = group
+  $('rail').replaceChildren()
+  show('rail',page !== 'newResult')
+  show('toggle',page !== 'annotate' && page !== 'newResult')
+  entries().forEach((p,j)=>{
+    if (page === 'newResult') return
+    const btn = document.createElement('button'), thumb = new Image()
+    thumb.src = p.image || locationFor(group,j)
+    thumb.alt = 'Photo ' + (j+1)
+    btn.append(thumb)
+    btn.onclick = () => selectPhoto(j)
+    $('rail').append(btn)
+  })
+  selectPhoto(i)
+}
+function caption() {
+  const p = entries()[index], pos = (index+1) + ' of ' + entries().length
+  let msg = (split === 'train' ? 'Training' : 'Check') + ' photo ' + pos
+  if(page === 'annotate') msg = 'Photo ' + pos + ' · ' + (p.empty ? 'Empty' : p.boxes.length===1 ? '1 box' : p.boxes.length+' boxes')
+  if(page === 'newResult') msg = 'New photo · Best round ' + state.best
+  if(page === 'run' && state.history.length) {
+    const rows = state.history[round].boxes[index]
+    const hits = rows.filter(r=>r.hit).length
+    msg += ' · ' + hits + '/' + p.boxes.length + ' found'
+    if (rows.length>hits) msg += ' · ' + (rows.length-hits) + ' extra'
+  }
+  text('captionText',msg)
+  text('toggle',labels ? 'Hide labels' : 'Show labels')
+  draw()
+}
+$('toggle').onclick = () => {labels=!labels;caption()}
+
+const canvas = $('boxes'), photo = $('photo')
+function bounds() {
+  const w = canvas.clientWidth, h = canvas.clientHeight
+  const fit = Math.min(w/photo.naturalWidth,h/photo.naturalHeight)
+  const width = photo.naturalWidth*fit,height=photo.naturalHeight*fit
+  return {x:(w-width)/2,y:(h-height)/2,width,height,w,h}
+}
+function draw() {
+  if (!photo.naturalWidth || !canvas.clientWidth || !entries()?.length) return
+  const d = bounds(), pixel = window.devicePixelRatio || 1, ctx = canvas.getContext('2d')
+  canvas.width = d.w*pixel; canvas.height = d.h*pixel
+  ctx.scale(pixel,pixel)
+  function outline(box, tag, color, dashed=false) {
+    const [,cx,cy,w,h] = box
+    const x = clamp(d.x+(cx-w/2)*d.width,2,d.w-2), y = clamp(d.y+(cy-h/2)*d.height,2,d.h-2)
+    const right = clamp(d.x+(cx+w/2)*d.width,2,d.w-2), bottom = clamp(d.y+(cy+h/2)*d.height,2,d.h-2)
+    ctx.setLineDash(dashed ? [7,4] : [])
+    ctx.lineWidth=4;ctx.strokeStyle='#07111d80';ctx.strokeRect(x,y,right-x,bottom-y)
+    ctx.lineWidth=2;ctx.strokeStyle=color;ctx.strokeRect(x,y,right-x,bottom-y)
+    ctx.font='600 13px system-ui'
+    const size = Math.min(ctx.measureText(tag).width+16,d.w-6)
+    const tx=clamp(x-1,2,d.w-size-2)
+    const ty=clamp(dashed ? (bottom+26<d.h?bottom:bottom-26) : (y>27?y-25:y+2),2,d.h-26)
+    ctx.fillStyle=color;ctx.fillRect(tx,ty,size,24)
+    ctx.fillStyle='#122033';ctx.fillText(tag,tx+8,ty+17,size-16)
+  }
+  const current = entries()[index]
+  if(page === 'annotate') {
+    for(const box of current.boxes) outline(box,$('name').value.trim()||'Object','#ffe294')
+    if(drag) outline(rect(drag), 'Object', '#fff')
+  } else {
+    const predictions = page === 'newResult' ? fresh.rows : page === 'run' ? state.history[round]?.boxes[index] : []
+    if(labels) for(const box of current.boxes) outline(box, 'Label · '+state.dataset.names[box[0]], '#ffe294',true)
+    for (const p of [...(predictions || [])].reverse()) {
+      const tag=(p.hit===false?'Extra · ':'')+state.dataset.names[p.box[0]]+' '+Math.round(p.score*100)+'%'
+      outline(p.box,tag,p.hit===false?'#ffbfaa':'#a0f4e3')
+    }
+  }
+}
+photo.onload = draw
+new ResizeObserver(draw).observe(canvas)
+function display() {
+  error()
+  if(!state.dataset) return picker('example')
+  const data = state.dataset, demo = state.kind === 'example', n = data.val.length
+  const initial = 0
+  labels=false
+  if(state.status==='ready') {
+    panel('setup')
+    text('title',demo ? 'Train a raccoon detector' : 'Train your detector')
+    text('setupTitle',demo?'Can it find the raccoon?':'What will Sparrow learn?')
+    const names = data.names.slice(0,3).join(', ') + (data.names.length>3 ? ' and '+(data.names.length-3)+' more' : '')
+    text('desc',demo?'Teach Sparrow with 25 labeled photos. See how many raccoons it finds in 10 separate photos.':
+      'Sparrow will learn to locate '+names+' using '+count(data.train.length,'photo')+'. We’ll check it on '+count(n,'other photo')+'.')
+    const preview = $('examples')
+    preview.replaceChildren()
+    const browse = document.createElement('button')
+    browse.className='link'
+    browse.onclick=()=>{
+      labels=split==='val'
+      gallery(labels?'train':'val',labels?0:initial)
+      browse.textContent=labels?'Check photos':'Training photos'
+    }
+    browse.textContent='Training photos'
+    for (let i=0;i<Math.min(4,data.train.length);i++){
+      const thumb = new Image()
+      thumb.src=locationFor('train',i);thumb.alt=''
+      preview.append(thumb)
+    }
+    preview.append(browse)
+    text('resolution',state.size+' × '+state.size+' px')
+    show('repeatRow',data.train.length<24)
+    show('datasetTools',!demo)
+    show('editLabels',state.kind==='photos')
+    gallery('val', initial)
+  } else {
+    panel('run')
+    mode=state.best && state.status!=='running'?'best':'latest'
+    round=mode==='best'?state.best:Math.max(0,state.history.length-1)
+    gallery('val',initial)
+    update()
+  }
+}
+function chooseRounds(n){
+  rounds=n
+  for(const btn of $('rounds').children) pressed(btn,Number(btn.textContent)===n)
+}
+for(const btn of $('rounds').children) btn.onclick=()=>chooseRounds(Number(btn.textContent))
+$('start').onclick=()=>busy(async()=>{
+  const selected=split==='val'?index:0
+  state=await request('start',JSON.stringify({rounds, repeat:!$('repeatRow').hidden && $('repeat').checked}))
+  resetReview()
+  drafts=[]
+  display()
+  if (selected) selectPhoto(selected)
+  if (innerWidth<=740) $('title').scrollIntoView({block:'start'})
+})
+$('stop').onclick=()=>busy(async()=>{state=await request('stop','');update()})
+$('again').onclick=()=>{
+  if (!decide()) return
+  state={...state,status:'ready',best:null}
+  display()
+}
+function inspect(which, at=0) {
+  mode=which
+  round=which==='latest'?state.history.length-1:which==='best'?state.best:at
+  const record=state.history[round]
+  if (!record) return
+  const total=state.dataset.val.reduce((n,p)=>n+p.boxes.length,0)
+  text('found',record.hits+' of '+total+' found')
+  text('extra',(total-record.hits)+' missed · '+record.extra+' extra')
+  const prev=state.previous
+  show('previous',prev)
+  if(prev) text('previous','Previous best · '+prev.photos+' photos · '+count(prev.rounds,'round')+' · '+prev.hits+' of '+total+' found · '+prev.extra+' extra')
+  show('find',round && (record.hits<total || record.extra))
+  show('miss',record.hits<total)
+  show('falseBox',record.extra)
+  text('when',round?'Round '+round:'Before training')
+  text('loss',record.loss!=null?'Training error (loss) '+record.loss.toFixed(2):'')
+  text('metric','A match needs the right class and at least 50% box overlap. We count boxes at '+Math.round(100*state.cutoff)+'% confidence or higher.')
+  $('timeline').max=state.status==='running'?state.rounds:state.history.length-1
+  $('timeline').value=round
+  $('timeline').disabled=state.history.length===1
+  $('best').disabled=!state.best
+  pressed($('before'),round===0)
+  pressed($('best'),mode==='best')
+  pressed($('latest'),mode==='latest' && round>0)
+  text('best',state.best?'Best · '+state.best:'Best')
+  text('latest',state.status==='running'?'Live':'Last')
+  caption()
+  graph()
+}
+function graph() {
+  const values=state.history
+  if (!values?.length || page!=='run' || !$('chart').clientWidth) return
+  const total=state.dataset.val.reduce((n,p)=>n+p.boxes.length,0)
+  const width=$('chart').clientWidth, height=$('chart').clientHeight
+  const n=state.status==='running'?state.rounds:Math.max(values.length-1,1)
+  const x=i=>7+(width-14)*i/n, y=v=>height-8-(height-16)*v/total
+  const path=values.map((p,i)=>x(i)+','+y(p.hits)).join(' ')
+  $('chart').setAttribute('viewBox','0 0 '+width+' '+height)
+  $('chart').innerHTML = [0,.5,1].map(f=>'<path d="M7 '+y(total*f)+'H'+(width-7)+'" stroke="#e1e6eb"/>').join('')+
+    '<polyline points="'+path+'" stroke="#234fc5" stroke-linejoin="round" fill="none" stroke-width="2.5"/>'+
+    values.map((p,i)=>'<circle cx="'+x(i)+'" cy="'+y(p.hits)+'" r="'+(round===i?5.5:3.3)+'" stroke="white" stroke-width="1.5" fill="#234fc5"><title>Round '+i+' · '+p.hits+' found, '+p.extra+' extra</title></circle>').join('')
+}
+new ResizeObserver(graph).observe($('chart'))
+function findExample(kind){
+  const record=state.history[round], n=record.boxes.length
+  for(let offset=1;offset<=n;offset++){
+    const j=(index+offset)%n
+    const rows=record.boxes[j]
+    if(kind==='miss' ? rows.filter(r=>r.hit).length<state.dataset.val[j].boxes.length : rows.some(r=>!r.hit)) {
+      labels=true
+      selectPhoto(j)
+      break
+    }
+  }
+}
+for(const id of ['miss','falseBox']) $(id).onclick=()=>findExample(id)
+$('timeline').oninput=e=>inspect('manual',Math.min(state.history.length-1,Number(e.target.value)))
+$('chart').onclick=e=>{
+  const bounds=$('chart').getBoundingClientRect()
+  const n=state.status==='running'?state.rounds:state.history.length-1
+  inspect('manual',clamp(Math.round(n*(e.clientX-bounds.left-7)/(bounds.width-14)),0,state.history.length-1))
+}
+for(const id of ['before','best','latest']) $(id).onclick=()=>inspect(id)
+function update() {
+  clearTimeout(timer)
+  const running=state.status==='running', n=state.rounds
+  const done=Math.max(0,state.history.length-1), p=state.progress||{}
+  const now=Math.min(n,done+1)
+  const partial=p.epoch===now && p.total_batches ? clamp((p.batch||0)/p.total_batches,0,1) : 0
+  text('title',running?'Watch Sparrow learn':state.status==='failed'?'Training interrupted':state.status==='stopped'?'Training stopped':'See what Sparrow learned')
+  text('step',running?'Round '+now+' of '+n:count(done,'round')+' completed')
+  text('clock',Math.round(state.elapsed||0)+'s'+(state.device?' · '+state.device.toUpperCase():''))
+  $('progress').value=Math.min(1,(done+partial)/n)
+  show('score',state.history.length)
+  show('progress',running)
+  show('stop',running)
+  show('save',!running)
+  show('try',state.best)
+  show('next',!running && state.best)
+  show('morePanel',remainingPhotos()>0)
+  document.querySelector('#save a').hidden=!state.best
+  $('stop').disabled=!!state.stopping
+  if(running) {
+    text('doing',!state.history.length?'Loading weights and checking the starting model…':
+      done===n?'Saving the best model…':p.status==='validating'?'Checking the same photos again…':
+      'Learning from '+state.dataset.train.length+' training photos. Boxes update after each round.')
+    text('stop',state.stopping?'Stopping after this round…':'Stop after this round')
+    timer=setTimeout(refresh,800)
+  } else {
+    text('doing','Drag the slider to revisit any round on the same photos.')
+    const winner=state.history[state.best],last=state.history.at(-1)
+    text('savedRound',winner?'The saved model uses round '+state.best+', which scored best across several box overlap thresholds.'+
+      (winner.hits>last.hits?' It found '+winner.hits+' objects, compared with '+last.hits+' in the last round.':''):'')
+    for(const id of ['sample','personal','import']) $(id).disabled=false
+    if(state.error) error(state.error)
+    if(mode==='latest' && state.best) mode='best'
+  }
+  if(state.history.length) inspect(mode,round)
+}
+async function refresh(){
+  try{
+    const current=await request('state')
+    if(current.id!==state.id || current.status==='ready') {resetReview();state=current;display();return}
+    state=current
+    update()
+  } catch(e){error('Connection interrupted. Refresh to reconnect to this session.')}
+}
+
+async function photoURL(file) {
+  const bitmap=await createImageBitmap(file)
+  const ratio=Math.min(1,1280/Math.max(bitmap.width,bitmap.height))
+  const c=document.createElement('canvas')
+  c.width=Math.round(bitmap.width*ratio);c.height=Math.round(bitmap.height*ratio)
+  const ctx=c.getContext('2d')
+  ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height)
+  ctx.drawImage(bitmap,0,0,c.width,c.height)
+  bitmap.close()
+  return c.toDataURL('image/jpeg',.94)
+}
+$('editLabels').onclick=()=>busy(async()=>{
+  // Keep the original in-memory photos for edits. Reopen local copies after a refresh.
+  const rows=drafts.length ? drafts : []
+  for(const group of drafts.length ? [] : ['train','val']){
+    for (const [i,p] of state.dataset[group].entries()){
+      const file=await (await fetch(locationFor(group,i))).blob()
+      const image=await new Promise((resolve,reject)=>{
+        const reader=new FileReader()
+        reader.onload=()=>resolve(reader.result)
+        reader.onerror=()=>reject(reader.error)
+        reader.readAsDataURL(file)
+      })
+      rows.push({image,split:group,empty:!p.boxes.length,boxes:p.boxes.slice()})
+    }
+  }
+  drafts=rows
+  panel('annotate')
+  $('name').value=state.dataset.names[0]
+  text('title','Edit your labels')
+  gallery('train')
+})
+$('photos').onchange=e=>busy(async()=>{
+  const files=[...e.target.files]
+  if(files.length<3 || files.length>100) throw Error('Choose 3 to 100 photos.')
+  const temp=[]
+  for(const file of files) {
+    temp.push({image:await photoURL(file),split:temp.length%5===4?'val':'train',empty:false,boxes:[]})
+  }
+  if(files.length<5) temp.at(-1).split='val'
+  drafts=temp
+  panel('annotate')
+  $('name').value=''
+  text('title','Label your photos')
+  gallery('train')
+  $('name').focus()
+})
+function point(event){
+  const b=canvas.getBoundingClientRect(), d=bounds()
+  return [clamp((event.clientX-b.left-d.x)/d.width,0,1),clamp((event.clientY-b.top-d.y)/d.height,0,1)]
+}
+function rect({start:[x,y],end:[a,b]}){return [0,(x+a)/2,(y+b)/2,Math.abs(a-x),Math.abs(b-y)]}
+canvas.onpointerdown=e=>{
+  if(page!=='annotate'||!e.isPrimary||e.button!==0||!photo.complete)return
+  canvas.setPointerCapture(e.pointerId)
+  drag={start:point(e),end:point(e)}
+}
+canvas.onpointermove=e=>{ if(drag&&e.isPrimary){drag.end=point(e);draw()} }
+canvas.onpointercancel=()=>{drag=null;draw()}
+canvas.onpointerup=e=>{
+  if(!drag||!e.isPrimary)return
+  drag.end=point(e)
+  const box=rect(drag)
+  drag=null
+  if(Math.min(box[3],box[4])<.01) {draw();return error('Drag across the object to draw a larger box.')}
+  error()
+  drafts[index].boxes.push(box)
+  drafts[index].empty=false
+  editInfo()
+}
+$('name').oninput=draw
+$('undo').onclick=()=>{drafts[index].boxes.pop();editInfo()}
+$('empty').onclick=()=>{drafts[index].empty=!drafts[index].empty;editInfo()}
+for(const s of ['train','val']) $(s+'Split').onclick=()=>{drafts[index].split=s;editInfo()}
+function unfinished(p){return !p.boxes.length && !p.empty}
+function editInfo() {
+  const current=drafts[index], remaining=drafts.filter(unfinished).length
+  $('empty').disabled=!!current.boxes.length
+  $('undo').disabled=!current.boxes.length
+  pressed($('empty'),current.empty)
+  text('empty',current.empty?'Undo empty':'Mark empty')
+  for(const s of ['train','val']) pressed($(s+'Split'),current.split===s)
+  const checking=drafts.filter(p=>p.split==='val').length
+  text('counts',(drafts.length-checking)+' for training · '+checking+' for checking · '+remaining+' left to label')
+  text('advance',remaining?'Next photo':'Review dataset')
+  caption()
+}
+$('advance').onclick=()=>{
+  const name=$('name').value.trim()
+  if(!name){$('name').focus();return error('Name the object you want to find.')}
+  if(unfinished(drafts[index])) return error('Draw a box or mark this photo empty before continuing.')
+  error()
+  const next=drafts.findIndex(unfinished)
+  if(next>=0) return selectPhoto(next)
+  if(drafts.filter(p=>p.split==='train').length<2 || !drafts.some(p=>p.split==='val')) {
+    return error('Choose at least two training photos and one check photo.')
+  }
+  load('photos', JSON.stringify({name,photos:drafts.map(p=>({split:p.split,boxes:p.boxes,image:p.image.split(',')[1]}))}))
+}
+for(const id of ['try','another']) $(id).onclick=()=>selectFile('unseen')
+$('unseen').onchange=e=>busy(async()=>{
+  if(!e.target.files.length)return
+  const image=await photoURL(e.target.files[0])
+  const file=Uint8Array.from(atob(image.split(',')[1]), c=>c.charCodeAt(0))
+  const rows=await request('predict',file)
+  fresh={image,rows,boxes:[]}
+  labels=false
+  panel('newResult')
+  text('title','Try your detector')
+  text('resultTitle',rows.length?count(rows.length,'prediction'):'No predictions')
+  text('resultDetail','The model from round '+state.best+' is showing boxes at '+Math.round(100*state.cutoff)+'% confidence or higher.')
+  gallery('val')
+})
+$('return').onclick=display
+
+function remainingPhotos(){
+  return state.maxImages - state.dataset.train.length - state.dataset.val.length
+}
+let reviewKey, projectURL
+function resetReview(){
+  if (projectURL) URL.revokeObjectURL(projectURL)
+  projectURL = reviewKey = null
+  show('downloadProject',false)
+  show('confirmReview',false)
+  text('reviewStatus','')
+}
+$('more').onclick=()=>{
+  error()
+  panel('review')
+  text('title','Label more photos with this model')
+  text('batchInfo','Sparrow will use round '+state.best+' to suggest boxes on up to '+remainingPhotos()+
+    ' new photos. You’ll get a ZIP with those photos and their suggestions. Nothing is sent to PreAnnotate automatically.')
+  show('moreRaccoons',state.kind==='example')
+  $('morePhotos').classList.toggle('primary',state.kind!=='example')
+  $('openBackup').disabled=!state.issued
+  scrollTo(0,0)
+}
+function makeProject(files){
+  return busy(async()=>{
+    if(files && files.length>remainingPhotos()) throw Error('Choose up to '+remainingPhotos()+' new photos.')
+    resetReview()
+    text('reviewStatus','Finding objects on this computer…')
+    try {
+      const inputs=[]
+      for (const file of files||[]) inputs.push((await photoURL(file)).split(',')[1])
+      const response=await request('project',files?JSON.stringify(inputs):'',true)
+      const n=Number(response.headers.get('X-Photos')), boxes=Number(response.headers.get('X-Suggestions'))
+      projectURL=URL.createObjectURL(await response.blob())
+      $('downloadProject').href=projectURL
+      show('downloadProject',true)
+      state.issued=true
+      $('openBackup').disabled=false
+      text('reviewStatus',count(boxes,'suggestion')+' on '+count(n,'photo')+'. Check every photo before using it.')
+      $('downloadProject').click()
+    } finally {if(!projectURL) text('reviewStatus','')}
+  })
+}
+$('moreRaccoons').onclick=()=>makeProject()
+$('morePhotos').onclick=()=>selectFile('batch')
+$('batch').onchange=e=>{if(e.target.files.length) makeProject([...e.target.files])}
+$('openBackup').onclick=()=>selectFile('backup')
+$('backup').onchange=e=>busy(async()=>{
+  if(!e.target.files.length)return
+  show('confirmReview',false)
+  const result=await request('reviewed',e.target.files[0])
+  reviewKey=result.token
+  text('reviewSummary',count(result.photos,'reviewed photo')+' with '+result.boxes+' '+(result.boxes===1?'box':'boxes')+
+    ' · '+result.empty+' empty · '+result.skipped+' unreviewed. Training photos will increase from '+
+    state.dataset.train.length+' to '+(state.dataset.train.length+result.photos)+'. The '+count(state.dataset.val.length,'check photo')+' will stay the same.')
+  show('confirmReview',true)
+  $('applyReview').scrollIntoView({block:'nearest'})
+})
+$('applyReview').onclick=()=>busy(async()=>{
+  state=await request('extend',reviewKey)
+  resetReview()
+  display()
+  scrollTo(0,0)
+})
+busy(async()=>{
+  state=await request('state')
+  if(state.rounds) chooseRounds(state.rounds)
+  if(state.repeat!=null && state.dataset.train.length<24) $('repeat').checked=state.repeat
+  display()
+})
+</script>
+</html>

@@ -86,7 +86,7 @@ def _calibration_images(data: str | Path) -> list[Path]:
     if src.is_dir():
         paths = sorted(f for f in src.rglob("*") if f.is_file() and f.suffix.lower() in IMAGE_EXTS)
     else:
-        dataset = resolve_dataset(data if not src.is_file() else src)
+        dataset = resolve_dataset(data if not src.is_file() else src, _splits=("train", "val"))
         split = dataset.splits.get("train") or dataset.splits.get("val")
         if split is None:
             raise ValueError("INT8 calibration requires a training or validation split.")
@@ -740,6 +740,8 @@ class Sparrow:
         compile_model: bool = False,
         cache: str | bool = "auto",
         resume: str | Path | bool = False,
+        audit: str = "quick",
+        previews: int = 6,
         limit_train: int | None = None,
         limit_val: int | None = None,
         quiet: bool | None = None,
@@ -748,6 +750,8 @@ class Sparrow:
 
         Resume from the last completed epoch with `resume=True` and the same output
         directory, or pass a path to last_state.pt. Epochs sets the total target.
+        The local dataset review embeds up to six labeled examples. Use previews=0
+        for counts only, audit="deep" to compare train and val images, or audit="off" to skip it.
         """
         q = self.quiet if quiet is None else bool(quiet)
         if self.metadata.get("is_deployed") and not resume:
@@ -781,6 +785,8 @@ class Sparrow:
             compile_model=compile_model,
             cache=cache,
             resume=resume,
+            audit=audit,
+            previews=previews,
             limit_train=limit_train,
             limit_val=limit_val,
             quiet=q,
@@ -795,6 +801,34 @@ class Sparrow:
             self._tracker = None
         return summary
 
+    def optimize(
+        self,
+        *,
+        data: str | Path,
+        sizes: tuple[int, ...] | str = (320, 416, 640),
+        backends: tuple[str, ...] | str = ("auto", "onnx", "dense"),
+        target_precision: float = 0.90,
+        max_latency: float | None = None,
+        min_mask_ap: float | None = None,
+        runs: int = 30,
+        warmup: int = 5,
+        limit: int | None = None,
+        output: str | Path = "runs/optimize",
+        quiet: bool | None = None,
+    ) -> dict[str, Any]:
+        """Compare a saved checkpoint and exports on val, leaving the model unchanged.
+
+        Maximize box recall at IoU 0.50 subject to precision, optional p95 latency
+        (ms) and optional mask AP (0–100) constraints. For equal recall, prefer
+        fewer false positives, then lower p95.
+        Each runtime runs in its own Python process on this model's device.
+        """
+        from .optimization import optimize
+
+        return optimize(self, data=data, sizes=sizes, backends=backends, target_precision=target_precision,
+                        max_latency=max_latency, min_mask_ap=min_mask_ap, runs=runs, warmup=warmup,
+                        limit=limit, output=output, quiet=self.quiet if quiet is None else quiet)
+
     def val(
         self,
         *,
@@ -808,6 +842,10 @@ class Sparrow:
         protocol: str = "all",
         scorer: str = "v5",
         target_precision: float | None = None,
+        review: str | Path | None = None,
+        review_conf: float | None = None,
+        previews: int = 12,
+        errors: str | Path | None = None,
         limit: int | None = None,
         output: str | Path | None = None,
         quiet: bool | None = None,
@@ -816,7 +854,16 @@ class Sparrow:
 
         Set target_precision (e.g. 0.90) for overall and per-class box confidence
         thresholds at IoU 0.50. Unattainable targets return None.
+
+        review writes an offline HTML report. Set previews=0 to omit photos.
+        errors writes one JSONL record per image with missed or extra boxes.
+        Either option or review_conf adds operating_point to the returned metrics.
+        The review starts at review_conf, the overall precision target's cutoff
+        if attained, or 0.25 (at least conf). AP still uses the full score range.
         """
+        if output and any(p and Path(p).expanduser().resolve() == Path(output).expanduser().resolve()
+                          for p in (review, errors)):
+            raise ValueError("Choose different files for output, review and errors.")
         q = self.quiet if quiet is None else bool(quiet)
         res = evaluate_split(
             self.engine,
@@ -830,6 +877,10 @@ class Sparrow:
             protocol=protocol,
             scorer=scorer,
             target_precision=target_precision,
+            review=review,
+            review_conf=review_conf,
+            previews=previews,
+            errors=errors,
             task=self.task,
             model_category_ids=self.category_ids,
             model_class_names=list(self.names.values()),
@@ -850,6 +901,7 @@ class Sparrow:
         masks: bool | None = None,
         opset: int = 17,
         max_det: int = 640,
+        conf: float | None = None,
         half: bool = False,
         int8: bool = False,
         simplify: bool = True,
@@ -863,7 +915,9 @@ class Sparrow:
         solver_top_k: int | None = None,
         data: str | Path | None = None,
     ) -> Path:
-        """Export Sparrow to `.onnx` (FP32/FP16/INT8, 2-view `tta=True`, or pure-Conv `onnx-npu`), `openvino`, `tensorrt` (`.engine`), `coreml`, `safetensors`, `deployed`, or `torchscript`."""
+        """Export a deployable model. For ONNX or web, conf sets the default
+        prediction threshold in metadata. The graph retains its score range.
+        """
         if self.model is None:
             raise ValueError("Cannot re-export an already-compiled runtime artifact; load a `.pt` model or preset first.")
 
@@ -877,6 +931,15 @@ class Sparrow:
         inc_masks = (self.task == "segment") if masks is None else bool(masks)
         eff_task = "segment" if inc_masks else "detect"
         fmt = format.strip().lower()
+        if conf is not None:
+            if fmt not in ("web", "onnx", "onnx-npu", "onnx-tta", "npu"):
+                raise ValueError("A custom default confidence requires an ONNX or web export.")
+            if not 0 <= conf <= 1:
+                raise ValueError("conf must be between 0 and 1.")
+        if fmt == "web" and (half or int8 or dynamic or npu or tta):
+            raise ValueError("Web export requires fixed-size FP32 inference. Disable half, int8, dynamic, npu and tta.")
+        if fmt == "web" and inc_masks and self.task == "detect":
+            raise ValueError("To export masks, load a segmentation checkpoint.")
         if fmt in ("coreml", "mlpackage"):
             if coreml_input not in ("tensor", "image"):
                 raise ValueError("coreml_input must be 'tensor' or 'image'.")
@@ -923,6 +986,8 @@ class Sparrow:
             "predict_iou": 0.50,
             "mask_threshold": 0.47,
         }
+        if conf is not None:
+            export_meta["predict_conf"] = float(conf)
         if use_npu:
             export_meta["export_variant"] = "npu-pure-conv"
         elif use_tta:
@@ -990,11 +1055,24 @@ class Sparrow:
                     raw, simplify=simplify, int8=use_int8, calib_images=calib_imgs,
                     imgsz=(in_h, in_w), metadata=export_meta,
                 )
+                if fmt == "web":
+                    import onnx
+
+                    from ._web import prepare_web_model
+
+                    graph = onnx.load(final_onnx)
+                    fields = {p.key: p.value for p in graph.metadata_props}
+                    if not {"class_names", "num_classes", "task", "imgsz"}.issubset(fields):
+                        raise ValueError("Web export requires embedded Sparrow labels and image dimensions.")
+                    prepare_web_model(graph)
+                    onnx.save(graph, final_onnx)
                 final_onnx.replace(dest_onnx)
             return dest_onnx.resolve()
 
-        if fmt in ("onnx", "onnx-tta", "onnx-npu", "npu"):
+        if fmt in ("onnx", "web", "onnx-tta", "onnx-npu", "npu"):
             variant_tag = "_npu" if use_npu else ("_tta" if use_tta else "")
+            if fmt == "web":
+                variant_tag = "_web"
             if onnx_class is not None:
                 variant_tag += "_single"
             suffix_tag = "_int8" if int8 else ("_fp16" if half else "")

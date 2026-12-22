@@ -38,7 +38,7 @@ jobs:
 
   # This download has its own build and smoke test. It never enters the PyPI distribution.
   build-offline:
-    name: Build and verify Sparrow Offline
+    name: Build the browser starter and verify Sparrow Offline
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -48,12 +48,13 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - name: Fetch pinned browser runtime and build the single-file app
+      - name: Build both browser downloads with the same pinned runtime
         run: |
           python -m pip install onnx==1.21.0
           mkdir -p build/runtime
           (cd build/runtime && npm pack onnxruntime-web@1.22.0 --ignore-scripts --silent && tar -xzf onnxruntime-web-1.22.0.tgz package/dist)
           python offline/build.py --ort-dist build/runtime/package/dist
+          python mobile/build.py --ort-dist build/runtime/package/dist --out build/offline
           (cd build/offline && sha256sum --check Sparrow-Offline.sha256)
       - name: Check CPU inference and exports in a browser with networking disabled
         run: |
@@ -68,6 +69,7 @@ jobs:
           path: |
             build/offline/Sparrow-Offline.zip
             build/offline/Sparrow-Offline.sha256
+            build/offline/Sparrow-Web.zip
 
   build-and-verify:
     name: Test Suite Gate, Build Wheel & Clean-Machine Smoke Test
@@ -219,15 +221,14 @@ jobs:
           name: sparrow-vision-weights
           path: release_assets
 
-      # The website links to /releases/latest/download/Sparrow-Offline.zip.
-      # Attach the app before the draft becomes the latest release.
-      - name: Download verified offline app
+      # Both browser downloads are linked through /releases/latest/download/.
+      - name: Download browser assets
         uses: actions/download-artifact@v4
         with:
           name: sparrow-offline
           path: offline_assets
 
-      - name: Publish distributions, models and the offline app together
+      - name: Publish distributions, models and both browser downloads together
         uses: softprops/action-gh-release@v2
         with:
           fail_on_unmatched_files: true
@@ -235,6 +236,7 @@ jobs:
             dist/*
             offline_assets/Sparrow-Offline.zip
             offline_assets/Sparrow-Offline.sha256
+            offline_assets/Sparrow-Web.zip
             release_assets/build/onnx/*.onnx
             release_assets/build/onnx/ONNX-SHA256SUMS.txt
             release_assets/build/onnx/onnx_standalone.py

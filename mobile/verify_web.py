@@ -41,6 +41,16 @@ def verify(url, example, browser):
     page.wait_for_selector("#choose:enabled", timeout=60000)
     assert page.locator("#choices button", has_text="bird").count()
     print(page.locator("#choices").inner_text())
+    # Two class scores for one anchor. At ordinary prediction thresholds
+    # the browser should show the same single label as the Python SDK.
+    page.add_script_tag(url="./decoder.js")
+    assert page.evaluate("""() => {
+        const geom = {workW: 64, workH: 64, nw: 64, nh: 64, left: 0, top: 0};
+        const boxes = new Float32Array([10, 8, 24, 19, .6, 0, 10, 8, 24, 19, .7, 1]);
+        const labels = conf => decodeSparrowOnnx(boxes, null, null, geom, conf, ["tile", "counter"])
+            .map(box => box.name);
+        return [labels(.05), labels(.7), labels(.001)];
+    }""") == [["counter"], ["counter"], ["counter", "tile"]]
     check = page.evaluate("""async () => {
         const {Sparrow} = await import("./sparrow.js");
         const model = new Sparrow(), source = document.querySelector('#scene');
@@ -50,7 +60,26 @@ def verify(url, example, browser):
         const empty = prediction.objects.length === 0;
         model.close();
         const closed = await model.detect(source).then(() => false, () => true);
-        return busy && empty && closed && ["webgpu", "wasm"].includes(prediction.backend);
+        // Exercise the custom loader with an actual graph, including its embedded labels.
+        const custom = new Sparrow({modelURL: "./sparrow_web.onnx", backend: "wasm"});
+        // The worker should resize a large input from its own pixels while
+        // reporting boxes and cutouts in the smaller snapshot coordinates.
+        const large = document.createElement("canvas");
+        large.width = 2560;
+        large.height = 1820;
+        large.getContext("2d").drawImage(source, 0, 0, large.width, large.height);
+        const result = await custom.detect(large);
+        custom.close();
+        const bird = result.objects.find(o => o.name === "bird");
+        const fits = result.image.width === 1280 && result.image.height === 910
+            && result.objects.every(o => o.x1 >= 0 && o.y1 >= 0
+                && o.x2 <= result.image.width && o.y2 <= result.image.height
+                && o.ix1 + o.roiW <= result.image.width && o.iy1 + o.roiH <= result.image.height);
+        const invalid = new Sparrow({modelURL: "./skate.jpg"});
+        const rejected = await invalid.detect(source).then(() => false, () => true);
+        invalid.close();
+        return busy && empty && closed && ["webgpu", "wasm"].includes(prediction.backend)
+            && rejected && fits && result.task === "segment" && !!bird && bird.roiProb.length === bird.roiW * bird.roiH;
     }""")
     assert check and not errors and not external, (errors, external)
 

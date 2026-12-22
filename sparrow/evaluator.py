@@ -8,7 +8,7 @@ import json
 from contextlib import redirect_stdout
 from pathlib import Path
 import time
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 from PIL import Image
@@ -18,7 +18,7 @@ import torchvision
 from .backends import AdaptiveInferenceEngine, decode_raw_output
 from .cpu_masks import RoiMask
 from .data import image_tensor, letterbox, orient_image, restore_boxes
-from .datasets import SplitSpec, resolve_dataset
+from .datasets import ResolvedDataset, SplitSpec, resolve_dataset
 from .masks import fast_roi_masks
 from .sparse_rle import encode_rowmajor_masks_sparse
 from .ui import AdaptiveProgressBar, Style, clamp_to_width, supports_ansi, supports_unicode
@@ -649,7 +649,8 @@ def _box_iou_matrix_np(a: np.ndarray, b: np.ndarray, *, crowd: bool = False) -> 
     return inter / np.maximum(area_a[:, None] + area_b[None, :] - inter, 1e-7)
 
 
-def _choose_confidence(scores: np.ndarray, hits: np.ndarray, gt: int, target: float) -> dict[str, Any] | None:
+def _choose_confidence(scores: np.ndarray, hits: np.ndarray, gt: int, target: float,
+                       floor: float = 0.0) -> dict[str, Any] | None:
     """Maximize recall at the requested precision on descending, matched box scores."""
     if not gt or not scores.size:
         return None
@@ -662,8 +663,17 @@ def _choose_confidence(scores: np.ndarray, hits: np.ndarray, gt: int, target: fl
     # For equal recall, prefer the threshold with fewer false positives.
     k = valid[tp[valid].argmax()]
     found, kept = int(tp[k]), int(ends[k]) + 1
+    # A cutoff exactly on the weakest match is fragile after FP32 export.
+    # Allow up to 0.01 percentage points of score drift, staying strictly
+    # above the next score even after a cast back to the model's precision.
+    last = float(scores[kept - 1])
+    below = max(floor, float(scores[kept])) if kept < len(scores) else floor
+    cutoff = max(last - 1e-4, (last + below) / 2)
+    if float(scores.dtype.type(cutoff)) <= below or cutoff > last:
+        cutoff = last
+    cutoff = max(floor, cutoff)
     return {
-        "conf": float(scores[kept - 1]), "precision": found / kept, "recall": found / gt,
+        "conf": cutoff, "precision": found / kept, "recall": found / gt,
         "tp": found, "fp": kept - found, "fn": gt - found,
     }
 
@@ -675,6 +685,8 @@ def _compute_yolo_and_f1_metrics(
     class_names: list[str],
     target_precision: float | None = None,
     crowds: dict[int, list[tuple[int, list[float]]]] | None = None,
+    matches: dict[int, np.ndarray] | None = None,
+    score_floor: float = 0.0,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any] | None]:
     """Compute Ultralytics-style continuous-envelope PR AP (`yolo` protocol) and CRDDC `F1@0.5` sweep."""
     iou_thrs = np.linspace(0.50, 0.95, 10, dtype=np.float64)
@@ -696,6 +708,10 @@ def _compute_yolo_and_f1_metrics(
         order = np.argsort(-pr_s)
         pr_b, pr_s, pr_c = pr_b[order], pr_s[order], pr_c[order]
         correct = np.zeros((len(pr_b), len(iou_thrs)), dtype=bool)
+        if matches is not None:
+            # Original detection order. A nonnegative index points to the matched
+            # ground truth, -1 is an extra prediction, -2 is ignored in a crowd.
+            matches[img_id] = np.full(len(pr_b), -1, dtype=np.int32)
         if len(gt_b) > 0:
             ious = _box_iou_matrix_np(pr_b, gt_b)
             for j, thr in enumerate(iou_thrs):
@@ -710,14 +726,19 @@ def _compute_yolo_and_f1_metrics(
                     if best_g >= 0:
                         matched_gt.add(best_g)
                         correct[pi, j] = True
-        if target_precision is not None:
+                        if matches is not None and j == 0:
+                            matches[img_id][order[pi]] = best_g
+        if target_precision is not None or matches is not None:
             # Crowd boxes can contain many valid, unlabeled individuals. Ignore
             # unmatched detections covered by a same-class crowd at IoA >= .50.
             include = np.ones(len(pr_b), dtype=bool)
             for label, box in (crowds or {}).get(img_id, []):
                 overlap = _box_iou_matrix_np(pr_b, np.asarray([box]), crowd=True)[:, 0]
                 include &= correct[:, 0] | (pr_c != label) | (overlap < 0.50)
-            eligible.append(include)
+            if matches is not None:
+                matches[img_id][order[~include]] = -2
+            if target_precision is not None:
+                eligible.append(include)
         tp_list.append(correct)
         conf_list.append(pr_s)
         pcls_list.append(pr_c)
@@ -743,7 +764,9 @@ def _compute_yolo_and_f1_metrics(
     tp_all, conf_all, pcls_all = tp_all[global_ord], conf_all[global_ord], pcls_all[global_ord]
     if target_precision is not None:
         use = np.concatenate(eligible)[global_ord]
-        confidence["overall"] = _choose_confidence(conf_all[use], tp_all[use, 0], int(total_gt_per_cls.sum()), target_precision)
+        confidence["overall"] = _choose_confidence(
+            conf_all[use], tp_all[use, 0], int(total_gt_per_cls.sum()), target_precision, score_floor
+        )
 
     # 1. Ultralytics-style continuous-envelope PR curve integration
     ap_matrix = np.zeros((num_classes, len(iou_thrs)), dtype=np.float64)
@@ -761,7 +784,7 @@ def _compute_yolo_and_f1_metrics(
         if target_precision is not None:
             selected = cm & use
             confidence["per_class"][class_names[c]] = _choose_confidence(
-                conf_all[selected], tp_all[selected, 0], n_gt, target_precision
+                conf_all[selected], tp_all[selected, 0], n_gt, target_precision, score_floor
             )
         if not cm.any():
             p_curves.append(np.zeros_like(px))
@@ -1315,7 +1338,7 @@ def _build_pred_to_dataset_class_map(
 
 def evaluate_split(
     engine: AdaptiveInferenceEngine,
-    data: str | Path,
+    data: str | Path | ResolvedDataset,
     *,
     split: str = "val",
     imgsz: int = 640,
@@ -1329,11 +1352,28 @@ def evaluate_split(
     model_category_ids: list[int] | None = None,
     model_class_names: list[str] | None = None,
     target_precision: float | None = None,
+    review: str | Path | None = None,
+    review_conf: float | None = None,
+    previews: int = 12,
+    errors: str | Path | None = None,
     limit: int | None = None,
     quiet: bool = False,
+    _on_boxes: Callable | None = None,
 ) -> dict[str, Any]:
     """Evaluate a `Sparrow` engine on `val` or `test` under `coco`, `yolo`, `f1`, `auto`, or `all` standards."""
     proto_key = protocol.strip().lower()
+    reviewing = review is not None or errors is not None or review_conf is not None
+    if reviewing:
+        if split == "test" and target_precision is not None:
+            raise ValueError("Choose target_precision on val. Supply the resulting review_conf on test.")
+        if review is not None and Path(review).suffix.lower() != ".html":
+            raise ValueError("Choose an .html file for review.")
+        if errors is not None and Path(errors).suffix.lower() != ".jsonl":
+            raise ValueError("Choose a .jsonl file for errors.")
+        if type(previews) is not int or previews < 0:
+            raise ValueError("previews must be a nonnegative integer.")
+        if not 0 <= conf <= 1 or (review_conf is not None and not conf <= review_conf <= 1):
+            raise ValueError("Use 0 <= conf <= review_conf <= 1. Lower conf to retain more predictions.")
     if target_precision is not None and not 0 < target_precision <= 1:
         raise ValueError("target_precision must be greater than 0 and at most 1 (e.g. 0.90).")
     if proto_key not in ("all", "coco", "yolo", "f1", "auto"):
@@ -1347,10 +1387,9 @@ def evaluate_split(
                 "Install with `pip install sparrow-vision[coco]` or pass `protocol='yolo'` / `protocol='auto'`."
             ) from exc
 
-    ds = resolve_dataset(data)
+    ds = data if isinstance(data, ResolvedDataset) else resolve_dataset(data, _splits=(split,))
     if split not in ds.splits:
-        avail = list(ds.splits.keys())
-        raise ValueError(f"Split '{split}' not found in dataset '{ds.name}'. Available splits: {avail}")
+        raise ValueError(f"Split '{split}' not found in dataset '{ds.name}'. Check the split name and paths.")
     spec: SplitSpec = ds.splits[split]
     raw_coco = json.loads(spec.annotations_json.read_text(encoding="utf-8"))
     images = raw_coco.get("images", [])
@@ -1359,6 +1398,8 @@ def evaluate_split(
             raise ValueError(f"limit must be a positive integer when specified, got {limit!r}")
         images = images[: int(limit)]
     eval_img_ids = [int(im["id"]) for im in images]
+    if reviewing and len(set(eval_img_ids)) != len(images):
+        raise ValueError("Each image needs a unique ID for prediction review.")
 
     eff_task = (
         ("segment" if spec.has_masks else "detect")
@@ -1381,7 +1422,7 @@ def evaluate_split(
     for a in raw_coco.get("annotations", []):
         if int(a.get("iscrowd", 0)) == 0:
             anns_grouped[int(a["image_id"])].append(a)
-        elif target_precision is not None and int(a["category_id"]) in cid_to_idx:
+        elif (target_precision is not None or reviewing) and int(a["category_id"]) in cid_to_idx:
             x, y, w, h = a["bbox"]
             crowds[int(a["image_id"])].append((cid_to_idx[int(a["category_id"])], [x, y, x + w, y + h]))
     for im in images:
@@ -1529,8 +1570,10 @@ def evaluate_split(
     elapsed = max(1e-6, time.perf_counter() - t0)
     ms_per_img = (elapsed * 1000.0) / max(1, len(images))
 
+    matches = {} if reviewing or _on_boxes is not None else None
     yolo_m, f1_m, confidence = _compute_yolo_and_f1_metrics(
-        preds_by_img, gts_by_img, len(ds.class_names), ds.class_names, target_precision, crowds
+        preds_by_img, gts_by_img, len(ds.class_names), ds.class_names, target_precision, crowds, matches,
+        score_floor=conf,
     )
     coco_m = None
     if proto_key in ("coco", "all", "auto"):
@@ -1579,6 +1622,19 @@ def evaluate_split(
         result["mask_mAP50"] = coco_m["segm"]["mAP50"]
         result["mask_mAP50_95"] = coco_m["segm"]["mAP50_95"]
 
+    if _on_boxes is not None:
+        _on_boxes(images, preds_by_img, matches)
+    if reviewing:
+        from ._review import review_predictions
+
+        review_predictions(
+            result, images, spec.images_dir, ds.class_names, gts_by_img, preds_by_img, matches,
+            floor=conf, cutoff=review_conf, size=imgsz, max_det=max_det, limit=limit,
+            nms_iou=iou if use_ref_scorer else eff_iou,
+            path=review, previews=previews, errors=errors,
+            annotations=anns_grouped if want_masks else None, masks=coco_seg_preds, crowds=crowds,
+        )
+
     if not quiet:
         print_eval_summary(result)
     return result
@@ -1591,6 +1647,13 @@ def print_eval_summary(res: dict[str, Any]) -> None:
     sep = "│" if uni else "|"
     rule = ("─" if uni else "-") * 78
     print(st.dim(rule))
+    if "operating_point" in res:
+        point = res["operating_point"]
+        print(f"Boxes at {point['conf']:.4g} confidence and 0.50 IoU {dot} "
+              f"{point['tp']} matched, {point['fn']} missed, {point['fp']} extra")
+        for key in ("review", "errors"):
+            if key in res:
+                print(f"{key.title()} {dot} {res[key]}")
     print(
         st.bold(
             f"Validation Summary {dot} {res['dataset']}:{res['split']} ({res['images']} imgs, mode={res['mode']}) "

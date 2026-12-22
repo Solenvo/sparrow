@@ -3103,9 +3103,12 @@ for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=
     });
   }
 
-  function decodeSparrowOnnx(dets, coefs, protos, geom, confThresh) {
+  function decodeSparrowOnnx(dets, coefs, protos, geom, confThresh, names = COCO_NAMES) {
     var numRows = Math.floor(dets.length / 6);
-    var floorScore = Math.min(confThresh, 0.05);
+    var maskDim = coefs && numRows ? coefs.length / numRows : 0;
+    var customModel = names !== COCO_NAMES;
+    var minScore = customModel ? Math.fround(confThresh) : confThresh;
+    var floorScore = Math.min(minScore, 0.05);
     var cands = [];
     for (var i = 0; i < numRows; i++) {
       var sc = dets[i * 6 + 4];
@@ -3114,6 +3117,12 @@ for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=
         var y1 = dets[i * 6 + 1];
         var x2 = dets[i * 6 + 2];
         var y2 = dets[i * 6 + 3];
+        var cls = dets[i * 6 + 5];
+        if (customModel && !(Math.max(x1, geom.left) < Math.min(x2, geom.left + geom.nw) &&
+                             Math.max(y1, geom.top) < Math.min(y2, geom.top + geom.nh))) continue;
+        if (!Number.isInteger(cls) || cls < 0 || cls >= names.length) {
+          throw new Error("Class ID " + cls + " is missing from the model labels.");
+        }
         cands.push({
           row: i,
           x1: x1,
@@ -3122,11 +3131,23 @@ for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=
           y2: y2,
           area: Math.max(0, x2 - x1) * Math.max(0, y2 - y1),
           score: sc,
-          cls: Math.max(0, Math.min(79, Math.round(dets[i * 6 + 5])))
+          cls: cls
         });
       }
     }
     cands.sort(function (a, b) { return b.score - a.score; });
+
+    // Custom exports can pack two class scores for one anchor. As in the
+    // Python ONNX decoder, keep its best label before suppression and voting.
+    if (customModel && confThresh > 0.01 && cands.length > 1) {
+      var seenBoxes = new Set();
+      cands = cands.filter(function (candidate) {
+        var key = [candidate.x1, candidate.y1, candidate.x2, candidate.y2].join(",");
+        if (seenBoxes.has(key)) return false;
+        seenBoxes.add(key);
+        return true;
+      });
+    }
 
     var n = cands.length;
     var sup = new Uint8Array(n);
@@ -3146,7 +3167,7 @@ for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=
 
     for (var p = 0; p < n; p++) {
       if (sup[p]) continue;
-      if (cands[p].score >= confThresh) {
+      if (cands[p].score >= minScore) {
         keptIdx.push(p);
         if (keptIdx.length >= maxDet) break;
       }
@@ -3159,15 +3180,15 @@ for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=
 
     var sx = geom.nw / Math.max(1, geom.workW);
     var sy = geom.nh / Math.max(1, geom.workH);
-    var pw = 160;
-    var ph = 160;
+    var pw = (geom.inputW ?? 640) / 4;
+    var ph = (geom.inputH ?? 640) / 4;
     var planeProto = pw * ph;
     var instances = [];
 
     for (var k = 0; k < keptIdx.length; k++) {
       var anchor = cands[keptIdx[k]];
       var vx1 = 0, vy1 = 0, vx2 = 0, vy2 = 0, bwSum = 0;
-      var kk = new Float32Array(32);
+      var kk = coefs ? new Float32Array(maskDim) : null;
       var cwSum = 0;
 
       for (var m = 0; m < n; m++) {
@@ -3184,10 +3205,10 @@ for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=
           vx2 += wBox * cm.x2;
           vy2 += wBox * cm.y2;
           bwSum += wBox;
-          if (ov >= 0.75) {
+          if (coefs && ov >= 0.75) {
             var wCoef = (rel2 * rel2 * rel2);
-            var cOff = cm.row * 32;
-            for (var d = 0; d < 32; d++) kk[d] += wCoef * coefs[cOff + d];
+            var cOff = cm.row * maskDim;
+            for (var d = 0; d < maskDim; d++) kk[d] += wCoef * coefs[cOff + d];
             cwSum += wCoef;
           }
         }
@@ -3197,13 +3218,6 @@ for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=
       var by1 = bwSum > 0 ? (vy1 / bwSum) : anchor.y1;
       var bx2 = bwSum > 0 ? (vx2 / bwSum) : anchor.x2;
       var by2 = bwSum > 0 ? (vy2 / bwSum) : anchor.y2;
-      if (cwSum > 0) {
-        for (var d2 = 0; d2 < 32; d2++) kk[d2] /= cwSum;
-      } else {
-        var aOff = anchor.row * 32;
-        for (var d3 = 0; d3 < 32; d3++) kk[d3] = coefs[aOff + d3];
-      }
-
       var nx1 = Math.max(0, Math.min(geom.workW, (bx1 - geom.left) / sx));
       var ny1 = Math.max(0, Math.min(geom.workH, (by1 - geom.top) / sy));
       var nx2 = Math.max(0, Math.min(geom.workW, (bx2 - geom.left) / sx));
@@ -3215,6 +3229,23 @@ for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=
       var ix2 = Math.min(geom.workW, Math.ceil(nx2 - 0.5));
       var iy2 = Math.min(geom.workH, Math.ceil(ny2 - 0.5));
       if (ix2 <= ix1 || iy2 <= iy1) continue;
+
+      var obj = {
+        x1: nx1, y1: ny1, x2: nx2, y2: ny2,
+        score: anchor.score,
+        cls: anchor.cls,
+        name: names[anchor.cls],
+        color: EDITORIAL_PALETTE[anchor.cls % EDITORIAL_PALETTE.length]
+      };
+      instances.push(obj);
+      if (!coefs) continue;
+
+      if (cwSum > 0) {
+        for (var d2 = 0; d2 < maskDim; d2++) kk[d2] /= cwSum;
+      } else {
+        var aOff = anchor.row * maskDim;
+        for (var d3 = 0; d3 < maskDim; d3++) kk[d3] = coefs[aOff + d3];
+      }
 
       var px1 = Math.max(0, Math.floor(bx1 * 0.25) - 1);
       var py1 = Math.max(0, Math.floor(by1 * 0.25) - 1);
@@ -3228,7 +3259,7 @@ for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=
         for (var px = px1; px < px2; px++) {
           var pIdx = py * pw + px;
           var dot = 0;
-          for (var ch = 0; ch < 32; ch++) {
+          for (var ch = 0; ch < maskDim; ch++) {
             dot += protos[ch * planeProto + pIdx] * kk[ch];
           }
           protoLogits[(py - py1) * patchW + (px - px1)] = dot;
@@ -3262,16 +3293,7 @@ for res in model.track("atrium.mp4", stream=True, imgsz=800, conf=0.35, classes=
         }
       }
 
-      instances.push({
-        x1: nx1, y1: ny1, x2: nx2, y2: ny2,
-        ix1: ix1, iy1: iy1, ix2: ix2, iy2: iy2,
-        roiW: roiW, roiH: roiH,
-        roiProb: roiProb,
-        score: anchor.score,
-        cls: anchor.cls,
-        name: COCO_NAMES[anchor.cls] || ("class_" + anchor.cls),
-        color: EDITORIAL_PALETTE[anchor.cls % EDITORIAL_PALETTE.length]
-      });
+      Object.assign(obj, {ix1, iy1, ix2, iy2, roiW, roiH, roiProb});
     }
     return instances;
   }

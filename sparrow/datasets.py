@@ -42,6 +42,7 @@ class SplitSpec:
     num_images: int
     num_instances: int
     has_masks: bool
+    skipped_paths: dict[str, list[str]] | None = None
 
 
 @dataclass
@@ -254,7 +255,7 @@ def _parse_names_field(raw_names: Any, nc: int | None = None) -> list[str]:
     return []
 
 
-def _list_images(source: Path) -> list[Path]:
+def _list_images(source: Path, missing: list[str]) -> list[Path]:
     if source.is_file() and source.suffix.lower() == ".txt":
         base = source.parent
         out = []
@@ -267,6 +268,8 @@ def _list_images(source: Path) -> list[Path]:
                 p = (base / p).resolve()
             if p.exists():
                 out.append(p)
+            else:
+                missing.append(s)
         return sorted(out)
     if source.is_dir():
         in_splits = "sparrow_splits" in source.parts
@@ -338,14 +341,25 @@ def _build_coco_from_yolo_split(
     cache_dir: Path,
     *,
     exif_transpose: bool = True,
+    audit: bool = False,
 ) -> SplitSpec:
     sources = img_source if isinstance(img_source, list) else [img_source]
-    imgs = list(dict.fromkeys(ip for source in sources for ip in _list_images(source)))
+    # File-list exclusions are per invocation. Several manifests can resolve to
+    # the same cached annotations while differing in missing or repeated paths.
+    missing, repeated = [], []
+    unique: dict[Path, None] = {}
+    for source in sources:
+        for path in _list_images(source, missing):
+            if path in unique:
+                repeated.append(path.name)
+            unique[path] = None
+    imgs = list(unique)
+    skipped = {"missing_path": missing, "repeated_path": repeated}
     if not imgs:
         raise FileNotFoundError(f"No images found for split '{split_name}' at {img_source}")
 
     # Cache fingerprint across full image membership + label files (exact bytes up to 5,000 images)
-    h_sig = hashlib.sha1(b"yolo-displayed-coordinates-v2" if exif_transpose else b"yolo-stored-coordinates-v2")
+    h_sig = hashlib.sha1(b"yolo-displayed-coordinates-v3" if exif_transpose else b"yolo-stored-coordinates-v3")
     h_sig.update(json.dumps({"n": len(imgs), "names": class_names}, sort_keys=True).encode("utf-8"))
     read_label_bytes = len(imgs) <= 5000
     for ip in imgs:
@@ -376,35 +390,59 @@ def _build_coco_from_yolo_split(
     if cached.is_file():
         spec, names, _ = _inspect_coco_json(common_root, cached)
         class_names.extend(names[len(class_names):])
+        spec.skipped_paths = skipped
         return spec
 
     def _read_one(idx_and_p: tuple[int, Path]):
         idx, ip = idx_and_p
-        with Image.open(ip) as im:
-            w, h = im.size
-            orientation = exif_orientation(im) if exif_transpose else 1
+        issues = collections.Counter()
+        rel = ip.relative_to(common_root).as_posix()
+        try:
+            with Image.open(ip) as im:
+                w, h = im.size
+                orientation = exif_orientation(im) if exif_transpose else 1
+        except (OSError, Image.DecompressionBombError):
+            if not audit:
+                raise
+            return idx + 1, rel, 0, 0, [], False, 1, {"unreadable": 1}
         if orientation in (5, 6, 7, 8):
             w, h = h, w
-        rel = ip.relative_to(common_root).as_posix()
         lp = _infer_yolo_label_path(ip)
         anns = []
         has_poly = False
-        if lp.is_file():
-            for line in lp.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if not lp.is_file():
+            issues["missing_label"] += 1
+        else:
+            for lineno, line in enumerate(lp.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
                 toks = line.strip().split()
-                if len(toks) < 5:
+                if not toks:
                     continue
-                cid = int(float(toks[0]))
-                vals = [float(x) for x in toks[1:]]
+                if len(toks) != 5 and (len(toks) < 7 or len(toks) % 2 == 0):
+                    issues["skipped_shape"] += 1
+                    continue
+                try:
+                    cls, *vals = map(float, toks)
+                    if not cls.is_integer() or not 0 <= cls < 100_000 or not all(map(math.isfinite, vals)):
+                        raise ValueError
+                    cid = int(cls)
+                except ValueError:
+                    if not audit:
+                        raise ValueError(f"{lp} line {lineno} needs a nonnegative integer class ID "
+                                         "and finite numeric coordinates.") from None
+                    issues["invalid_row"] += 1
+                    continue
+                before = len(anns)
                 if len(vals) == 4:
                     cx, cy, bw, bh = vals
+                    clipped = (cx - bw / 2 < 0 or cy - bh / 2 < 0 or cx + bw / 2 > 1 or cy + bh / 2 > 1)
                     x0 = max(0.0, (cx - 0.5 * bw) * w)
                     y0 = max(0.0, (cy - 0.5 * bh) * h)
                     x1 = min(float(w), (cx + 0.5 * bw) * w)
                     y1 = min(float(h), (cy + 0.5 * bh) * h)
                     if x1 - x0 >= 0.5 and y1 - y0 >= 0.5:
                         anns.append((cid, [round(x0, 2), round(y0, 2), round(x1 - x0, 2), round(y1 - y0, 2)], []))
-                elif len(vals) >= 6 and len(vals) % 2 == 0:
+                else:
+                    clipped = min(vals) < 0 or max(vals) > 1
                     xs = [min(float(w), max(0.0, vals[k] * w)) for k in range(0, len(vals), 2)]
                     ys = [min(float(h), max(0.0, vals[k] * h)) for k in range(1, len(vals), 2)]
                     x0, x1 = min(xs), max(xs)
@@ -415,13 +453,20 @@ def _build_coco_from_yolo_split(
                             poly.extend([round(px, 2), round(py, 2)])
                         anns.append((cid, [round(x0, 2), round(y0, 2), round(x1 - x0, 2), round(y1 - y0, 2)], [poly]))
                         has_poly = True
-        return idx + 1, rel, w, h, anns, has_poly, orientation
+                if len(anns) == before:
+                    issues["skipped_size"] += 1
+                else:
+                    if clipped:
+                        issues["clipped"] += 1
+                    if class_names and cid >= len(class_names):
+                        issues["extra_class"] += 1
+        return idx + 1, rel, w, h, anns, has_poly, orientation, issues
 
     with ThreadPoolExecutor(max_workers=min(16, max(2, os.cpu_count() or 4))) as ex:
         parsed = list(ex.map(_read_one, enumerate(imgs)))
 
     max_cid = len(class_names) - 1
-    for _, _, _, _, anns, _, _ in parsed:
+    for _, _, _, _, anns, _, _, _ in parsed:
         for cid, _, _ in anns:
             if cid > max_cid:
                 max_cid = cid
@@ -432,8 +477,10 @@ def _build_coco_from_yolo_split(
     coco_anns = []
     ann_id = 1
     any_poly = False
-    for img_id, rel, w, h, anns, has_poly, orientation in parsed:
+    for img_id, rel, w, h, anns, has_poly, orientation, issues in parsed:
         coco_imgs.append({"id": img_id, "file_name": rel, "width": w, "height": h})
+        if issues:
+            coco_imgs[-1]["sparrow_import"] = dict(issues)
         if 2 <= orientation <= 8:
             coco_imgs[-1]["sparrow_exif_transpose"] = True
         any_poly = any_poly or has_poly
@@ -456,8 +503,12 @@ def _build_coco_from_yolo_split(
         "annotations": coco_anns,
         "categories": [{"id": i, "name": nm} for i, nm in enumerate(class_names)],
     }
+    if audit and any("invalid_row" in row[7] or "unreadable" in row[7] for row in parsed):
+        # A tolerant audit may inspect files that would stop training. Never use
+        # that partial conversion as a training cache, even on a later invocation.
+        ann_json = ann_json.with_suffix(".audit.json")
     ann_json = _write_annotation_cache(ann_json, payload)
-    return SplitSpec(common_root, ann_json, len(coco_imgs), len(coco_anns), any_poly)
+    return SplitSpec(common_root, ann_json, len(coco_imgs), len(coco_anns), any_poly, skipped)
 
 
 def _build_coco_from_voc_dir(
@@ -631,7 +682,8 @@ def _resolve_yolo_split_path(yaml_dir: Path, root: Path, rel_str: str) -> Path:
     raise FileNotFoundError(f"Could not locate dataset split path '{rel_str}' relative to {root}")
 
 
-def resolve_dataset(data: str | Path, *, classes: list[str] | None = None) -> ResolvedDataset:
+def resolve_dataset(data: str | Path, *, classes: list[str] | None = None,
+                    _audit: bool = False, _splits: tuple[str, ...] | None = None) -> ResolvedDataset:
     """Auto-detect and load any Sparrow YAML, Ultralytics YOLO YAML, COCO folder/JSON, VOC XML folder, or `roboflow://` URI."""
     s_raw = str(data).strip()
     if s_raw.lower().startswith(("roboflow://", "https://universe.roboflow.com/", "https://app.roboflow.com/")):
@@ -661,6 +713,8 @@ def resolve_dataset(data: str | Path, *, classes: list[str] | None = None) -> Re
             cat_ids: list[int] = []
             has_masks = False
             for sp_raw, sp_name in (("train", "train"), ("val", "val"), ("valid", "val"), ("test", "test")):
+                if _splits and sp_name not in _splits:
+                    continue
                 sub = cfg.get(sp_raw)
                 if not isinstance(sub, dict) or "annotations" not in sub:
                     continue
@@ -683,11 +737,11 @@ def resolve_dataset(data: str | Path, *, classes: list[str] | None = None) -> Re
         splits = {}
         has_masks = False
         for sp_key, norm_key in (("train", "train"), ("val", "val"), ("valid", "val"), ("test", "test")):
-            if sp_key not in cfg or not cfg[sp_key]:
+            if (_splits and norm_key not in _splits) or sp_key not in cfg or not cfg[sp_key]:
                 continue
             raw_paths = cfg[sp_key] if isinstance(cfg[sp_key], list) else [cfg[sp_key]]
             sp_src = [_resolve_yolo_split_path(p.parent, root, str(item)) for item in raw_paths]
-            spec = _build_coco_from_yolo_split(norm_key, sp_src, names, cache_dir, exif_transpose=exif_transpose)
+            spec = _build_coco_from_yolo_split(norm_key, sp_src, names, cache_dir, exif_transpose=exif_transpose, audit=_audit)
             splits[norm_key] = spec
             has_masks = has_masks or spec.has_masks
         return ResolvedDataset(p.stem, root, splits, names, list(range(len(names))), has_masks)
@@ -701,12 +755,14 @@ def resolve_dataset(data: str | Path, *, classes: list[str] | None = None) -> Re
     if p.is_dir():
         for yname in ("data.yaml", "dataset.yaml"):
             if (p / yname).is_file():
-                return resolve_dataset(p / yname, classes=classes)
+                return resolve_dataset(p / yname, classes=classes, _audit=_audit, _splits=_splits)
 
         # Check Roboflow COCO layout: `train/_annotations.coco.json`, `valid/_annotations.coco.json`
         rf_splits: dict[str, SplitSpec] = {}
         names, cat_ids, has_masks = [], [], False
         for sub_dir, norm_key in (("train", "train"), ("valid", "val"), ("val", "val"), ("test", "test")):
+            if _splits and norm_key not in _splits:
+                continue
             ann_cand = p / sub_dir / "_annotations.coco.json"
             if ann_cand.is_file():
                 spec, nm, cids = _inspect_coco_json(p / sub_dir, ann_cand)
@@ -726,7 +782,7 @@ def resolve_dataset(data: str | Path, *, classes: list[str] | None = None) -> Re
                 for jf in jsons:
                     low = jf.stem.lower()
                     sk = "train" if "train" in low else ("val" if "val" in low else ("test" if "test" in low else None))
-                    if sk:
+                    if sk and (not _splits or sk in _splits):
                         img_sub = p / ("train2017" if (p / "train2017").exists() and sk == "train" else ("val2017" if (p / "val2017").exists() and sk == "val" else sk))
                         if not img_sub.exists():
                             img_sub = p / "images" / sk if (p / "images" / sk).exists() else p
@@ -750,10 +806,11 @@ def resolve_dataset(data: str | Path, *, classes: list[str] | None = None) -> Re
             y_splits: dict[str, SplitSpec] = {}
             y_names: list[str] = list(classes) if classes else []
             for sub, nk in (("train", "train"), ("val", "val"), ("valid", "val"), ("test", "test")):
-                if (p / "images" / sub).is_dir():
-                    y_splits[nk] = _build_coco_from_yolo_split(nk, p / "images" / sub, y_names, cache_dir)
-            if not y_splits:
-                y_splits["train"] = _build_coco_from_yolo_split("train", p / "images", y_names, cache_dir)
+                if (not _splits or nk in _splits) and (p / "images" / sub).is_dir():
+                    y_splits[nk] = _build_coco_from_yolo_split(nk, p / "images" / sub, y_names, cache_dir, audit=_audit)
+            has_split_dirs = any((p / "images" / k).is_dir() for k in ("train", "val", "valid", "test"))
+            if not has_split_dirs and (not _splits or "train" in _splits):
+                y_splits["train"] = _build_coco_from_yolo_split("train", p / "images", y_names, cache_dir, audit=_audit)
             hm = any(s.has_masks for s in y_splits.values())
             return ResolvedDataset(p.name, p, y_splits, y_names, list(range(len(y_names))), hm)
 
@@ -1419,81 +1476,28 @@ def split_dataset(
     return coco_yaml_path
 
 
-def audit_dataset(data: str | Path, *, imgsz: int = 640) -> dict[str, Any]:
-    """Run a fast structural & geometric quality audit on any dataset."""
-    ds = resolve_dataset(data)
-    split_reports: dict[str, Any] = {}
-    recommendations: list[str] = []
+def audit_dataset(
+    data: str | Path, *, imgsz: int = 640, deep: bool = False,
+    output: str | Path | None = None, previews: int = 12,
+    splits: tuple[str, ...] | str | None = None,
+) -> dict[str, Any]:
+    """Inspect labels and geometry. Optionally compare pixels and write a local HTML report.
 
-    for sp_name, spec in ds.splits.items():
-        raw = json.loads(spec.annotations_json.read_text(encoding="utf-8"))
-        imgs = {int(im["id"]): im for im in raw.get("images", [])}
-        anns = raw.get("annotations", [])
-        imgs_with_anns = set()
-        cls_counts: collections.Counter[int] = collections.Counter()
-        tiny_lt8px = 0
-        aspect_ratios: list[float] = []
-        panoramic_imgs = 0
+    By default includes all splits. Pass splits=("train", "val") to set test aside.
+    Use previews=0 for a report without embedded images.
+    The audit never edits source data or changes which examples are used for training.
+    """
+    from ._audit import inspect_dataset
 
-        for im in imgs.values():
-            w, h = float(im.get("width", 640)), float(im.get("height", 640))
-            if w >= 1600 and (w / max(1.0, h)) >= 1.5:
-                panoramic_imgs += 1
-
-        for a in anns:
-            iid = int(a["image_id"])
-            imgs_with_anns.add(iid)
-            cls_counts[int(a["category_id"])] += 1
-            im = imgs.get(iid)
-            if im:
-                iw, ih = max(1.0, float(im["width"])), max(1.0, float(im["height"]))
-                r = min(imgsz / iw, imgsz / ih)
-                bx, by, bw, bh = [float(v) for v in a["bbox"]]
-                if min(bw * r, bh * r) < 8.0 and math.sqrt(max(0.0, bw * bh)) * r < 12.0:
-                    tiny_lt8px += 1
-                if bw > 0 and bh > 0:
-                    aspect_ratios.append(max(bw / bh, bh / bw))
-
-        n_img = max(1, len(imgs))
-        n_empty = len(imgs) - len(imgs_with_anns)
-        empty_pct = 100.0 * n_empty / n_img
-        pan_pct = 100.0 * panoramic_imgs / n_img
-        tiny_pct = 100.0 * tiny_lt8px / max(1, len(anns))
-        p90_ar = float(np.percentile(aspect_ratios, 90)) if aspect_ratios else 1.0
-
-        cat_id_to_name = {cid: nm for cid, nm in zip(ds.category_ids, ds.class_names)}
-        split_reports[sp_name] = {
-            "images": len(imgs),
-            "instances": len(anns),
-            "empty_images": n_empty,
-            "empty_pct": round(empty_pct, 2),
-            "panoramic_pct": round(pan_pct, 2),
-            "tiny_boxes_lt8px_pct": round(tiny_pct, 2),
-            "aspect_ratio_p90": round(p90_ar, 2),
-            "has_masks": spec.has_masks,
-            "per_class": {cat_id_to_name.get(k, str(k)): int(v) for k, v in sorted(cls_counts.items())},
-        }
-
-        if sp_name == "train":
-            if pan_pct >= 5.0:
-                recommendations.append(
-                    f"{pan_pct:.1f}% wide panoramic images detected -> use `mode='foveated'` or `mode='multiscale'` at eval."
-                )
-            if empty_pct >= 25.0:
-                recommendations.append(
-                    f"{empty_pct:.1f}% natural empty background images -> keep all empty frames (do NOT prune backgrounds)."
-                )
-            if p90_ar >= 5.0:
-                recommendations.append(
-                    f"Elongated objects (p90 aspect ratio {p90_ar:.1f}:1) -> Sparrow's 1x5/5x1 strip RepDW scaffolds will activate automatically."
-                )
-
-    return {
-        "dataset": ds.name,
-        "root": str(ds.root),
-        "num_classes": len(ds.class_names),
-        "class_names": ds.class_names,
-        "recommended_task": "segment" if ds.has_masks else "detect",
-        "splits": split_reports,
-        "recommendations": recommendations,
-    }
+    if isinstance(splits, str):
+        splits = tuple(s.strip() for s in splits.split(","))
+    if splits is not None and (not splits or set(splits) - {"train", "val", "test"}):
+        raise ValueError("Choose splits from train, val and test.")
+    ds = resolve_dataset(data, _audit=True, _splits=splits)
+    if splits is not None:
+        missing = set(splits) - ds.splits.keys()
+        if missing:
+            raise ValueError(f"Dataset has no {', '.join(sorted(missing))} split. Check your dataset paths.")
+        ds.splits = {k: v for k, v in ds.splits.items() if k in splits}
+        ds.has_masks = any(s.has_masks for s in ds.splits.values())
+    return inspect_dataset(ds, imgsz, deep, output, previews)

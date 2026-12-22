@@ -17,7 +17,7 @@ h1,h2{font:normal clamp(30px,4vw,47px)/1.07 Georgia,serif;letter-spacing:-.035em
 h2{font-size:30px;margin:32px 0 8px}h3{font-size:15px;margin:0 0 10px;overflow-wrap:anywhere}
 p{margin:6px 0;color:var(--muted);text-wrap:pretty}strong,b{color:var(--ink)}
 a{color:var(--blue);text-decoration-thickness:1px;text-underline-offset:4px}
-.meta,summary,details,button{font-size:14px}
+.meta,button{font-size:14px}
 .row{margin:22px 0 13px;border-top:1px solid var(--rule);padding-top:18px}
 button{color:inherit;cursor:pointer;background:var(--paper);min-height:42px;padding:8px 13px;border:1px solid var(--rule);border-radius:7px}
 button:hover,button[aria-pressed=true]{color:var(--blue);background:var(--soft);border-color:var(--blue)}
@@ -36,7 +36,6 @@ input,.divider{display:none}
 .divider:after{content:"↔";position:absolute;background:white;color:#18324a;font-size:21px;border-radius:50%;width:35px;line-height:35px;text-align:center;box-shadow:0 2px 6px #0004}
 .pair:has(input:focus-visible){outline:3px solid var(--blue);outline-offset:3px}
 section{margin-bottom:20px}section p{font-size:15px}.meta{font-size:14px;color:var(--muted)}
-details{margin-top:16px}summary{cursor:pointer;color:var(--blue);padding:8px 0}
 .scroll{overflow:auto}table{width:100%;font-size:15px;border-collapse:collapse;white-space:nowrap;margin:12px 0}
 td,th{font-weight:400;text-align:right;padding:10px 12px;border-bottom:1px solid var(--rule)}
 thead th{font-weight:500;color:var(--muted);font-size:14px}th:first-child{text-align:left;padding-left:0}
@@ -54,16 +53,16 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}footer{margin-top:32px;border-to
 <button id="prev" aria-label="Previous photo" type="button">←</button>
 <output aria-live="polite"></output><button id="next" aria-label="Next photo" type="button">→</button></div></div>
 <div id="photos">$samples</div>
-<details><summary>How detections are matched</summary>
+<section><h2>How detections are matched</h2>
 <p>Boxes can match once at IoU 0.50 or higher. Same-label matches take priority. A label change counts separately.
 A higher IoU means closer overlap. Mask overlap excludes pairs where both masks are empty. Photos without detections add no matches.</p>
-<p>Agreement measures how well the export reproduces the source. Both can miss the same object. Supply a labeled split to measure accuracy.</p></details>
+<p>Agreement measures how well the export reproduces the source. Both can miss the same object. Supply a labeled split to measure accuracy.</p></section>
 $labels
 <h2 id="timings">ONNX timings</h2>
 <p>$engine</p><p class="meta">Session setup $session ms · First prediction $first ms$memory</p>
 <div class="scroll"><table><thead><tr><th>Warm runs</th><th>Count</th><th>Median</th><th>p95</th></tr></thead><tbody>$timings</tbody></table></div>
 <p class="meta">Prediction includes image preparation and decoding. Model time uses a separate run with prepared inputs. Both exclude file loading.</p>
-<details><summary>Technical details</summary><pre>$technical</pre></details>
+<section><h2>Technical details</h2><pre>$technical</pre></section>
 </main>
 <footer class="meta">This file contains preview photos and filenames. Share <code>summary.json</code> for numbers alone.</footer>
 <script>

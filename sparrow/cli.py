@@ -9,6 +9,7 @@ Examples:
   sparrow data split source=raw_dataset/ ratios=80,10,10
   sparrow data audit data=dataset.yaml
   sparrow export model=sparrow format=onnx
+  sparrow optimize model=best.pt data=dataset.yaml device=cpu
   sparrow benchmark model=sparrow
 """
 
@@ -71,6 +72,9 @@ def _normalize_argv(argv: list[str]) -> list[str]:
         "no-amp",
         "compile",
         "quiet",
+        "dry-run",
+        "jsonl",
+        "no-open",
         "half",
         "int8",
         "dynamic",
@@ -85,6 +89,7 @@ def _normalize_argv(argv: list[str]) -> list[str]:
         "npu",
         "no-masks",
         "numbers-only",
+        "deep",
         "yolo-json",
     }
 
@@ -229,36 +234,68 @@ def main(argv: list[str] | None = None) -> int:
     p_track = subs.add_parser("track", help="Run temporally tracked ByteTrack inference on video, webcam, or frames")
     _add_infer_args(p_track, is_track=True)
 
+    p_learn = subs.add_parser("learn", help="Train a small detector in your browser on this computer")
+    p_learn.add_argument("--port", type=int, default=8853)
+    p_learn.add_argument("--no-open", action="store_true", help="Print the local address without opening it")
+    p_learn.add_argument("--device", default="auto")
+    p_learn.add_argument("--model", default="sparrow", help="Starting preset or local training weights")
+    p_learn.add_argument("--example", type=Path, help="Local copy of the original raccoon dataset ZIP")
+
     # 4. train
-    p_train = subs.add_parser("train", help="Train or fine-tune Sparrow on COCO, YOLO, or Pascal VOC datasets")
-    p_train.add_argument("--model", default="sparrow")
-    p_train.add_argument("--data", required=True)
-    p_train.add_argument("--task", default="auto", choices=["auto", "detect", "segment"])
-    p_train.add_argument("--output", default="runs/train/exp")
-    p_train.add_argument("--epochs", type=int, help="Total target epochs (default 30, or the saved target on resume)")
-    p_train.add_argument("--imgsz", type=int, help="Training resolution (default 640)")
-    p_train.add_argument("--batch", type=int, help="Images per batch (default 16)")
-    p_train.add_argument("--accumulate", type=int)
-    p_train.add_argument("--lr", type=float, default=None)
-    p_train.add_argument("--weight-decay", type=float, default=0.02)
-    p_train.add_argument("--warmup-epochs", type=float)
-    p_train.add_argument("--close-mosaic", type=int, default=None)
-    p_train.add_argument("--mosaic", type=float)
-    p_train.add_argument("--multiscale", action="store_true", default=None)
-    p_train.add_argument("--no-pretrained", action="store_true")
-    p_train.add_argument("--teacher", default=None, help="Optional KD teacher preset (e.g. `sparrow-l`) or `.pt`")
-    p_train.add_argument("--device", default="auto")
-    p_train.add_argument("--workers", type=int, default=None)
-    p_train.add_argument("--val-every", type=int)
-    p_train.add_argument("--seed", type=int)
-    p_train.add_argument("--no-amp", action="store_false", dest="amp", default=None)
-    p_train.add_argument("--compile", action="store_true")
-    p_train.add_argument("--cache", default="auto", help="Dataset RAM cache mode: `auto`, `ram`, or `false`")
-    p_train.add_argument("--resume", nargs="?", const=True, default=False, type=_resume_arg, metavar="STATE",
-                         help="Continue from --output/weights/last_state.pt or a full checkpoint path")
-    p_train.add_argument("--limit-train", type=int, default=None)
-    p_train.add_argument("--limit-val", type=int, default=None)
-    p_train.add_argument("--quiet", action="store_true")
+    p_train = subs.add_parser(
+        "train", help="Train or fine-tune a detector or instance segmentation model",
+        usage="sparrow train --data DATA [options]",
+        description="Train on YOLO, COCO, Pascal VOC or LabelMe data. Use sparrow learn for the local browser.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""Examples
+  sparrow train --data data.yaml --dry-run --audit deep
+  sparrow train --data data.yaml --epochs 30 --batch 16 --output runs/parts
+  sparrow train --data data.yaml --resume runs/parts/weights/last_state.pt
+  sparrow train --data data.yaml --jsonl > events.jsonl""",
+    )
+    inputs = p_train.add_argument_group("Data and checkpoints")
+    inputs.add_argument("--data", required=True, help="Dataset YAML, COCO JSON or folder")
+    inputs.add_argument("--model", default="sparrow", help="Starting preset or .pt file (default sparrow)")
+    inputs.add_argument("--task", default="auto", choices=["auto", "detect", "segment"],
+                        help="Auto uses segmentation when the training split contains masks")
+    inputs.add_argument("--output", default="runs/train/exp", help="Run folder (default runs/train/exp)")
+    inputs.add_argument("--resume", nargs="?", const=True, default=False, type=_resume_arg, metavar="STATE",
+                        help="Resume a full state file, or last_state.pt under the output folder")
+    inputs.add_argument("--no-pretrained", action="store_true", help="Initialize a preset from scratch")
+    inputs.add_argument("--teacher", help="Optional detection teacher preset or .pt file")
+
+    schedule = p_train.add_argument_group("Training")
+    schedule.add_argument("--epochs", type=int, help="Total target epochs (default 30, or saved target on resume)")
+    schedule.add_argument("--imgsz", type=int, help="Input side length in pixels (default 640)")
+    schedule.add_argument("--batch", type=int, help="Images per batch (default 16)")
+    schedule.add_argument("--accumulate", type=int, help="Batches per optimizer update")
+    schedule.add_argument("--lr", type=float, help="Peak learning rate (automatic by default)")
+    schedule.add_argument("--weight-decay", type=float, default=0.02, help="AdamW decay (default 0.02)")
+    schedule.add_argument("--warmup-epochs", type=float, help="Learning rate warmup length")
+    schedule.add_argument("--mosaic", type=float, help="Mosaic probability from 0 to 1")
+    schedule.add_argument("--close-mosaic", type=int, help="Final epochs with mosaic disabled")
+    schedule.add_argument("--multiscale", action="store_true", default=None, help="Vary detection input size")
+    schedule.add_argument("--seed", type=int, help="Random seed (default 42)")
+
+    hardware = p_train.add_argument_group("Compute")
+    hardware.add_argument("--device", default="auto", help="auto, cpu, cuda, cuda:0 or mps")
+    hardware.add_argument("--workers", type=int, help="Data loader workers (0 runs in the main process)")
+    hardware.add_argument("--no-amp", action="store_false", dest="amp", default=None,
+                          help="Disable automatic mixed precision")
+    hardware.add_argument("--compile", action="store_true", help="Compile supported training operations")
+    hardware.add_argument("--cache", default="auto", help="Image cache in RAM (auto, ram or false)")
+
+    checks = p_train.add_argument_group("Checks and progress")
+    checks.add_argument("--dry-run", action="store_true",
+                        help="Check settings and data without fetching weights or starting a run")
+    checks.add_argument("--audit", choices=("off", "quick", "deep"), default="quick",
+                        help="Check labels (quick) or also compare train and validation photos (deep)")
+    checks.add_argument("--previews", type=int, default=6, help="Photos in the local dataset report (0 for none)")
+    checks.add_argument("--limit-train", type=int, help="Limit training to this many photos")
+    checks.add_argument("--limit-val", type=int, help="Limit validation to this many photos")
+    checks.add_argument("--val-every", type=int, help="Validate every N epochs and at the end")
+    checks.add_argument("--quiet", action="store_true", help="Hide the terminal table")
+    checks.add_argument("--jsonl", action="store_true", help="Write one JSON record per event to stdout")
 
     # 5. val
     p_val = subs.add_parser("val", help="Evaluate Sparrow under COCO, YOLO-style, and F1@0.5 protocols")
@@ -273,6 +310,10 @@ def main(argv: list[str] | None = None) -> int:
     p_val.add_argument("--protocol", choices=["all", "coco", "yolo", "f1", "auto"], default="all")
     p_val.add_argument("--scorer", choices=["v1", "v2", "v3", "v4", "v5", "runtime"], default="v5")
     p_val.add_argument("--target-precision", type=float, help="Find a box confidence threshold on this split, e.g. 0.90")
+    p_val.add_argument("--review", help="Save an offline .html review of missed and extra boxes")
+    p_val.add_argument("--review-conf", type=float, help="Count matches at this confidence without truncating AP")
+    p_val.add_argument("--previews", type=int, default=12, help="Photos embedded in the review (0 for none)")
+    p_val.add_argument("--errors", help="Write a .jsonl file of missed and extra boxes by image")
     p_val.add_argument("--device", default="auto")
     p_val.add_argument("--backend", default="auto")
     p_val.add_argument("--limit", type=int, default=None)
@@ -289,6 +330,7 @@ def main(argv: list[str] | None = None) -> int:
         "--format",
         choices=[
             "onnx",
+            "web",
             "onnx-tta",
             "onnx-npu",
             "npu",
@@ -307,6 +349,7 @@ def main(argv: list[str] | None = None) -> int:
         default="onnx",
     )
     p_exp.add_argument("--imgsz", type=_input_size, default=640)
+    p_exp.add_argument("--conf", type=float, help="Set the default prediction confidence in ONNX or web metadata")
     p_exp.add_argument("--verify", metavar="PHOTOS", help="Compare an ONNX export with the source on local photos")
     p_exp.add_argument("--report", metavar="DIR", help="New verification directory (default <model>.check)")
     p_exp.add_argument("--verify-data", metavar="YAML", help="Also evaluate a labeled validation split")
@@ -330,6 +373,22 @@ def main(argv: list[str] | None = None) -> int:
     p_exp.add_argument("--output", default=None)
 
     # 7. benchmark
+    p_opt = subs.add_parser("optimize", help="Compare deployment settings on labeled validation photos")
+    p_opt.add_argument("--model", default="sparrow")
+    p_opt.add_argument("--data", required=True, help="Dataset with a labeled val split")
+    p_opt.add_argument("--device", default="cpu")
+    p_opt.add_argument("--sizes", default="320,416,640", help="Comma-separated input sizes divisible by 32")
+    p_opt.add_argument("--backends", default="auto,onnx,dense",
+                       help="Comma-separated auto, pytorch, onnx or dense. Append -fp16 for half precision.")
+    p_opt.add_argument("--target-precision", type=float, default=.90, help="Minimum box precision at IoU 0.50")
+    p_opt.add_argument("--max-latency", type=float, help="Maximum p95 milliseconds per prediction")
+    p_opt.add_argument("--min-mask-ap", type=float, help="Minimum validation mask AP in points (requires pycocotools)")
+    p_opt.add_argument("--limit", type=int, help="Use only the first N validation images")
+    p_opt.add_argument("--warmup", type=int, default=5)
+    p_opt.add_argument("--runs", type=int, default=30)
+    p_opt.add_argument("--output", default="runs/optimize", help="Empty folder for exports and local reports")
+    p_opt.add_argument("--quiet", action="store_true")
+
     p_bench = subs.add_parser("benchmark", help="Measure latency & FPS on the current hardware")
     p_bench.add_argument("--model", default="sparrow")
     p_bench.add_argument("--imgsz", type=_input_size, help="Side or WIDTHxHEIGHT. Defaults to the fixed input or 640.")
@@ -359,6 +418,10 @@ def main(argv: list[str] | None = None) -> int:
     p_audit = data_subs.add_parser("audit", help="Inspect class balance, empty-image %, tiny boxes, and aspect ratios")
     p_audit.add_argument("--data", required=True)
     p_audit.add_argument("--imgsz", type=int, default=640)
+    p_audit.add_argument("--deep", action="store_true", help="Compare image pixels across all splits")
+    p_audit.add_argument("--splits", help="Only inspect these splits, e.g. train,val")
+    p_audit.add_argument("--output", "--report", help="Write an offline HTML report to this file")
+    p_audit.add_argument("--previews", type=int, default=12, help="Embedded examples (0 for none)")
 
     p_score = data_subs.add_parser(
         "score-coco",
@@ -532,9 +595,18 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Processed {count} image(s), {tot_d} total detections{dest}")
         return 0
 
+    if args.command == "learn":
+        from ._learn import serve
+
+        serve(args.port, args.model, args.device, args.example, not args.no_open)
+        return 0
+
     if args.command == "train":
+        def emit(event):
+            print(json.dumps(event, allow_nan=False), flush=True)
+
         try:
-            run_training(
+            result = run_training(
                 model_or_path=args.model,
                 task=args.task,
                 pretrained=not args.no_pretrained,
@@ -559,12 +631,39 @@ def main(argv: list[str] | None = None) -> int:
                 compile_model=args.compile,
                 cache=args.cache,
                 resume=args.resume,
+                audit=args.audit,
+                previews=args.previews,
                 limit_train=args.limit_train,
                 limit_val=args.limit_val,
-                quiet=args.quiet,
+                quiet=args.quiet or args.jsonl,
+                dry_run=args.dry_run,
+                on_event=emit if args.jsonl else None,
             )
+            if args.dry_run and not (args.quiet or args.jsonl):
+                print(f"{result['task']}  {result['device']}  {result['imgsz']}px  "
+                      f"batch {result['batch']} x {result['accumulate']}  "
+                      f"epochs {result['start_epoch']} to {result['epochs']}")
+                n_classes = len(result["classes"])
+                print(f"{result['train_images']:,} train  {result['val_images']:,} validation  "
+                      f"{n_classes} {'class' if n_classes == 1 else 'classes'}")
+                if result.get("splits"):
+                    print("Label checks across the full splits")
+                for split, info in result.get("splits", {}).items():
+                    print(f"  {split}  {info['instances']:,} labels  {info['empty_images']:,} empty images")
+                for issue, count in result.get("issues", {}).items():
+                    print(f"  {issue.replace('_', ' ')}  {count:,}")
+                for tip in result.get("recommendations", []):
+                    print(tip)
+                print(f"Planned output  {result['output_dir']}")
         except KeyboardInterrupt:
+            if args.jsonl:
+                emit({"event": "interrupted"})
             return 130
+        except (ValueError, FileNotFoundError) as exc:
+            if args.jsonl:
+                emit({"event": "error", "message": str(exc)})
+                return 2
+            p_train.error(str(exc))
         return 0
 
     if args.command == "val":
@@ -580,6 +679,10 @@ def main(argv: list[str] | None = None) -> int:
             protocol=args.protocol,
             scorer=args.scorer,
             target_precision=args.target_precision,
+            review=args.review,
+            review_conf=args.review_conf,
+            previews=args.previews,
+            errors=args.errors,
             limit=args.limit,
             output=args.output,
             quiet=args.quiet,
@@ -587,7 +690,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "export":
-        if args.verify and args.format not in ("onnx", "onnx-npu", "onnx-tta", "npu"):
+        if args.verify and args.format not in ("onnx", "web", "onnx-npu", "onnx-tta", "npu"):
             raise ValueError("--verify supports ONNX exports")
         if args.verify_split and not args.verify_data:
             raise ValueError("--verify-split requires --verify-data")
@@ -604,6 +707,7 @@ def main(argv: list[str] | None = None) -> int:
             format=args.format,
             output=args.output,
             imgsz=args.imgsz,
+            conf=args.conf,
             opset=args.opset,
             max_det=args.max_det,
             half=args.half,
@@ -630,6 +734,24 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(result["counts"], indent=2))
             print(f"{result['backend']} · {result['input_wh']} · confidence {result['confidence']}")
             print(f"Local report -> {report_dir.resolve()}")
+        return 0
+
+    if args.command == "optimize":
+        sp = Sparrow(args.model, device=args.device, quiet=True)
+        result = sp.optimize(data=args.data, sizes=args.sizes, backends=args.backends,
+                             target_precision=args.target_precision, max_latency=args.max_latency,
+                             min_mask_ap=args.min_mask_ap, limit=args.limit, warmup=args.warmup,
+                             runs=args.runs, output=args.output, quiet=args.quiet)
+        if not args.quiet:
+            best = result["recommendation"]
+            if best:
+                point = best["point"]
+                print(f"{best['backend']} at {best['imgsz']} px, conf={point['conf']!r}  "
+                      f"{point['precision']:.1%} precision  {point['recall']:.1%} recall  "
+                      f"{best['p95_ms']:.2f} ms p95")
+            else:
+                print("No candidate met all targets.")
+            print(result["report"])
         return 0
 
     if args.command == "benchmark":
@@ -663,7 +785,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Created stratified dataset splits -> {yaml_p}")
             return 0
         if args.data_cmd == "audit":
-            rep = audit_dataset(args.data, imgsz=args.imgsz)
+            rep = audit_dataset(args.data, imgsz=args.imgsz, deep=args.deep, splits=args.splits,
+                                output=args.output, previews=args.previews)
             print(json.dumps(rep, indent=2))
             return 0
         if args.data_cmd == "score-coco":

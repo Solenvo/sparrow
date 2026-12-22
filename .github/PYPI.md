@@ -43,9 +43,18 @@ With FiftyOne installed, use `result.to_fiftyone()` to export detections. If a m
 
 ## Train and resume
 
-Use a dataset with training and validation splits. The terminal prints the path to `results.html` when training starts. Open it in your browser to follow the loss and validation curves as each epoch finishes.
+For a first run, open the local training page.
 
 ```bash
+sparrow learn
+```
+
+Choose **Raccoons** and click **Start training**. Sparrow learns from 25 photos. Use the slider to see how its predictions change on ten other photos. You can also draw boxes on your own photos or [import a labeled dataset](https://github.com/Solenvo/sparrow/blob/main/CUSTOM_DATA.md#bring-your-own-labels).
+
+For a larger dataset, check the training and validation splits from the terminal. The first command checks the data without starting training. The second prints the path to `results.html`, where you can follow loss and validation scores after each epoch.
+
+```bash
+sparrow train --data dataset.yaml --dry-run --audit deep
 sparrow train --data dataset.yaml --epochs 30 --output runs/train/first
 ```
 

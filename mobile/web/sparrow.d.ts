@@ -1,5 +1,5 @@
 /** All coordinates refer to the returned snapshot, in pixels. */
-export interface Detection {
+export interface Box {
   x1: number;
   y1: number;
   x2: number;
@@ -8,6 +8,9 @@ export interface Detection {
   cls: number;
   name: string;
   color: [number, number, number];
+}
+
+export interface Detection extends Box {
   /** Integer origin and dimensions of the probability crop. */
   ix1: number;
   iy1: number;
@@ -19,17 +22,32 @@ export interface Detection {
 
 export type Backend = "webgpu" | "wasm";
 
-export interface Prediction {
+export interface BoxPrediction {
+  task: "detect";
   image: HTMLCanvasElement;
-  objects: Detection[];
+  objects: Box[];
   /** The backend that returned this prediction. */
   backend: Backend;
+  /** Confidence cutoff applied by the worker. Older workers may omit it. */
+  confidence?: number;
 }
 
-export class Sparrow {
+export interface Prediction {
+  task?: "segment";
+  image: HTMLCanvasElement;
+  objects: Detection[];
+  backend: Backend;
+  confidence?: number;
+}
+
+export interface SegmentPrediction extends Prediction { task: "segment"; }
+
+export class Sparrow<Model extends URL | string | undefined = undefined> {
   constructor(options?: {
     /** Supply a self-hosted worker URL when a bundler moves or rewrites modules. */
     workerURL?: URL | string;
+    /** A fixed-size ONNX file exported by Sparrow with format="web". Defaults to the included model. */
+    modelURL?: Model;
     /** Auto uses hardware WebGPU when available and retries on the CPU if it fails. */
     backend?: "auto" | Backend;
   });
@@ -37,7 +55,7 @@ export class Sparrow {
   detect(
     source: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement | ImageBitmap | OffscreenCanvas,
     options?: {confidence?: number},
-  ): Promise<Prediction>;
+  ): Promise<Model extends undefined ? SegmentPrediction : BoxPrediction | SegmentPrediction>;
   close(): void;
 }
 

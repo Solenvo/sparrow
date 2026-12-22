@@ -8,11 +8,12 @@ import html
 import json
 from pathlib import Path
 import re
+import sys
 import zipfile
 
-from compat import compatible_model, load_runtime
-
 SOURCE = Path(__file__).resolve().parent
+sys.path.insert(0, str(SOURCE.parent))
+from offline.compat import compatible_model, load_runtime  # noqa: E402
 
 
 def sha(data):

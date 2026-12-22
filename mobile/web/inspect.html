@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photo review · Sparrow</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0 auto;width:min(1140px,91%);font:15px/1.5 system-ui,sans-serif;color:#14243b;overflow-wrap:anywhere}
+  header,.row,nav,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  header{padding:21px 0;border-bottom:1px solid #dfe4ec}
+  header img{width:34px}header b{font-size:22px;letter-spacing:-.05em}
+  header span{margin-left:auto}
+  p,header span,small,footer,output{color:#52647e}
+  h1{font-size:clamp(32px,5vw,46px);margin:30px 0 6px;line-height:1.15;letter-spacing:-.05em}
+  p{margin:0;max-width:76ch}button,select,input{font:inherit;color:inherit}
+  button,select,input[type=number]{border:1px solid #c6d1de;padding:9px 14px;border-radius:7px;min-height:44px;background:white}
+  button,select,label,input[type=checkbox]{cursor:pointer}
+  button:hover,select:hover{border-color:#3860ab}
+  button:disabled{opacity:.55;cursor:default}
+  :focus-visible{outline:3px solid #487cd1;outline-offset:3px}
+  #add{background:#194da7;color:white;border-color:#194da7;font-weight:600}
+  #setup{background:#f4f7fb;padding:18px;border-radius:10px;margin:26px 0 18px}
+  #using{font-weight:550;flex:1;min-width:120px}
+  #score{width:122px;padding:8px;margin-left:6px}
+  #status{display:block;margin:10px 0}
+  nav{margin:20px auto 16px}
+  #download{margin-left:auto}
+  #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(315px,100%),1fr));gap:22px}
+  article{display:flex;flex-direction:column;min-width:0}
+  .frame img,dialog img{display:block;width:100%;height:100%;object-fit:contain}
+  .frame{border:none;background:#eef2f6;border-radius:9px;overflow:hidden;padding:0;aspect-ratio:4/3;width:100%;cursor:zoom-in}
+  .frame:hover{box-shadow:0 0 0 2px #4273ca}
+  .error{background:#fff4ec;color:#883112;padding:20px;border-radius:9px}
+  .name{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px}
+  .name label{display:flex;align-items:center;gap:6px;min-height:38px;white-space:nowrap;color:#405373}
+  input[type=checkbox]{width:17px;height:17px;accent-color:#194da7}
+  small{font-size:14px;max-height:70px;overflow:auto}
+  dialog{width:min(980px,94%);border:none;border-radius:12px;padding:16px}
+  dialog img{height:72svh}dialog::backdrop{background:rgba(13,25,48,.75)}
+  dialog .row{justify-content:space-between;margin-bottom:12px}
+  footer{border-top:1px solid #dfe4ec;margin-top:32px;padding:18px 0 32px;font-size:14px}
+  a{color:#24509c}
+  [hidden]{display:none!important}
+  @media(max-width:680px){
+    #setup label{width:100%}#using{flex-basis:45%}nav{gap:7px}#download{margin:0}
+    header span{font-size:13px}.row{gap:9px}#setup{padding:14px}
+  }
+</style>
+<body data-model="" data-samples="skate.jpg">
+<header><img alt="" src="./mark.png"><b>Sparrow</b><span>Runs in this browser</span></header>
+<h1>Review a batch of photos</h1>
+<p>Find the images worth labeling next. Load your exported model, check its predictions and flag the mistakes. Your original files stay untouched.</p>
+<div id="setup" class="row">
+  <button id="load">Choose model</button><span id="using"></span>
+  <label>Confidence <input id="score" type="number" step="any" min="0" max="1" placeholder="Default"></label>
+  <button id="add">Add photos</button>
+  <button id="example">Try sample</button>
+  <button id="stop" hidden>Stop</button>
+</div>
+<input id="model" type="file" accept=".onnx" hidden>
+<input id="photos" type="file" accept="image/*" multiple hidden>
+<output id="status" role="status">Use a model saved with sparrow export --format web or start with the example.</output>
+<nav id="actions" hidden aria-label="Review photos">
+  <select id="filter" aria-label="Show photos">
+    <option value="all">All photos</option><option value="found">With detections</option>
+    <option value="empty">No detections</option><option value="flagged">Flagged</option>
+    <option value="error">Couldn’t read</option>
+  </select>
+  <span id="count"></span>
+  <button id="download">Save results</button><button id="clear">Clear batch</button>
+</nav>
+<div id="grid"></div>
+<dialog id="detail"><div class="row"><strong></strong><button id="back">Close</button></div></dialog>
+<footer>Results include file names, flags and boxes in original image pixels. Check photos with no detections too.</footer>
+<script>
+  if (location.protocol === "file:") {
+    document.getElementById("status").textContent =
+      "Open a terminal in this folder and run python -m http.server 8080 --bind 127.0.0.1. Then visit http://127.0.0.1:8080/inspect.html.";
+    document.querySelectorAll("button,input").forEach(control => control.disabled = true);
+  }
+</script>
+<script type="module">
+  import {Sparrow} from "./sparrow.js";
+  const $ = id => document.getElementById(id);
+  const items = [];
+  let url = document.body.dataset.model || undefined;
+  let model, running = false, stopped = false;
+  $("using").textContent = url || "Sparrow · 80 classes";
+  $("load").onclick = () => $("model").click();
+  $("add").onclick = () => $("photos").click();
+  $("model").onchange = e => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file || running || items.some(row => !row.error)) return;
+    model?.close();
+    model = null;
+    if (url?.startsWith("blob:")) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(file);
+    $("using").textContent = file.name;
+    $("score").value = "";
+    $("score").placeholder = "Default";
+    $("status").textContent = "Add photos to test this model.";
+  };
+  $("photos").onchange = e => {
+    const files = Array.from(e.target.files);
+    e.target.value = "";
+    if (files.length) run(files);
+  };
+  $("example").onclick = () => run(document.body.dataset.samples.split(","));
+  $("stop").onclick = () => { stopped = true; };
+  $("clear").onclick = () => {
+    if (items.some(r => r.flagged) && !confirm("Clear these results and flags? The original photos stay on your device.")) return;
+    items.length = 0;
+    $("grid").replaceChildren();
+    $("filter").value = "all";
+    $("status").textContent = "Choose a model or add another batch.";
+    update();
+  };
+  $("filter").onchange = update;
+  $("download").onclick = () => {
+    const report = {model:$("using").textContent, confidence:items.find(row=>!row.error)?.confidence,
+      coordinates:"xyxy in displayed original pixels", photos:items};
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], {type:"application/json"}));
+    link.download = "sparrow-photos.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  };
+  $("back").onclick = () => $("detail").close();
+
+  function update() {
+    const filter = $("filter").value;
+    let visible = 0, flagged = 0;
+    for (const [i,row] of items.entries()) {
+      const match = filter==="all" || filter===(row.error ? "error" : row.boxes.length ? "found" : "empty")
+        || (filter==="flagged" && row.flagged);
+      $("grid").children[i].hidden = !match;
+      if (match) visible++;
+      if (row.flagged) flagged++;
+    }
+    $("actions").hidden = !items.length;
+    $("count").textContent = visible+" of "+items.length+" shown · "+flagged+" flagged";
+    $("stop").hidden = !running;
+    for (const id of ["clear","download","add","example"]) $(id).disabled = running;
+    // A batch always uses one model and one operating point.
+    $("load").disabled = $("score").disabled = running || items.some(row => !row.error);
+  }
+  function card(row, canvas) {
+    const tile = document.createElement("article");
+    const button = document.createElement(canvas ? "button" : "div");
+    button.className = canvas ? "frame" : "error";
+    if (canvas) {
+      button.setAttribute("aria-label", "Enlarge "+row.file);
+      // Avoid retaining a full RGBA canvas and mask tensors for every photo.
+      const preview = new Image();
+      preview.alt = "";
+      preview.loading = "lazy";
+      preview.src = canvas.toDataURL("image/jpeg", .91);
+      button.append(preview);
+      button.onclick = () => {
+        const dialog = $("detail");
+        dialog.querySelector("strong").textContent = row.file;
+        dialog.append(preview);
+        dialog.onclose = () => button.append(preview);
+        dialog.showModal();
+      };
+    } else button.textContent = row.error;
+    const caption = document.createElement("div");
+    caption.className = "name";
+    const title = document.createElement("b");
+    title.textContent = row.file;
+    const flag = document.createElement("label");
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.onchange = () => { row.flagged = check.checked; update(); };
+    flag.append(check,"Flag");
+    caption.append(title,flag);
+    const line = document.createElement("small");
+    line.textContent = row.error ? "Skipped" : row.boxes.map(b => b.name+" "+Math.round(b.score*100)+"%").join(" · ") || "No detections";
+    tile.append(button,caption,line);
+    $("grid").append(tile);
+  }
+  async function run(files) {
+    if (running || !$("score").reportValidity()) return;
+    const confidence = $("score").value==="" ? undefined : $("score").valueAsNumber;
+    running = true;
+    stopped = false;
+    $("filter").value = "all";
+    update();
+    let done = 0, backend = "", failure = "";
+    try {
+      model ??= new Sparrow({modelURL:url});
+      for (const file of files) {
+        if (stopped) break;
+        const row = {file:typeof file==="string" ? file : file.name, flagged:false};
+        $("status").textContent = "Checking "+(done+1)+" of "+files.length+" · "+row.file;
+        const photo = new Image();
+        const local = typeof file!=="string";
+        photo.src = local ? URL.createObjectURL(file) : file;
+        try {
+          try {
+            await photo.decode();
+          } catch {
+            row.error = "Unable to read this photo.";
+            items.push(row);
+            card(row);
+            done++;
+            continue;
+          }
+          const {image, objects, backend:engine, confidence:used} = await model.detect(photo, {confidence});
+          row.confidence = used;
+          if (used !== undefined) $("score").placeholder = String(+used.toPrecision(5));
+          backend = engine==="webgpu" ? "WebGPU" : "CPU";
+          row.width = photo.naturalWidth;
+          row.height = photo.naturalHeight;
+          row.backend = engine;
+          row.boxes = objects.map(({name,score,x1,y1,x2,y2}) => ({name,score,
+            xyxy:[x1*row.width/image.width, y1*row.height/image.height, x2*row.width/image.width, y2*row.height/image.height]}));
+          const canvas = document.createElement("canvas");
+          const scale = Math.min(1, 800/Math.max(image.width,image.height));
+          canvas.width = Math.round(image.width*scale) || 1;
+          canvas.height = Math.round(image.height*scale) || 1;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(image,0,0,canvas.width,canvas.height);
+          for (const {xyxy:[x,y,r,b]} of row.boxes) {
+            const rect=[x*canvas.width/row.width,y*canvas.height/row.height,(r-x)*canvas.width/row.width,(b-y)*canvas.height/row.height];
+            ctx.strokeStyle="#102743a8"; ctx.lineWidth=5; ctx.strokeRect(...rect);
+            ctx.strokeStyle="#7de4ff"; ctx.lineWidth=3; ctx.strokeRect(...rect);
+          }
+          items.push(row);
+          card(row,canvas);
+          done++;
+        } finally {
+          if (local) URL.revokeObjectURL(photo.src);
+        }
+      }
+    } catch (error) {
+      failure = error.message || "Check the exported model.";
+      model?.close();
+      model = null;
+    } finally {
+      running = false;
+      update();
+      $("status").textContent = [done+" of "+files.length+" processed", backend,
+        stopped ? "Stopped" : failure, items.length ? "Clear the batch to change settings." : ""].filter(Boolean).join(" · ");
+    }
+  }
+</script>
+</body>
+</html>

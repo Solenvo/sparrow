@@ -76,6 +76,7 @@ model = Sparrow("sparrow")  # or "sparrow-l", or "runs/train/exp/weights/best.pt
 #    39.98% Box / 34.40% Mask AP pre-calibrator, 40.12% Box / 34.53% Mask AP wide single-pass + calibrator,
 #    or 41.04% Box / 35.65% Mask AP with tta=True; pass max_det=100 for the compact low-latency graph)
 model.export(format="onnx", imgsz=640)                       # -> sparrow.onnx (FP32 Peak-3x3, max_det=640)
+model.export(format="web", imgsz=640)                        # -> sparrow_web.onnx (browser SDK)
 model.export(format="onnx", imgsz=640, half=True)            # -> sparrow_fp16.onnx (FP16 Peak-3x3, max_det=640)
 model.export(format="onnx", imgsz=640, tta=True)             # -> sparrow_tta.onnx (2-view flip ensemble, max_det=1000)
 
@@ -86,7 +87,7 @@ model.export(format="onnx", imgsz=640, int8=True, data="dataset.yaml")
 model.export(format="openvino", imgsz=640, half=True)        # -> sparrow_openvino_model/
 model.export(format="tensorrt", imgsz=640, half=True)        # -> sparrow.engine
 
-# 4. Pure-Conv NPU & WebGPU ONNX (`0` GridSample, `0` TopK, for Hailo, RKNN, QNN, TFLite, NCNN & WebGPU)
+# 4. Pure-Conv NPU ONNX (`0` GridSample, `0` TopK, for Hailo, RKNN, QNN, TFLite and NCNN)
 model.export(format="onnx-npu", imgsz=640)                   # -> sparrow_npu.onnx
 
 # 5. Apple CoreML (.mlpackage), Pickle-Free Safetensors (.safetensors), Fused PyTorch (.pt), or TorchScript
@@ -94,6 +95,10 @@ model.export(format="coreml", imgsz=640, half=True)
 model.export(format="safetensors", output="sparrow.safetensors")
 model.export(format="deployed", output="sparrow_deployed.pt")
 ```
+
+For a browser app, use `format="web"` and pass the ONNX file’s URL to [the browser SDK](mobile/web/README.md#use-your-own-model). The export keeps your labels and includes the refinement steps for WebGPU and WebAssembly.
+
+If you [chose a confidence cutoff on validation](CUSTOM_DATA.md#save-the-cutoff-and-check-the-export), pass that value as `conf` to `model.export(format="web", conf=cutoff)` or `model.export(format="onnx", conf=cutoff)`. In the CLI, use `--conf`. Sparrow reads this default from the exported model. You can override it at prediction time. Other ONNX clients need to apply the threshold themselves. Run validation again with the exported file, especially when detections score close to the cutoff.
 
 For iPhone video, see the [Swift camera example and benchmark](apple/README.md). Use `coreml_input="image"` for a native pixel buffer and `masks=False` for boxes. The default Core ML input remains a normalized RGB tensor. The [mobile guide](mobile/README.md) also covers Android CameraX and mobile web integration.
 
@@ -115,9 +120,36 @@ sparrow export --model sparrow --format tensorrt --half
 
 ## 3. Running Exported Models (`Sparrow` SDK & Zero-PyTorch Edge Script)
 
+### Compare deployment settings
+
+Run this on the machine that will serve predictions. For example, to find the most objects while keeping box precision at or above 90% and p95 latency below 40 ms, use
+
+```bash
+sparrow optimize --model best.pt --data data.yaml --device cpu --target-precision 0.90 --max-latency 40
+```
+
+Open `runs/optimize/index.html`. Select a row to see the runtime, missed objects, false positives and Python code with the full confidence cutoff. The same directory holds `summary.json` and the exported models. Use `--output` to choose a fresh directory. The checkpoint and prediction defaults stay unchanged.
+
+Sparrow compares its automatic backend, standard ONNX and dense ONNX at 320, 416 and 640 px. Dense ONNX skips refinement, so each setting gets its own cutoff on the labeled **val** split. Install `sparrow-vision[export]` for ONNX. To try just one runtime, use `--backends pytorch`. On hardware with half precision, try `--backends pytorch,pytorch-fp16,onnx,onnx-fp16`.
+
+```python
+from sparrow import Sparrow
+
+model = Sparrow("best.pt", device="cpu")
+report = model.optimize(
+    data="data.yaml", sizes=(320, 416), backends=("auto", "onnx"),
+    target_precision=0.90, max_latency=40, output="runs/cpu",
+)
+print(report["recommendation"])
+```
+
+The recommendation maximizes box recall at IoU 0.50 among settings that meet your limits. For equal recall, Sparrow prefers fewer false positives, then lower p95. If a faster setting finds the same number of objects with more false positives, the report shows the tradeoff. Use `--max-latency` to enforce your time budget. If nothing qualifies, the recommendation is `None`. For segmentation, add `--min-mask-ap 30` to require at least 30 mask AP points. This requires labeled masks and `pycocotools`.
+
+The default timing covers 30 predictions after five warmups. It includes resizing, inference and postprocessing of decoded photos. Adjust this with `--runs` and `--warmup`. Peak RAM covers the whole worker process, including validation. GPU memory is excluded. Use `--limit 100` for an initial check on the first 100 validation images. Evaluate the selected configuration on a separate test split before reporting final accuracy.
+
 ### Check an export on your photos
 
-These commands use the source checkout. Install it with `python -m pip install -e '.[export,coco]'`. Pick a few easy examples, some difficult ones and a photo with no target.
+Install the export and scoring extras with `python -m pip install -U "sparrow-vision[export,coco]"`. Pick a few easy examples, some difficult ones and a photo with no target.
 
 ```sh
 sparrow export --model sparrow --format onnx --output camera.onnx --verify ./photos
@@ -226,7 +258,7 @@ sparrow val --model sparrow-person.onnx --data data.yaml --protocol f1 --scorer 
 
 The report counts box matches at IoU 0.50. Here `--iou 0.65` controls duplicate suppression. `--conf 0.05` sets the lowest score considered. In Python, set `target_precision=0.90` in `model.val()` and read `metrics["confidence"]["overall"]` or `metrics["confidence"]["per_class"]["person"]`. Each entry gives the cutoff, precision, recall and counts of matches, false alarms and misses. If no threshold reaches the target, the entry is `None`.
 
-Keep the same model, decoder, image size and suppression settings. Check the cutoff on separate footage before relying on it. The target applies only to the measured split.
+The automatic cutoff leaves a small margin below the weakest retained score when the next lower score allows it. That margin is at most 0.0001 and keeps the selected validation boxes together. Explicit thresholds stay as supplied. Keep the same decoder, image size and suppression settings, and recheck the export on validation. The target applies only to the measured split.
 
 ### Tensor inputs and outputs
 Standard and flip exports use the following tensors. The pure-convolution `onnx-npu` variant returns separate boxes and class scores, as shown in [the standalone decoder](examples/onnx_standalone.py).

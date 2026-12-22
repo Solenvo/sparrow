@@ -73,7 +73,8 @@ def _chart(title, data, series, selected, caption):
 
 
 def write_training_report(path: Path, history: list[dict], *, status: str, dataset: str, model: str,
-                          task: str, epochs: int, best_epoch: int | None, imgsz: int, batch: int) -> None:
+                          task: str, epochs: int, best_epoch: int | None, imgsz: int, batch: int,
+                          dataset_review: bool = False, manifest: bool = False) -> None:
     """Replace the report at each completed epoch, including after a resume."""
     completed = len(history)
     segment = task == "segment"
@@ -91,6 +92,10 @@ def write_training_report(path: Path, history: list[dict], *, status: str, datas
     refresh = '<meta http-equiv="refresh" content="20">' if status == "running" else ""
     mode = "Instance segmentation" if segment else "Object detection"
     data_link = '<a href="results.csv" download>Download CSV &#8595;</a>' if completed else ""
+    if manifest:
+        data_link = '<a href="run.json" download>Run settings</a>' + data_link
+    if dataset_review:
+        data_link = '<a href="dataset.html" target="_blank" rel="noopener">Dataset review</a>' + data_link
     html = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 {refresh}<title>{escape(dataset)} · Sparrow training</title><style>{_CSS}</style></head>
@@ -150,7 +155,7 @@ font-variant-numeric:tabular-nums}main{max-width:1180px;padding:24px 36px 56px;m
 header,.intro,.controls,.legend{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
 header{border-bottom:1px solid #d5dce1;padding-bottom:20px}strong{font-size:21px;letter-spacing:-.8px}
 header span,p,footer{color:#526372;font-size:14px}
-a{margin-left:auto;color:#214b86;text-underline-offset:4px;font-size:14px;font-weight:550}
+a:first-of-type{margin-left:auto}a{color:#214b86;text-underline-offset:4px;font-size:14px;font-weight:550}
 .intro{justify-content:space-between;margin:32px 0}.status{text-align:right;font-weight:600}
 h1,h2,p{margin:0}h1{font-size:clamp(29px,4.5vw,46px);line-height:1.15;letter-spacing:-.045em;overflow-wrap:anywhere}
 .intro p{margin-top:7px;font-weight:400}h2{font-size:19px;font-weight:600;letter-spacing:-.025em}
