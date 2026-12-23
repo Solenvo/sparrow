@@ -1,0 +1,74 @@
+name: macOS Python
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    # GitHub ignores path filters on tags. Match the release workflow.
+    tags: ["v*.*.*"]
+    paths: &mac_paths
+      - pyproject.toml
+      - Package.swift
+      - "apple/**"
+      - "!apple/**/*.md"
+      - "!apple/benchmarks/**"
+      # Core ML, Metal and device selection.
+      - sparrow/api.py
+      - sparrow/backends.py
+      - sparrow/cli.py
+      - sparrow/coreml*.py
+      - sparrow/*macos*.py
+      - sparrow/*metal*.py
+      - sparrow/*mps*.py
+      - sparrow/next_fast_infer.py
+      - sparrow/next_model.py
+      - sparrow/onnx*.py
+      - sparrow/optimization.py
+      - sparrow/selection.py
+      - sparrow/utils.py
+      - sparrow/video.py
+      # Native libraries and system fonts.
+      - sparrow/_cpu_int8_kernels.cpp
+      - sparrow/cpu_int8_engine.py
+      - sparrow/cuda_hyper_tail.py
+      - sparrow/results.py
+      - sparrow/sparse_rle.py
+      - tests/test_coreml*.py
+      - tests/test_cpu_int8*.py
+      - tests/test_*macos*.py
+      - tests/test_*metal*.py
+      - tests/test_*mps*.py
+      - tests/test_next_fast_infer.py
+      - tests/test_release_platform.py
+      - tests/test_selection.py
+      - tests/test_sparse_rle.py
+  pull_request:
+    branches: [main, master]
+    paths: *mac_paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: macos-15 • Python 3.12
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install PyTorch and Sparrow test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch torchvision
+          python -m pip install -e ".[dev,export]"
+      - run: sparrow doctor
+      - run: pytest -q
