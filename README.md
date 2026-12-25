@@ -17,6 +17,7 @@
   <a href="https://pypi.org/project/sparrow-vision/"><img alt="PyPI version" src="https://img.shields.io/pypi/v/sparrow-vision?label=PyPI&amp;color=326B92"></a>
   <a href="https://www.npmjs.com/package/@solenvo/sparrow"><img alt="@solenvo/sparrow on npm" src="https://img.shields.io/npm/v/@solenvo/sparrow.svg?label=npm&amp;logo=npm&amp;logoColor=white&amp;color=CB3837"></a>
   <a href="https://huggingface.co/Solenvo/sparrow"><img alt="Weights on Hugging Face" src="https://img.shields.io/badge/Hugging%20Face-weights-C48D2D?logo=huggingface&amp;logoColor=FFD21E"></a>
+  <a href="https://www.kaggle.com/models/solenvo/sparrow"><img alt="Sparrow models on Kaggle" src="https://img.shields.io/badge/Kaggle-16658B?logo=kaggle&amp;logoColor=white"></a>
   <a href="https://github.com/Solenvo/sparrow/releases/latest/download/Sparrow-Offline.zip"><img alt="Download Sparrow Offline" src="https://img.shields.io/badge/Offline-download-21746A?logo=files&amp;logoColor=white"></a>
   <a href="https://github.com/Solenvo/sparrow/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/Solenvo/sparrow/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="LICENSE"><img alt="Apache 2.0 license" src="https://img.shields.io/badge/License-Apache%202.0-53647A"></a>
@@ -32,7 +33,7 @@ With the reference PyTorch evaluator, Sparrow scores **34.86 mask AP** and **40.
 
 ### Python
 
-[Cut out a bird in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/01_quickstart_and_modes.ipynb) or install Sparrow with Python 3.10 or later on Linux, Windows or macOS.
+Try the cutout example on [Kaggle](https://www.kaggle.com/code/andreibulzan/cut-out-individual-objects-with-sparrow) or [Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/01_quickstart_and_modes.ipynb). To run it locally, install Sparrow with Python 3.10 or later on Linux, Windows or macOS.
 
 ```bash
 python -m pip install -U sparrow-vision
@@ -406,7 +407,9 @@ These 1.1 measurements used different models and scenes. They exclude capture, d
 
 From this checkout, [check an export on your photos](DEPLOYMENT.md#check-an-export-on-your-photos), [train a new class with 10 to 100 labels](reproduce/field.md) or [measure counting errors on a public video](reproduce/field.md#counting-people-in-a-public-video).
 
-Choose **Open in Colab**, then **Runtime → Run all**. Each example includes sample data and works on CPU. A GPU helps with fine-tuning.
+The [Kaggle notebook](https://www.kaggle.com/code/andreibulzan/cut-out-individual-objects-with-sparrow) includes the weights and two sample photos. Choose **Run All** to save the bird, skater and skateboard as separate transparent PNGs. The notebook runs on CPU with internet access disabled.
+
+For the examples below, choose **Open in Colab**, then **Runtime → Run all**. Each includes sample data and works on CPU. A GPU helps with fine-tuning.
 
 | Notebook | Google&nbsp;Colab | Try it | Download |
 | :--- | :---: | :--- | :--- |

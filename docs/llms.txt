@@ -7,6 +7,7 @@
 - [Documentation](https://sparrow.solenvo.com/docs/) · [All guides in Markdown](https://sparrow.solenvo.com/docs/llms-full.txt)
 - **Repository**: https://github.com/Solenvo/sparrow
 - **Weights**: https://huggingface.co/Solenvo/sparrow
+- [Kaggle models](https://www.kaggle.com/models/solenvo/sparrow) · [Run the cutout notebook on Kaggle](https://www.kaggle.com/code/andreibulzan/cut-out-individual-objects-with-sparrow)
 - **Requirements**: Python >= 3.10, PyTorch >= 2.6 (or zero-PyTorch deployment via ONNX Runtime / C++17 `cpu-avx2` / TensorRT / OpenVINO).
 
 ## 1. Official Checkpoints (`COCO val2017`, `640x640` single-pass, `conf=0.001`, `max_det=100`)
