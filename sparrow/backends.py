@@ -185,7 +185,8 @@ def decode_raw_output(
 
 
 def _high_recall_masks(
-    raw, transforms, sizes, input_hw, conf, iou, max_det, return_mask_scores=False, *, calibrate_boxes=False
+    raw, transforms, sizes, input_hw, conf, iou, max_det, return_mask_scores=False, *,
+    calibrate_boxes=False, compact_masks=False,
 ):
     """Rank the same compact instances for low-threshold prediction and validation.
 
@@ -260,7 +261,8 @@ def _high_recall_masks(
         result = (native[keep], scores_np[keep], labels[keep])
         crops = [crops[j] for j in keep]
         if return_mask_scores:
-            results.append((*result, Masks(crops, (size[1], size[0])).data, mask_scores[keep]))
+            masks = crops if compact_masks else Masks(crops, (size[1], size[0])).data
+            results.append((*result, masks, mask_scores[keep]))
         else:
             for crop, score in zip(crops, mask_scores[keep]):
                 crop.score = float(score)
@@ -797,6 +799,7 @@ class AdaptiveInferenceEngine:
         want_masks: bool = True,
         sil_alpha: float = 0.0,
         return_mask_scores: bool = False,
+        compact_masks: bool = False,
     ) -> Any:
         """Fast path for single-image inference returning `(xyxy_nat, scores, cls, masks_or_none[, mask_scores])`."""
         with self._engine_lock:
@@ -906,7 +909,7 @@ class AdaptiveInferenceEngine:
             if _use_high_recall_masks(raw, conf, iou, want_masks, sil_alpha):
                 return _high_recall_masks(
                     raw, [transform], [orig_wh], (in_h, in_w), conf, iou, max_det, return_mask_scores,
-                    calibrate_boxes=self._calibrate_boxes,
+                    calibrate_boxes=self._calibrate_boxes, compact_masks=compact_masks,
                 )[0]
             decoded = decode_raw_output(raw, conf_thres=conf, iou_thres=iou, max_det=max_det, sil_alpha=sil_alpha)[0]
             boxes_lb, scores_t, labels_t, coefs_t = decoded
@@ -1020,6 +1023,7 @@ class AdaptiveInferenceEngine:
                     )
                     continue
                 masks_out: Any = None
+                nat_boxes = restore_boxes(boxes_lb.detach().cpu(), tfm, orig_wh).numpy()
                 if want_masks and coefs_t is not None and protos_b is not None:
                     masks_out = fast_roi_masks(
                         coefs_t,
@@ -1029,8 +1033,8 @@ class AdaptiveInferenceEngine:
                         orig_wh,
                         (in_h, in_w),
                         threshold=0.47,
+                        native_boxes=nat_boxes,
                     )
-                nat_boxes = restore_boxes(boxes_lb.detach().cpu(), tfm, orig_wh).numpy().astype(np.float32)
                 results.append(
                     (
                         nat_boxes,
@@ -1044,8 +1048,17 @@ class AdaptiveInferenceEngine:
 
 def doctor_report(device: str = "auto") -> dict[str, Any]:
     """Comprehensive cross-platform hardware & dependency health check."""
-    env = environment(device)
+    from importlib.metadata import PackageNotFoundError, version
+
+    from . import __version__
     from .cuda_hyper_tail import _find_nvcc
+
+    env = environment(device)
+    env["sparrow"] = __version__
+    try:
+        env["distribution_version"] = version("sparrow-vision")
+    except PackageNotFoundError:
+        env["distribution_version"] = None
 
     optional_pkgs: dict[str, str | None] = {}
     for pkg in ("triton", "pycocotools", "onnx", "onnxruntime", "onnxslim", "openvino", "tensorrt", "supervision"):

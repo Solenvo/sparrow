@@ -662,6 +662,8 @@ def iter_hyper_video(
     agnostic_nms: bool = False,
     save_crop: bool = False,
     save_json: bool = False,
+    save_cutout: bool = False,
+    json_masks: bool = False,
     slice_size: int | tuple[int, int] = 640,
     overlap: float = 0.20,
     quiet: bool = False,
@@ -715,7 +717,7 @@ def iter_hyper_video(
         target = target / f"{src_label}_pred.mp4"
     if save and isinstance(cap_arg, str) and "://" not in cap_arg and target.is_file() and target.samefile(cap_arg):
         raise ValueError(f"Output would overwrite the source video {target}. Choose a different output path.")
-    if save or save_json or save_crop:
+    if save or save_json or save_crop or save_cutout:
         target.parent.mkdir(parents=True, exist_ok=True)
     out_video_path = target if save else None
     json_stream = None
@@ -723,11 +725,13 @@ def iter_hyper_video(
     def save_frame_data(result: PredictionResult) -> None:
         nonlocal json_stream
         if save_crop and len(result):
-            result.crops(save_dir=target.parent / "crops", file_stem=src_label)
+            result.save_crops(target.parent / "crops", file_stem=src_label)
+        if save_cutout and len(result):
+            result.save_crops(target.parent / "cutouts", file_stem=src_label, mask_cutout=True)
         if save_json:
             if json_stream is None:
                 json_stream = target.with_suffix(".jsonl").open("w", encoding="utf-8", buffering=1)
-            json_stream.write(json.dumps(result.to_dict()) + "\n")
+            json_stream.write(json.dumps(result.to_dict(include_masks=json_masks)) + "\n")
 
     try:
         import cv2  # type: ignore
@@ -917,7 +921,7 @@ def iter_hyper_video(
                         for c_buf in canvases:
                             prefetcher.recycle(c_buf)
 
-                        if hasattr(eng, "infer_batch_letterboxed"):
+                        if hasattr(eng, "infer_batch_letterboxed") and getattr(eng, "supports_image_batch", True):
                             preds = eng.infer_batch_letterboxed(
                                 x_b, tfms, whs, conf=infer_conf, iou=iou, max_det=decode_limit, want_masks=want_masks
                             )

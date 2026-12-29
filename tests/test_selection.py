@@ -27,6 +27,10 @@ def test_high_recall_keeps_instance_rows_aligned_and_skips_padding():
         np.testing.assert_array_equal(left, right)
     assert masks.sum(axis=(1, 2)).tolist() == [35, 36]
     np.testing.assert_allclose(quality, scores * torch.sigmoid(torch.tensor(1.)).item() ** 1.15, rtol=1e-5)
+    *_, windows, scores_roi = _high_recall_masks(*args, return_mask_scores=True, compact_masks=True)[0]
+    np.testing.assert_array_equal(scores_roi, quality)
+    assert sum(m.mask.size for m in windows) == 71
+    np.testing.assert_array_equal(Masks(windows, (8, 16)).data, masks)
     np.testing.assert_array_equal(Masks(crops, (8, 16))[[1, 0]].conf, quality[::-1])
     raw["one"]["logits"].fill_(-20.)
     assert _high_recall_masks(*args, return_mask_scores=True)[0][3].shape == (0, 8, 16)

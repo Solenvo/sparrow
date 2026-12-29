@@ -334,8 +334,44 @@ sparrow track --source hall.mp4 --classes person --no-save --save-json --save-cr
 
 The Python equivalents are `save=False, save_json=True, save_crop=True`. When streaming, consume the iterator to write the records.
 
-### High-Throughput Video, Live Streams & Multi-Object Tracking (`O(1)` RAM)
-Pass `stream=True` to iterate over arbitrarily long `.mp4`/`.avi`/`.mov` videos, webcams (`source=0`), RTSP streams (`rtsp://...`), or huge image folders with constant memory usage. Sparrow pipelines asynchronous decoding, SIMD/pinned H2D letterboxing, `rect="auto"` stride-32 shapes, GPU micro-batching (`batch=4`), fast ROI mask decoding, and OpenCV BGR rendering (`res.plot_bgr()`) alongside ByteTrack + Kalman tracking (`model.track(...)`, `boxes.id`):
+### Transparent cutouts
+
+Use a segmentation model to save one PNG per detected object. This command writes people under `review/cutouts/person/` and skateboards under `review/cutouts/skateboard/`. Add `--save` to keep annotated copies too.
+
+```bash
+sparrow predict --source photos/ --classes person,skateboard --save-cutout --output review
+```
+
+In Python, `result.save_crops("cutouts", mask_cutout=True)` returns file paths in detection order. Both this method and `--save-cutout` clear the color of transparent pixels. Use `result.crops(mask_cutout=True)` for Pillow images with the original colors under the alpha channel and OpenCV arrays with a black background.
+
+### Stream predictions
+
+```bash
+sparrow predict --source photos/ --batch 4 --jsonl --json-masks > instances.jsonl
+sparrow track --source hall.mp4 --no-masks --max-det 20 --jsonl > tracks.jsonl
+```
+
+`--jsonl` prints one record per image or processed frame, including empty detections. Add `--save` if you want annotated files as well. `--json-masks` adds a COCO run-length encoded `segmentation` to each detection. This preserves holes and disconnected regions. It also works with `--save-json`. Use `--no-masks` for boxes alone.
+
+```python
+from sparrow import Sparrow
+
+model = Sparrow("sparrow")
+for result in model("photos/", stream=True, batch=4):
+    areas = result.masks.area.tolist() if result.masks is not None else []
+    print(result.path, areas)  # foreground pixels per object
+    annotations = result.to_coco_annotations(mask_format="rle")
+```
+
+Use `result.to_dict(include_masks=True)` for the same record as the CLI or `result.masks.to_rle()` for just the masks. Neither call needs a full image-sized array for every compact mask. The default `to_coco_annotations()` still returns polygons.
+
+For local photos, Sparrow lists the files first and loads pixels as it goes. `batch=4` reads up to four files ahead, in source order. Native models still run each photo separately. In standard mode a dynamic ONNX export can process up to 32 images per call. The default `batch=1` reads one photo at a time.
+
+To specify a rectangular input, use `--imgsz 640x384` on the command line or `imgsz=(384, 640)` in Python. A fixed-size export uses the dimensions in the model.
+
+### Video, live streams and multi-object tracking
+
+Use `stream=True` to process videos, webcams (`source=0`) or RTSP streams one frame at a time. On CUDA, `batch=4` groups frames for inference. Use `rect="auto"` for automatic input sizing and `frame_res.plot_bgr()` to render a frame for OpenCV.
 
 ```python
 from sparrow import Sparrow

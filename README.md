@@ -41,15 +41,18 @@ python -m pip install -U sparrow-vision
 
 Save each object in `photo.jpg` as a transparent PNG. Sparrow downloads and verifies the weights on first use.
 
+```bash
+sparrow predict --source photo.jpg --save-cutout --output review
+```
+
+Look in `review/cutouts/` for a folder per class. In Python you can also get the saved paths directly.
+
 ```python
 from sparrow import Sparrow
 
 model = Sparrow("sparrow")
 result = model("photo.jpg")[0]
-cutouts = result.crops(
-    mask_cutout=True,
-    save_dir="cutouts",
-)
+paths = result.save_crops("cutouts", mask_cutout=True)
 ```
 
 ### JavaScript and TypeScript
@@ -166,7 +169,7 @@ COCO val2017 at 640 × 640. We used PyTorch v5 for `sparrow` and v4 for the othe
   <img src="assets/showcase_grid.jpg" alt="Sparrow and Sparrow-L segment highway traffic, pedestrians, a skateboarder and a bird in flight." width="100%" />
 </p>
 
-[Choose an ONNX file](DEPLOYMENT.md#run-without-pytorch) · [What’s new in 1.3.0](.github/releases/v1.3.0.md) · [All release files](https://github.com/Solenvo/sparrow/releases/latest) · [Checkpoint checksums](weights/SHA256SUMS.txt)
+[Choose an ONNX file](DEPLOYMENT.md#run-without-pytorch) · [What’s new in 1.4.0](.github/releases/v1.4.0.md) · [All release files](https://github.com/Solenvo/sparrow/releases/latest) · [Checkpoint checksums](weights/SHA256SUMS.txt)
 
 <details>
 <summary>Load a model from Hugging Face</summary>
@@ -223,6 +226,7 @@ Open `results.html` in the run directory to follow training. Sparrow reloads the
 | Task | Command | Result |
 | :--- | :--- | :--- |
 | Check hardware | `sparrow doctor` | Available backends |
+| [Process a folder](DEPLOYMENT.md#stream-predictions) | `sparrow predict --source photos/ --batch 4 --jsonl > photos.jsonl` | One JSON record per photo |
 | Label photos | `sparrow autolabel --source photos/` | YOLO labels to review |
 | [Review a dataset](CUSTOM_DATA.md#review-labels-and-photos) | `sparrow data audit --data data.yaml --deep --output review.html` | Labeled photos and potential split overlap |
 | [Choose a confidence cutoff](DEPLOYMENT.md#choose-a-confidence-cutoff) | `sparrow val --data data.yaml --target-precision 0.90` | Recall and false positives |
@@ -291,7 +295,7 @@ AP<sub>50–95</sub> averages precision over ten overlap thresholds. At 50% over
   </a>
 </p>
 
-Sparrow scored higher on mask AP in **52 of 80 categories** against YOLO26n-seg with NMS. [Explore the categories](https://sparrow.solenvo.com/#categories) · [Verify in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/05_explore_coco.ipynb) · [Download CSV](https://raw.githubusercontent.com/Solenvo/sparrow/v1.3.0/runs/coco-category-scores.csv)
+Sparrow scored higher on mask AP in **52 of 80 categories** against YOLO26n-seg with NMS. [Explore the categories](https://sparrow.solenvo.com/#categories) · [Verify in Colab](https://colab.research.google.com/github/Solenvo/sparrow/blob/main/notebooks/05_explore_coco.ipynb) · [Download CSV](https://raw.githubusercontent.com/Solenvo/sparrow/v1.4.0/runs/coco-category-scores.csv)
 
 We used val2017 to [select the checkpoint from 24 candidates](runs/sparrow-next-s2-max-ceiling-apache/official_sparrow_s2_apache_champion.selection.json).
 

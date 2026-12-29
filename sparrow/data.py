@@ -105,7 +105,7 @@ def letterbox_geometry(image_size, size):
 def letterbox(image, size):
     dest, resized, offset, transform = letterbox_geometry(image.size, size)
     canvas = Image.new("RGB", dest, (114, 114, 114))
-    canvas.paste(image.resize(resized, Image.Resampling.BILINEAR), offset)
+    canvas.paste(image if image.size == resized else image.resize(resized, Image.Resampling.BILINEAR), offset)
     return canvas, transform
 
 
@@ -126,7 +126,7 @@ def restore_boxes(boxes, transform, original_size):
 
 
 def image_tensor(image):
-    return torch.from_numpy(np.array(image, dtype=np.uint8).transpose(2, 0, 1).copy()).float().div_(255)
+    return torch.from_numpy(np.asarray(image, dtype=np.uint8).transpose(2, 0, 1).copy()).float().div_(255)
 
 
 class _SparseCrop:

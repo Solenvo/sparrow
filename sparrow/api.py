@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import glob
 import io
 import json
@@ -20,7 +22,7 @@ import torch
 
 from ._video_urls import youtube_video_id
 from .backends import AdaptiveInferenceEngine, align_imgsz, doctor_report
-from .data import orient_image
+from .data import letterbox, orient_image
 from .datasets import IMAGE_EXTS, audit_dataset, resolve_dataset, split_dataset
 from .evaluator import evaluate_split, infer_pil_advanced
 from .hub import (
@@ -40,7 +42,9 @@ from .onnx_runtime import (
     optimize_and_quantize_onnx,
     read_sidecar_metadata,
 )
-from .results import Boxes, Masks, PredictionResult, candidate_limit, filter_raw_detections, prediction_filename
+from .results import (
+    Boxes, Masks, PredictionResult, _bgr_image, candidate_limit, filter_raw_detections, prediction_filename,
+)
 from .tracker import SparrowTracker
 from .trainer import run_training
 from .ui import AdaptiveProgressBar
@@ -66,16 +70,19 @@ def _exif_rgb(im: Image.Image) -> Image.Image:
 
 
 def _save_image_outputs(
-    result: PredictionResult, path: Path, save: bool, save_json: bool, save_crop: bool
+    result: PredictionResult, path: Path, save: bool, save_json: bool, save_crop: bool, *,
+    save_cutout: bool = False, json_masks: bool = False,
 ) -> None:
     if save:
         if result.path and "://" not in result.path and path.is_file() and path.samefile(result.path):
             raise ValueError(f"Output would overwrite the source image {path}. Choose a different output path.")
-        result.save(path, save_json=save_json)
-    elif save_json:
-        write_json(result.to_dict(), path.with_suffix(".json"))
+        result.save(path)
+    if save_json:
+        write_json(result.to_dict(include_masks=json_masks), path.with_suffix(".json"))
     if save_crop and len(result):
-        result.crops(save_dir=path.parent / "crops", file_stem=path.stem)
+        result.save_crops(path.parent / "crops", file_stem=path.stem)
+    if save_cutout and len(result):
+        result.save_crops(path.parent / "cutouts", file_stem=path.stem, mask_cutout=True)
 
 
 def _calibration_images(data: str | Path) -> list[Path]:
@@ -112,6 +119,117 @@ def _image_array_u8(arr: np.ndarray) -> np.ndarray:
     if arr.shape[2] == 4:
         return np.ascontiguousarray(arr[:, :, :3])
     return arr
+
+
+def _source_items(source: Any) -> Iterator[tuple[Any, str | None]]:
+    """Plan paths before any writes. Keep pixels encoded until the owning batch needs them."""
+    if isinstance(source, (list, tuple)):
+        for item in source:
+            yield from _source_items(item)
+    elif isinstance(source, torch.Tensor) and source.ndim == 4:
+        for i in range(len(source)):
+            yield source[i], None
+    elif isinstance(source, (Image.Image, np.ndarray, torch.Tensor)):
+        yield source, None
+    elif isinstance(source, (str, Path)):
+        s = str(source)
+        if s.startswith(("http://", "https://")):
+            address = urlsplit(s)
+            display = address._replace(netloc=address.netloc.rsplit("@", 1)[-1], query="", fragment="")
+            yield s, display.geturl()
+            return
+        path = Path(s).expanduser()
+        if path.is_file():
+            absolute = path.resolve()
+            yield absolute, str(absolute)
+            return
+        if path.is_dir():
+            paths = path.rglob("*")
+        else:
+            paths = (Path(m) for m in glob.iglob(str(path), recursive=True))
+        files = sorted(f for f in paths if f.suffix.lower() in IMAGE_EXTS and f.is_file())
+        if not files and not path.is_dir():
+            raise FileNotFoundError(f"Input source not found: {source}")
+        for f in files:
+            absolute = f.resolve()
+            yield absolute, str(absolute)
+    else:
+        raise TypeError(f"Unsupported input source type: {type(source)}")
+
+
+def _open_image(source: Any, bgr: bool) -> Image.Image:
+    if isinstance(source, Path):
+        with Image.open(source) as image:
+            return _exif_rgb(image)
+    if isinstance(source, str):
+        req = urllib.request.Request(source, headers={"User-Agent": "sparrow-vision/1.0"})
+        with urllib.request.urlopen(req, timeout=20) as response:
+            raw = response.read()
+        with Image.open(io.BytesIO(raw)) as image:
+            return _exif_rgb(image)
+    if isinstance(source, Image.Image):
+        return _exif_rgb(source)
+    if isinstance(source, torch.Tensor):
+        t = source.detach().cpu()
+        if t.ndim not in (2, 3):
+            raise ValueError(f"Expected an HW, CHW or BCHW image tensor, got {tuple(t.shape)}")
+        if t.ndim == 3 and t.shape[0] in (1, 3, 4):
+            t = t.permute(1, 2, 0)
+        source = (t.float() if t.dtype == torch.bfloat16 else t).numpy()
+    arr = _image_array_u8(source)
+    return _bgr_image(arr) if bgr else Image.fromarray(arr)
+
+
+def _image_predictions(
+    items, eng, batch, bgr, *, imgsz, mode, conf, iou, max_det, want_masks, slice_size, overlap,
+):
+    """Keep the original single-photo math unless a runtime supports a dynamic photo batch."""
+    if not items:
+        return
+    standard = mode.strip().lower() in ("standard", "single", "fast")
+    width = min(len(items), max(1, int(batch)), 32)
+    group_size = width if standard and getattr(eng, "supports_image_batch", False) else 1
+    options = dict(conf=conf, iou=iou, max_det=max_det, want_masks=want_masks)
+    # Never send mutable PIL handles, CUDA inputs or URL clients across threads.
+    # Limit the queue even when the caller asks for a very large batch.
+    pool = None
+    pending = deque()
+    if width > 1 and all(isinstance(item[0], Path) for item in items):
+        pool = ThreadPoolExecutor(max_workers=min(width, 4), thread_name_prefix="SparrowImage")
+    try:
+        if pool:
+            ahead = min(width, 4)
+            pending.extend(pool.submit(_open_image, f, bgr) for f, _ in items[:ahead])
+        for start in range(0, len(items), group_size):
+            group = items[start:start + group_size]
+            photos = []
+            for i, (src, _) in enumerate(group, start):
+                if pool:
+                    photos.append(pending.popleft().result())
+                    if i + ahead < len(items):
+                        pending.append(pool.submit(_open_image, items[i + ahead][0], bgr))
+                else:
+                    photos.append(_open_image(src, bgr))
+            # Keep prediction timings comparable with earlier releases, which
+            # loaded the file and applied EXIF orientation before starting the timer.
+            t0 = time.perf_counter()
+            if len(group) == 1:
+                prediction = infer_pil_advanced(
+                    eng, photos[0], imgsz=imgsz, mode=mode, slice_size=slice_size, overlap=overlap, **options,
+                )
+                yield photos[0], group[0][1], prediction, time.perf_counter() - t0, 1
+                continue
+            canvases, transforms = zip(*(letterbox(photo, imgsz) for photo in photos))
+            x = torch.from_numpy(np.stack([np.asarray(c) for c in canvases])).permute(0, 3, 1, 2).float().div_(255)
+            predictions = eng.infer_batch_letterboxed(x, transforms, [im.size for im in photos], **options)
+            seconds = (time.perf_counter() - t0) / len(group)
+            del canvases, x
+            for photo, (_, path), pred in zip(photos, group, predictions, strict=True):
+                yield photo, path, pred, seconds, len(group)
+            del predictions
+    finally:
+        if pool is not None:
+            pool.shutdown(wait=True, cancel_futures=True)
 
 
 class Sparrow:
@@ -294,52 +412,7 @@ class Sparrow:
 
     @staticmethod
     def _iter_sources(source: Any, *, bgr: bool = False) -> list[tuple[Image.Image, str | None]]:
-        if isinstance(source, Image.Image):
-            return [(_exif_rgb(source), None)]
-        if isinstance(source, np.ndarray):
-            arr = _image_array_u8(source)
-            return [(Image.fromarray(arr[:, :, ::-1] if bgr else arr), None)]
-        if isinstance(source, torch.Tensor):
-            t = source.detach().cpu()
-            if t.dtype == torch.bfloat16:
-                t = t.float()
-            if t.ndim in (2, 3):
-                t = t[None]
-            elif t.ndim != 4:
-                raise ValueError(f"Expected an HW, CHW or BCHW image tensor, got {tuple(t.shape)}")
-            out = []
-            for ti in t:
-                if ti.ndim == 3 and ti.shape[0] in (1, 3, 4):
-                    ti = ti.permute(1, 2, 0)
-                out.extend(Sparrow._iter_sources(ti.numpy(), bgr=bgr))
-            return out
-        if isinstance(source, (list, tuple)):
-            merged: list[tuple[Image.Image, str | None]] = []
-            for item in source:
-                merged.extend(Sparrow._iter_sources(item, bgr=bgr))
-            return merged
-        if isinstance(source, (str, Path)):
-            s = str(source)
-            if s.startswith(("http://", "https://")):
-                req = urllib.request.Request(s, headers={"User-Agent": "sparrow-vision/1.0"})
-                with urllib.request.urlopen(req, timeout=20) as resp:
-                    raw = resp.read()
-                address = urlsplit(s)
-                display_url = address._replace(netloc=address.netloc.rsplit("@", 1)[-1], query="", fragment="").geturl()
-                with Image.open(io.BytesIO(raw)) as im_url:
-                    return [(_exif_rgb(im_url), display_url)]
-            p = Path(s).expanduser()
-            if p.is_file():
-                with Image.open(p) as im:
-                    return [(_exif_rgb(im), str(p.resolve()))]
-            if p.is_dir():
-                files = sorted(f for f in p.rglob("*") if f.is_file() and f.suffix.lower() in IMAGE_EXTS)
-                return [(f, str(f.resolve())) for f in files]  # type: ignore[misc]
-            matched = sorted(Path(m) for m in glob.glob(s, recursive=True) if Path(m).suffix.lower() in IMAGE_EXTS)
-            if matched:
-                return [(f, str(f.resolve())) for f in matched]  # type: ignore[misc]
-            raise FileNotFoundError(f"Input source not found: {source}")
-        raise TypeError(f"Unsupported input source type: {type(source)}")
+        return [(_open_image(item, bgr), path) for item, path in _source_items(source)]
 
     def _resolve_tracker(
         self,
@@ -412,6 +485,8 @@ class Sparrow:
         save_dir: str | Path = "runs/predict",
         save_json: bool = False,
         save_crop: bool = False,
+        save_cutout: bool = False,
+        json_masks: bool = False,
         stream: bool = False,
         vid_stride: int = 1,
         max_frames: int | None = None,
@@ -425,7 +500,14 @@ class Sparrow:
         color_format: str | None = None,
         quiet: bool | None = None,
     ) -> list[PredictionResult] | Iterator[PredictionResult]:
-        """Run inference across images, folders, globs, URLs, videos/webcams/RTSP, PIL, NumPy (`bgr=True` for OpenCV), or Torch tensors."""
+        """Predict images, folders, globs, URLs, videos, PIL, NumPy (BGR optional) or Torch tensors.
+
+        Use `stream=True` to consume one result at a time. For local photos,
+        `batch>1` overlaps file reads with inference. A dynamic ONNX export can
+        also process up to 32 photos per call in standard mode.
+        Set `save_cutout=True` for transparent PNGs,
+        or `save_json=True, json_masks=True` for lossless COCO mask records.
+        """
         q = self.quiet if quiet is None else bool(quiet)
         eff_conf = self._default_conf() if conf is None else float(conf)
         allowed_cls = self._resolve_allowed_classes(classes)
@@ -443,6 +525,10 @@ class Sparrow:
             (int(static_hw[0]), int(static_hw[1])) if static_hw is not None else align_imgsz(imgsz)
         )
         want_masks = (self.task == "segment") if masks is None else bool(masks)
+        if (save_cutout or json_masks) and (not want_masks or self.task != "segment"):
+            raise ValueError("Cutouts and JSON masks require a segmentation model with masks enabled.")
+        if json_masks and not save_json:
+            raise ValueError("Set save_json=True to save JSON masks, or use result.to_dict(include_masks=True).")
         tracker_obj = self._resolve_tracker(
             track=track, persist=persist, conf=eff_conf, tracker_buffer=tracker_buffer, allowed_classes=allowed_cls
         )
@@ -495,6 +581,8 @@ class Sparrow:
                 agnostic_nms=bool(agnostic_nms),
                 save_crop=bool(save_crop),
                 save_json=bool(save_json),
+                save_cutout=bool(save_cutout),
+                json_masks=bool(json_masks),
                 slice_size=slice_size,
                 overlap=overlap,
                 quiet=q,
@@ -570,7 +658,7 @@ class Sparrow:
                 orig_img_val = None
             else:
                 orig_bgr_val = None
-                orig_img_val = Image.fromarray(arr_u8).convert("RGB")
+                orig_img_val = Image.fromarray(arr_u8)
             res = PredictionResult(
                 boxes=Boxes(boxes_np, scores_np, labels_np, (oh, ow), id=track_ids),
                 masks=Masks(masks_any, (oh, ow)) if (want_masks and masks_any is not None) else None,
@@ -583,11 +671,14 @@ class Sparrow:
                 trails=trails_map,
                 label_context=lbl_ctx,
             )
-            if save or save_crop or save_json:
-                _save_image_outputs(res, Path(save_dir) / "pred_0001.jpg", save, save_json, save_crop)
+            if save or save_crop or save_json or save_cutout:
+                _save_image_outputs(
+                    res, Path(save_dir) / "pred_0001.jpg", save, save_json, save_crop,
+                    save_cutout=save_cutout, json_masks=json_masks,
+                )
             return iter([res]) if stream else [res]
 
-        items = self._iter_sources(source, bgr=use_bgr)
+        items = list(_source_items(source))
 
         def _gen() -> Iterator[PredictionResult]:
             show_bar = len(items) > 1 and not q
@@ -602,66 +693,63 @@ class Sparrow:
                     raise ValueError("Output would overwrite a source image. Choose a different output directory.")
                 out_dir.mkdir(parents=True, exist_ok=True)
 
-            for idx, (im_or_path, src_path) in enumerate(items, start=1):
-                t0 = time.perf_counter()
-                if isinstance(im_or_path, Path):
-                    with Image.open(im_or_path) as raw_im:
-                        pil_im = _exif_rgb(raw_im)
-                else:
-                    pil_im = im_or_path
-                orig_w, orig_h = pil_im.size
-                boxes_np, scores_np, labels_np, masks_any = infer_pil_advanced(
-                    eng,
-                    pil_im,
-                    imgsz=eff_imgsz,
-                    conf=infer_conf,
-                    iou=iou,
-                    max_det=decode_limit,
-                    mode=mode,
-                    want_masks=want_masks,
-                    slice_size=slice_size,
-                    overlap=overlap,
-                )
-                boxes_np, scores_np, labels_np, masks_any = filter_raw_detections(
-                    boxes_np,
-                    scores_np,
-                    labels_np,
-                    masks_any,
-                    allowed_classes=allowed_cls,
-                    agnostic_nms=bool(agnostic_nms),
-                    max_det=max_det,
-                    iou=iou,
-                )
-                track_ids = None
-                trails_map = None
-                lbl_ctx = None
-                if tracker_obj is not None:
-                    with self._predict_lock:
-                        boxes_np, scores_np, labels_np, track_ids, masks_any = tracker_obj.update(
-                            boxes_np, scores_np, labels_np, masks_any, orig_shape=(orig_h, orig_w)
+            predictions = _image_predictions(
+                items, eng, batch, use_bgr, imgsz=eff_imgsz, mode=mode, conf=infer_conf, iou=iou,
+                max_det=decode_limit, want_masks=want_masks, slice_size=slice_size, overlap=overlap,
+            )
+            try:
+                for idx, (pil_im, src_path, raw, seconds, batch_size) in enumerate(predictions, start=1):
+                    t0 = time.perf_counter()
+                    orig_w, orig_h = pil_im.size
+                    boxes_np, scores_np, labels_np, masks_any = raw
+                    boxes_np, scores_np, labels_np, masks_any = filter_raw_detections(
+                        boxes_np,
+                        scores_np,
+                        labels_np,
+                        masks_any,
+                        allowed_classes=allowed_cls,
+                        agnostic_nms=bool(agnostic_nms),
+                        max_det=max_det,
+                        iou=iou,
+                    )
+                    track_ids = None
+                    trails_map = None
+                    lbl_ctx = None
+                    if tracker_obj is not None:
+                        with self._predict_lock:
+                            boxes_np, scores_np, labels_np, track_ids, masks_any = tracker_obj.update(
+                                boxes_np, scores_np, labels_np, masks_any, orig_shape=(orig_h, orig_w)
+                            )
+                            trails_map = tracker_obj.get_trails(track_ids)
+                            lbl_ctx = tracker_obj.get_label_context(track_ids)
+                    dt_ms = (seconds + (time.perf_counter() - t0)) * 1000.0
+                    speed = {"total_ms": round(dt_ms, 2), "backend": eng.active_tier, "mode": mode}
+                    if batch_size > 1:
+                        speed["batch"] = batch_size
+                    res = PredictionResult(
+                        boxes=Boxes(boxes_np, scores_np, labels_np, (orig_h, orig_w), id=track_ids),
+                        masks=Masks(masks_any, (orig_h, orig_w)) if (want_masks and masks_any is not None) else None,
+                        names=self.names,
+                        orig_shape=(orig_h, orig_w),
+                        path=src_path,
+                        orig_img=pil_im,
+                        speed=speed,
+                        trails=trails_map,
+                        label_context=lbl_ctx,
+                    )
+                    if save or save_crop or save_json or save_cutout:
+                        name = prediction_filename(src_path, idx, used_stems)
+                        _save_image_outputs(
+                            res, out_dir / name, save, save_json, save_crop,
+                            save_cutout=save_cutout, json_masks=json_masks,
                         )
-                        trails_map = tracker_obj.get_trails(track_ids)
-                        lbl_ctx = tracker_obj.get_label_context(track_ids)
-                dt_ms = (time.perf_counter() - t0) * 1000.0
-                res = PredictionResult(
-                    boxes=Boxes(boxes_np, scores_np, labels_np, (orig_h, orig_w), id=track_ids),
-                    masks=Masks(masks_any, (orig_h, orig_w)) if (want_masks and masks_any is not None) else None,
-                    names=self.names,
-                    orig_shape=(orig_h, orig_w),
-                    path=src_path,
-                    orig_img=pil_im,
-                    speed={"total_ms": round(dt_ms, 2), "backend": eng.active_tier, "mode": mode},
-                    trails=trails_map,
-                    label_context=lbl_ctx,
-                )
-                if save or save_crop or save_json:
-                    name = prediction_filename(src_path, idx, used_stems)
-                    _save_image_outputs(res, out_dir / name, save, save_json, save_crop)
+                    if show_bar:
+                        pbar.update(idx, {"dets": len(res), "ms": round(dt_ms, 1)})
+                    yield res
+            finally:
+                predictions.close()
                 if show_bar:
-                    pbar.update(idx, {"dets": len(res), "ms": round(dt_ms, 1)})
-                yield res
-            if show_bar:
-                pbar.close()
+                    pbar.close()
 
         return _gen() if stream else list(_gen())
 

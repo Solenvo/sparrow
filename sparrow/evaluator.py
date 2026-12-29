@@ -20,7 +20,7 @@ from .cpu_masks import RoiMask
 from .data import image_tensor, letterbox, orient_image, restore_boxes
 from .datasets import ResolvedDataset, SplitSpec, resolve_dataset
 from .masks import fast_roi_masks
-from .sparse_rle import encode_rowmajor_masks_sparse
+from .sparse_rle import encode_crops, encode_rowmajor_masks_sparse
 from .ui import AdaptiveProgressBar, Style, clamp_to_width, supports_ansi, supports_unicode
 
 
@@ -247,6 +247,7 @@ def infer_pil_advanced(
     want_masks: bool = True,
     sil_alpha: float = 0.0,
     return_mask_scores: bool = False,
+    compact_masks: bool = False,
     slice_size: int | tuple[int, int] = 640,
     overlap: float = 0.20,
 ) -> Any:
@@ -277,6 +278,7 @@ def infer_pil_advanced(
             x_1chw, tuple(float(v) for v in tfm), (orig_w, orig_h),
             conf=conf, iou=iou, max_det=max_det, want_masks=want_masks,
             sil_alpha=sil_alpha, return_mask_scores=return_mask_scores,
+            **({"compact_masks": True} if compact_masks and isinstance(engine, AdaptiveInferenceEngine) else {}),
         )
 
     if mode_key in ("foveated", "panoramic"):
@@ -1490,6 +1492,7 @@ def evaluate_split(
                     mode=mode,
                     want_masks=want_masks,
                     return_mask_scores=want_masks,
+                    compact_masks=True,
                 )
                 seg_boxes_np = None
                 seg_labels_np = None
@@ -1532,10 +1535,10 @@ def evaluate_split(
                 if isinstance(masks_any, list):
                     from .results import Masks
 
-                    dense_m = Masks(masks_any, (int(im["height"]), int(im["width"]))).data.astype(np.uint8)
+                    masks = Masks(masks_any, (int(im["height"]), int(im["width"])))
+                    rles = encode_crops(masks._crop_views(), masks.orig_shape, eff_seg_boxes)
                 else:
-                    dense_m = np.asarray(masks_any, dtype=np.uint8)
-                rles = encode_rowmajor_masks_sparse(dense_m, eff_seg_boxes)
+                    rles = encode_rowmajor_masks_sparse(np.asarray(masks_any), eff_seg_boxes)
 
             for k in range(len(boxes_np)):
                 x1, y1, x2, y2 = [float(v) for v in boxes_np[k]]

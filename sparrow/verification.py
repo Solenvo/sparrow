@@ -112,6 +112,21 @@ def _priority(item):
     )
 
 
+_EXPORT_MODES = {
+    "peak3x3-asymmetric": "Standard",
+    "tta-2view-flip": "Two-view flip (TTA)",
+    "npu-pure-conv": "Dense (NPU)",
+}
+
+
+def _comparison_note(mode):
+    if mode == "tta-2view-flip":
+        return "This export combines the photo and its mirror. Expect some differences from a single-view prediction."
+    if mode == "npu-pure-conv":
+        return "This export uses the dense prediction head. It skips the final refinement used by the standard model."
+    return ""
+
+
 def _html(report, previews):
     totals = report["counts"]
     measurements = report["timing"]
@@ -160,7 +175,11 @@ def _html(report, previews):
     fallback = " · Fallback active" if report["fallback"] else ""
     technical = {k: v for k, v in report.items() if k not in ("photos", "timing")}
     template = Template(Path(__file__).with_name("export_report.html").read_text(encoding="utf-8"))
+    mode = report.get("export_variant")
+    note = _comparison_note(mode)
     return template.substitute(
+        mode=_EXPORT_MODES.get(mode, "ONNX"),
+        explanation=f"<p>{note}</p>" if note else "",
         headline=headline, photos=count(len(report["photos"]), "photo"),
         only_source=totals["only_source"], only_export=totals["only_export"], changed=totals["class_changes"],
         settings=f'{w} × {h} · Confidence {report["confidence"]:g} · NMS IoU {report["nms_iou"]:g}',
@@ -242,7 +261,9 @@ def verify_export(
         prediction={"runs": len(times), **_timings(times)},
         forward={k: bench[k] for k in ("runs", "p50_ms", "p95_ms")},
     )
+    variant = getattr(exported.engine, "export_variant", "")
     report = dict(
+        export_variant=variant if variant in _EXPORT_MODES else None,
         backend=exported.engine.active_tier,
         fallback=bool(getattr(exported.engine, "fallback_reason", None)),
         source_backend=source.engine.active_tier,

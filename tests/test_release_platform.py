@@ -614,3 +614,34 @@ def test_cpu_native_engine_sparrow_l_sparrow_nano_and_high_res():
             assert float(ious.mean()) > min_iou, (name, tier, ious)
     assert sp_l_auto.engine._cpu_float_engines
     assert "int8" in sp_l_i8.engine.active_tier
+
+
+def test_cli_version_and_help_without_runtime_dependencies():
+    import subprocess
+    import sys
+
+    from sparrow import __version__
+
+    root = Path(__file__).resolve().parent.parent
+    for args, expected in ((["--version"], f"sparrow {__version__}"), (["-V"], f"sparrow {__version__}"),
+                           (["export", "--help"], "--verify")):
+        result = subprocess.run(
+            [sys.executable, "-S", "-m", "sparrow", *args], cwd=root,
+            text=True, capture_output=True, check=True, timeout=20,
+        )
+        assert expected in result.stdout
+
+
+def test_doctor_warns_on_stale_metadata(monkeypatch, capsys):
+    from importlib import metadata
+    from sparrow import __version__
+    from sparrow.cli import _print_doctor
+
+    original = metadata.version
+    monkeypatch.setattr(metadata, "version", lambda k: "0.0.1" if k == "sparrow-vision" else original(k))
+    report = doctor_report(device="cpu")
+    assert report["environment"]["sparrow"] == __version__
+    assert report["environment"]["distribution_version"] == "0.0.1"
+    _print_doctor(report)
+    message = capsys.readouterr().out
+    assert __version__ in message and "sparrow-vision 0.0.1" in message

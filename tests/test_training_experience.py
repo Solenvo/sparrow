@@ -283,7 +283,7 @@ def test_first_epoch_interrupt_repeats_epoch_one(tmp_path, dataset, monkeypatch)
 ])
 def test_cli_train_honors_task_and_resume_without_initial_preset_download(monkeypatch, args, expected):
     options = {}
-    monkeypatch.setattr(cli, "run_training", lambda **kwargs: options.update(kwargs))
+    monkeypatch.setattr("sparrow.trainer.run_training", lambda **kwargs: options.update(kwargs))
     assert cli.main(["train", "data=dataset.yaml", "--task", "detect", *args]) == 0
     assert options["resume"] == expected and options["task"] == "detect"
 
@@ -292,7 +292,7 @@ def test_cli_interrupt_reports_standard_exit_code(monkeypatch):
     def interrupt(**kwargs):
         assert kwargs["amp"] is False
         raise KeyboardInterrupt
-    monkeypatch.setattr(cli, "run_training", interrupt)
+    monkeypatch.setattr("sparrow.trainer.run_training", interrupt)
     assert cli.main(["train", "data=dataset.yaml", "--no-amp"]) == 130
 
 
@@ -479,3 +479,23 @@ def test_half_npu_export_keeps_shared_dfl_weights_in_half():
     result = wrapper(torch.zeros((1, 3, 128, 128)))
     assert len(result) == 4 and all(torch.isfinite(t).all() for t in result)
     assert wrapper.dfl_conv.weight.dtype == torch.float16
+
+
+def test_export_report_distinguishes_inference_modes():
+    from sparrow.verification import _html
+
+    bench = dict(runs=20, p50_ms=2, p95_ms=3)
+    report = dict(
+        photos=[], counts=dict(matched=0, class_changes=0, only_source=0, only_export=0),
+        input_wh=[640, 640], backend="cpu", fallback=False, confidence=0.25, nms_iou=0.5,
+        timing=dict(session_init_ms=2, first_prediction_ms=4, forward=bench, prediction=bench),
+    )
+    for mode, explanation in [
+        ("tta-2view-flip", "photo and its mirror"),
+        ("npu-pure-conv", "dense prediction head"),
+        ("peak3x3-asymmetric", "Standard"),
+    ]:
+        page = _html(dict(report, export_variant=mode), {})
+        assert explanation in page
+        assert ("its mirror" in page) == (mode == "tta-2view-flip")
+    assert "its mirror" not in _html(report, {})

@@ -2047,6 +2047,42 @@ __device__ __forceinline__ uint16_t fp16_to_monotone_u16_turbo(__half h) {
     return (u & 0x8000u) ? (uint16_t)(~u) : (uint16_t)(u ^ 0x8000u);
 }
 
+// Keep the lowest anchor indices when the cutoff splits a group of equal
+// FP16 scores, as in _bit_topk_3lvl_kernel. Each of 256 threads holds two
+// consecutive anchors. A negative budget accepts the whole tie without a scan.
+// All threads enter together. The histogram is free to reuse at this point.
+__device__ __forceinline__ void take_cutoff_ties(
+    bool& first, bool& second, int& remaining, int* warp_counts
+) {
+    if (remaining < 0) return;
+    if (remaining == 0) {
+        first = second = false;
+        return;
+    }
+    if (!__syncthreads_or(first || second)) return;
+
+    const int lane = threadIdx.x & 31;
+    const int warp = threadIdx.x >> 5;
+    const uint32_t m0 = __ballot_sync(0xffffffffu, first);
+    const uint32_t m1 = __ballot_sync(0xffffffffu, second);
+    if (lane == 0) warp_counts[warp] = __popc(m0) + __popc(m1);
+    __syncthreads();
+
+    const uint32_t lower = (1u << lane) - 1u;
+    int rank = __popc(m0 & lower) + __popc(m1 & lower);
+    int total = 0;
+    #pragma unroll
+    for (int w = 0; w < 8; ++w) {
+        const int count = warp_counts[w];
+        if (w < warp) rank += count;
+        total += count;
+    }
+    second = second && (rank + int(first) < remaining);
+    first = first && (rank < remaining);
+    remaining = max(0, remaining - total);
+    // The next nonempty iteration synchronizes before rewriting warp_counts.
+}
+
 __global__ void __launch_bounds__(256, 1) sparrow_fast_nms128_kernel(
     const __half*  __restrict__ cls_amax,    // [B, 8400]
     const uint8_t* __restrict__ cls_argmax,  // [B, 8400] (optional L1-hot argmax!)
@@ -2068,7 +2104,7 @@ __global__ void __launch_bounds__(256, 1) sparrow_fast_nms128_kernel(
     __shared__ int      s_rem_k;
     __shared__ uint16_t s_thresh_key;
     __shared__ int      s_gt_cnt;
-    __shared__ int      s_eq_cnt;
+    __shared__ int      s_need_eq;
     __shared__ float    s_cand_val[384];
     __shared__ int      s_cand_idx[384];
     __shared__ float    s_top_val[384];
@@ -2086,7 +2122,6 @@ __global__ void __launch_bounds__(256, 1) sparrow_fast_nms128_kernel(
     if (tid == 0) {
         s_tot_cnt = 0;
         s_gt_cnt = 0;
-        s_eq_cnt = 0;
         s_out_cnt = 0;
     }
     __syncthreads();
@@ -2151,7 +2186,11 @@ __global__ void __launch_bounds__(256, 1) sparrow_fast_nms128_kernel(
             uint32_t lo_t = 0u;
             for (int b = 255; b >= 0; --b) {
                 const int c = s_hist[b];
-                if (acc + c >= need) { lo_t = (uint32_t)b; break; }
+                if (acc + c >= need) {
+                    lo_t = (uint32_t)b;
+                    s_need_eq = acc + c == need ? -1 : need - acc;
+                    break;
+                }
                 acc += c;
             }
             s_thresh_key = (uint16_t)((hi_t << 8) | lo_t);
@@ -2159,28 +2198,23 @@ __global__ void __launch_bounds__(256, 1) sparrow_fast_nms128_kernel(
         __syncthreads();
 
         const uint16_t t_key = s_thresh_key;
-        for (int i = tid; i < HW_tot; i += 256) {
-            const uint16_t key = fp16_to_monotone_u16_turbo(amax_b[i]);
-            if (key > t_key) {
+        int remaining = s_need_eq;
+        for (int base = 0; base < HW_tot; base += 512) {
+            const int i = base + 2 * tid;
+            const uint16_t k0 = i < HW_tot ? fp16_to_monotone_u16_turbo(amax_b[i]) : 0u;
+            const uint16_t k1 = i + 1 < HW_tot ? fp16_to_monotone_u16_turbo(amax_b[i + 1]) : 0u;
+            bool eq0 = i < HW_tot && k0 == t_key;
+            bool eq1 = i + 1 < HW_tot && k1 == t_key;
+            take_cutoff_ties(eq0, eq1, remaining, s_hist);
+            if (k0 > t_key || eq0) {
                 const int pos = atomicAdd(&s_gt_cnt, 1);
                 s_cand_val[pos] = __half2float(amax_b[i]);
                 s_cand_idx[pos] = i;
             }
-        }
-        __syncthreads();
-
-        const int base_eq = s_gt_cnt;
-        const int need_eq = 384 - base_eq;
-        if (need_eq > 0) {
-            for (int i = tid; i < HW_tot; i += 256) {
-                const uint16_t key = fp16_to_monotone_u16_turbo(amax_b[i]);
-                if (key == t_key) {
-                    const int eq_pos = atomicAdd(&s_eq_cnt, 1);
-                    if (eq_pos < need_eq) {
-                        s_cand_val[base_eq + eq_pos] = __half2float(amax_b[i]);
-                        s_cand_idx[base_eq + eq_pos] = i;
-                    }
-                }
+            if (k1 > t_key || eq1) {
+                const int pos = atomicAdd(&s_gt_cnt, 1);
+                s_cand_val[pos] = __half2float(amax_b[i + 1]);
+                s_cand_idx[pos] = i + 1;
             }
         }
         __syncthreads();
@@ -2476,8 +2510,7 @@ __global__ void __launch_bounds__(256, 4) sparrow_topk_compact_3lvl_i32_kernel(
     __shared__ uint32_t s_hi_t;
     __shared__ int      s_rem_k;
     __shared__ uint32_t s_lo_t;
-    __shared__ int      s_gt_cnt;
-    __shared__ int      s_eq_cnt;
+    __shared__ int      s_need_eq;
 
     const uint16_t gate_key = (min_logit_gate > -50.0f)
         ? fp16_to_monotone_u16_turbo(__float2half_rn(min_logit_gate))
@@ -2531,7 +2564,6 @@ __global__ void __launch_bounds__(256, 4) sparrow_topk_compact_3lvl_i32_kernel(
 
         #pragma unroll
         for (int b = 0; b < 4; ++b) s_hist[b][tid] = 0;
-        if (tid == 0) { s_gt_cnt = 0; s_eq_cnt = 0; }
         __syncthreads();
 
         const bool use_smem_keys = (N <= 6400);
@@ -2585,10 +2617,12 @@ __global__ void __launch_bounds__(256, 4) sparrow_topk_compact_3lvl_i32_kernel(
         __syncthreads();
 
         if (tid < 32) {
-            warp0_find_desc_thresh256(s_hist, s_rem_k, &s_lo_t, nullptr);
+            warp0_find_desc_thresh256(s_hist, s_rem_k, &s_lo_t, &s_need_eq);
         }
         __syncthreads();
 
+        const int eq_count = s_hist[0][s_lo_t] + s_hist[1][s_lo_t] + s_hist[2][s_lo_t] + s_hist[3][s_lo_t];
+        int remaining = s_need_eq == eq_count ? -1 : s_need_eq;
         const uint16_t t_key = (uint16_t)((hi_t << 8) | s_lo_t);
         for (int i2_base = 0; i2_base < n_h2; i2_base += 256) {
             const int i2 = i2_base + tid;
@@ -2605,53 +2639,21 @@ __global__ void __launch_bounds__(256, 4) sparrow_topk_compact_3lvl_i32_kernel(
                     k1 = fp16_to_monotone_u16_turbo(__high2half(h2));
                 }
             }
-            const bool gt0 = valid && (k0 > t_key);
-            const bool gt1 = valid && (k1 > t_key);
-            warp_atomic_alloc(&s_gt_cnt, gt0);
-            const int a0 = warp_atomic_alloc(&s_act_cnt, gt0 && (k0 >= gate_key));
+            bool eq0 = valid && (k0 == t_key);
+            bool eq1 = valid && (k1 == t_key);
+            take_cutoff_ties(eq0, eq1, remaining, s_hist[0]);
+            const bool take0 = (k0 > t_key) || eq0;
+            const bool take1 = (k1 > t_key) || eq1;
+            // Atomic allocation only determines the work queue order. It no
+            // longer determines which anchors receive refinement.
+            const int a0 = warp_atomic_alloc(&s_act_cnt, take0 && (k0 >= gate_key));
             if (a0 >= 0) dst[1 + a0] = in_off + i2 * 2;
-            const int d0 = warp_atomic_alloc(&s_dem_cnt, gt0 && (k0 < gate_key));
+            const int d0 = warp_atomic_alloc(&s_dem_cnt, take0 && (k0 < gate_key));
             if (d0 >= 0) dst[K_tot - d0] = in_off + i2 * 2;
-
-            warp_atomic_alloc(&s_gt_cnt, gt1);
-            const int a1 = warp_atomic_alloc(&s_act_cnt, gt1 && (k1 >= gate_key));
+            const int a1 = warp_atomic_alloc(&s_act_cnt, take1 && (k1 >= gate_key));
             if (a1 >= 0) dst[1 + a1] = in_off + i2 * 2 + 1;
-            const int d1 = warp_atomic_alloc(&s_dem_cnt, gt1 && (k1 < gate_key));
+            const int d1 = warp_atomic_alloc(&s_dem_cnt, take1 && (k1 < gate_key));
             if (d1 >= 0) dst[K_tot - d1] = in_off + i2 * 2 + 1;
-        }
-        __syncthreads();
-
-        const int need_eq = K - s_gt_cnt;
-        if (need_eq > 0) {
-            for (int i2_base = 0; i2_base < n_h2; i2_base += 256) {
-                const int i2 = i2_base + tid;
-                const bool valid = (i2 < n_h2);
-                uint16_t k0 = 0u, k1 = 0u;
-                if (valid) {
-                    if (use_smem_keys) {
-                        const uint32_t kp = s_keys_u32[i2];
-                        k0 = (uint16_t)(kp & 0xffffu);
-                        k1 = (uint16_t)(kp >> 16);
-                    } else {
-                        const __half2 h2 = __ldg(&amax_h2[i2]);
-                        k0 = fp16_to_monotone_u16_turbo(__low2half(h2));
-                        k1 = fp16_to_monotone_u16_turbo(__high2half(h2));
-                    }
-                }
-                const int p0 = warp_atomic_alloc(&s_eq_cnt, valid && (k0 == t_key));
-                const bool take0 = (p0 >= 0 && p0 < need_eq);
-                const int a0 = warp_atomic_alloc(&s_act_cnt, take0 && (k0 >= gate_key));
-                if (a0 >= 0) dst[1 + a0] = in_off + i2 * 2;
-                const int d0 = warp_atomic_alloc(&s_dem_cnt, take0 && (k0 < gate_key));
-                if (d0 >= 0) dst[K_tot - d0] = in_off + i2 * 2;
-
-                const int p1 = warp_atomic_alloc(&s_eq_cnt, valid && (k1 == t_key));
-                const bool take1 = (p1 >= 0 && p1 < need_eq);
-                const int a1 = warp_atomic_alloc(&s_act_cnt, take1 && (k1 >= gate_key));
-                if (a1 >= 0) dst[1 + a1] = in_off + i2 * 2 + 1;
-                const int d1 = warp_atomic_alloc(&s_dem_cnt, take1 && (k1 < gate_key));
-                if (d1 >= 0) dst[K_tot - d1] = in_off + i2 * 2 + 1;
-            }
         }
         __syncthreads();
     }

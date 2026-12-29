@@ -1109,6 +1109,13 @@ class SparrowNpuOnnxModel(nn.Module):
         return boxes_cat, scores_cat, torch.cat(coefs_all, dim=1), protos.float()
 
 
+def _mirror_columns(x: torch.Tensor, axis: int, width: int) -> torch.Tensor:
+    """Export a constant Gather on the fixed spatial axis, including for dynamic batch."""
+    # Several ONNX converters map Slice to Python tensor slicing, which rejects step -1.
+    columns = torch.arange(width - 1, -1, -1, dtype=torch.long, device=x.device)
+    return torch.index_select(x, axis, columns)
+
+
 class SparrowFlipOnnxModel(nn.Module):
     """Self-contained 2-view horizontal-flip ensemble ONNX graph (`tta=True`, Opset 17).
 
@@ -1173,7 +1180,7 @@ class SparrowFlipOnnxModel(nn.Module):
 
     def forward(self, images: torch.Tensor):
         b = images.shape[0]
-        pair = torch.cat((images, images.flip(-1)), dim=0)
+        pair = torch.cat((images, _mirror_columns(images, 3, self.in_w)), dim=0)
         w_dt = self.inv_std.dtype
         normed = pair.to(w_dt) * self.inv_std + self.neg_mean_std
         maps = self.backbone(normed)
@@ -1199,11 +1206,11 @@ class SparrowFlipOnnxModel(nn.Module):
             n_s = h_s * w_s
 
             p0 = lf[:b, off : off + n_s].reshape(-1, h_s, w_s, n_cls).sigmoid()
-            p1 = lf[b:, off : off + n_s].reshape(-1, h_s, w_s, n_cls).flip(2).sigmoid()
+            p1 = _mirror_columns(lf[b:, off : off + n_s].reshape(-1, h_s, w_s, n_cls), 2, w_s).sigmoid()
             prob_parts.append((0.5 * (p0 + p1)).reshape(-1, n_s, n_cls))
 
             b0 = bf[:b, off : off + n_s].reshape(-1, h_s, w_s, 4)
-            b1_f = bf[b:, off : off + n_s].reshape(-1, h_s, w_s, 4).flip(2)
+            b1_f = _mirror_columns(bf[b:, off : off + n_s].reshape(-1, h_s, w_s, 4), 2, w_s)
             b1 = torch.stack((in_w_f - b1_f[..., 2], b1_f[..., 1], in_w_f - b1_f[..., 0], b1_f[..., 3]), dim=-1)
             w0 = 0.5 * (p0.amax(dim=-1, keepdim=True).clamp(min=1e-5).pow(self.box_conf_pow) + 1e-4)
             w1 = 0.5 * (p1.amax(dim=-1, keepdim=True).clamp(min=1e-5).pow(self.box_conf_pow) + 1e-4)
@@ -1211,7 +1218,8 @@ class SparrowFlipOnnxModel(nn.Module):
 
             if self.include_masks:
                 c0 = (0.5 * cf[:b, off : off + n_s]).reshape(-1, n_s, m_dim)
-                c1 = (0.5 * cf[b:, off : off + n_s].reshape(-1, h_s, w_s, m_dim).flip(2)).reshape(-1, n_s, m_dim)
+                flipped = cf[b:, off : off + n_s].reshape(-1, h_s, w_s, m_dim)
+                c1 = (0.5 * _mirror_columns(flipped, 2, w_s)).reshape(-1, n_s, m_dim)
                 coef_parts.append(torch.cat((c0, c1), dim=-1))
             off += n_s
 
@@ -1240,5 +1248,5 @@ class SparrowFlipOnnxModel(nn.Module):
 
         coef_all = torch.cat(coef_parts, dim=1)
         coefs_out = coef_all.gather(1, out_idx[:, :, None].expand(-1, -1, 2 * m_dim))
-        proto_pair = torch.cat((protos[:b], protos[b:].flip(-1)), dim=1)
+        proto_pair = torch.cat((protos[:b], _mirror_columns(protos[b:], 3, self.in_w // 4)), dim=1)
         return detections, coefs_out.float(), proto_pair.float()

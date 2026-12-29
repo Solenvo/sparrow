@@ -358,7 +358,7 @@ def test_separate_segm_list_preserves_exact_coco_box_ap():
     assert len(b0) == 100 and np.array_equal(b0, b1) and np.array_equal(s0, s1) and np.array_equal(c0, c1)
 
 
-def test_peak3x3_asymmetric_onnx_export_slim_and_dynamic_batch(tmp_path):
+def test_peak3x3_asymmetric_onnx_export_slim_and_dynamic_batch(tmp_path, monkeypatch):
     onnx = pytest.importorskip("onnx")
     ort = pytest.importorskip("onnxruntime")
     from PIL import Image
@@ -397,10 +397,24 @@ def test_peak3x3_asymmetric_onnx_export_slim_and_dynamic_batch(tmp_path):
     o1 = sess.run(None, {"images": np.zeros((1, 3, 160, 160), dtype=np.float32)})
     o2 = sess.run(None, {"images": np.zeros((2, 3, 160, 160), dtype=np.float32)})
     assert o1[0].shape[0] == 1 and o2[0].shape[0] == 2
+    for model, expected in ((sp_ort, [1, 1, 1]), (Sparrow(onnx_dyn, device="cpu", quiet=True), [2, 1])):
+        calls = []
+        run = model.engine.run_numpy
+
+        def capture(x, original=run):
+            calls.append(len(x))
+            return original(x)
+
+        monkeypatch.setattr(model.engine, "run_numpy", capture)
+        photos = [im, im.transpose(Image.Transpose.ROTATE_90), im.resize((80, 80))]
+        results = list(model(photos, batch=2, stream=True))
+        assert calls == expected
+        assert [r.orig_shape for r in results] == [(160, 200), (200, 160), (80, 80)]
+        assert [r.speed.get("batch", 1) for r in results] == ([1] * 3 if expected[0] == 1 else [2, 2, 1])
 
 
 def test_tta_2view_flip_onnx_export_and_standalone_decode(tmp_path):
-    pytest.importorskip("onnx")
+    onnx = pytest.importorskip("onnx")
     ort = pytest.importorskip("onnxruntime")
     import importlib.util
     from PIL import Image
@@ -409,6 +423,16 @@ def test_tta_2view_flip_onnx_export_and_standalone_decode(tmp_path):
 
     sp_nano = Sparrow("sparrow-nano", pretrained=False, num_classes=3, class_names=["a", "b", "c"], device="cpu", quiet=True)
     tta_onnx = sp_nano.export(format="onnx", tta=True, output=tmp_path / "nano_tta.onnx", imgsz=(128, 192), dynamic=True)
+    # Fixed spatial reversals must remain importable by runtimes without negative steps.
+    graph = onnx.load(tta_onnx).graph
+    constants = {i.name: onnx.numpy_helper.to_array(i) for i in graph.initializer}
+    for node in graph.node:
+        if node.op_type == "Constant":
+            for attr in node.attribute:
+                if attr.name == "value":
+                    constants[node.output[0]] = onnx.numpy_helper.to_array(attr.t)
+        if node.op_type == "Slice" and len(node.input) >= 5 and node.input[4] in constants:
+            assert (constants[node.input[4]] > 0).all(), node.name
     meta = read_onnx_metadata(tta_onnx)
     assert meta["export_variant"] == "tta-2view-flip"
     assert meta["max_det"] == 1000

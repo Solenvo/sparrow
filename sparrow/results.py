@@ -6,13 +6,26 @@ from functools import lru_cache
 import json
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 import torch
 
 from .cpu_masks import RoiMask
+from .sparse_rle import encode_crops
+
+
+def _bgr_image(bgr: np.ndarray) -> Image.Image:
+    """Unpack the channel order in Pillow's decoder, without a strided RGB copy."""
+    h, w = bgr.shape[:2]
+    return Image.frombytes("RGB", (w, h), np.ascontiguousarray(bgr), "raw", "BGR")
+
+
+def _bgr_canvas(image: Image.Image) -> np.ndarray:
+    """Return a writable copy for drawing without modifying the source photo."""
+    rgb = image if image.mode == "RGB" else image.convert("RGB")
+    return np.frombuffer(rgb.tobytes("raw", "BGR"), dtype=np.uint8).reshape(rgb.height, rgb.width, 3).copy()
 
 
 @lru_cache(maxsize=1)
@@ -182,8 +195,9 @@ class Boxes:
     def __getitem__(self, idx: int | slice | list[int] | np.ndarray | torch.Tensor) -> "Boxes":
         if isinstance(idx, torch.Tensor):
             idx_np: Any = idx.detach().cpu().numpy()
-        elif isinstance(idx, int):
+        elif isinstance(idx, (int, np.integer)):
             n = len(self)
+            idx = int(idx)
             i = idx + n if idx < 0 else idx
             if i < 0 or i >= n:
                 raise IndexError(f"Boxes index {idx} out of range for length {n}")
@@ -265,7 +279,8 @@ class Masks:
         n = len(self)
         if isinstance(idx, torch.Tensor):
             idx_any: Any = idx.detach().cpu().numpy()
-        elif isinstance(idx, int):
+        elif isinstance(idx, (int, np.integer)):
+            idx = int(idx)
             i = idx + n if idx < 0 else idx
             if i < 0 or i >= n:
                 raise IndexError(f"Masks index {idx} out of range for length {n}")
@@ -275,6 +290,8 @@ class Masks:
         if self._roi_masks is not None:
             indices = np.arange(n)[idx_any].reshape(-1).tolist()
             return Masks([self._roi_masks[int(k)] for k in indices], self.orig_shape)
+        if isinstance(idx_any, np.ndarray) and idx_any.ndim == 0:
+            idx_any = idx_any.reshape(1)
         return Masks(self.data[idx_any], self.orig_shape)
 
     @property
@@ -284,34 +301,51 @@ class Masks:
             return None
         return np.asarray([m.score for m in self._roi_masks], dtype=np.float32)
 
-    def iter_crops(self) -> list[tuple[np.ndarray, int, int]]:
-        """Return `(bool_crop, ox, oy)` per instance without allocating dense `[N, H, W]` when ROI-backed."""
+    def _crop(self, i: int) -> tuple[np.ndarray, int, int]:
+        """Return the visible region of one mask. Internal callers treat it as read-only."""
         h, w = self.orig_shape
         if self._roi_masks is not None:
-            out: list[tuple[np.ndarray, int, int]] = []
-            for rm in self._roi_masks:
-                m_slice = getattr(rm, "mask", getattr(rm, "crop", None))
-                if m_slice is None or m_slice.size == 0:
-                    out.append((np.zeros((0, 0), dtype=bool), 0, 0))
-                    continue
-                rh, rw = m_slice.shape
-                y1, x1 = min(h, rm.y + rh), min(w, rm.x + rw)
-                if y1 <= rm.y or x1 <= rm.x:
-                    out.append((np.zeros((0, 0), dtype=bool), 0, 0))
-                else:
-                    out.append((m_slice[: y1 - rm.y, : x1 - rm.x].astype(bool), int(rm.x), int(rm.y)))
-            return out
-        dense = self.data
-        crops: list[tuple[np.ndarray, int, int]] = []
-        for i in range(len(dense)):
-            ys, xs = np.nonzero(dense[i])
-            if len(xs) == 0:
-                crops.append((np.zeros((0, 0), dtype=bool), 0, 0))
-            else:
-                x0, x1 = int(xs.min()), int(xs.max()) + 1
-                y0, y1 = int(ys.min()), int(ys.max()) + 1
-                crops.append((dense[i, y0:y1, x0:x1], x0, y0))
+            rm = self._roi_masks[i]
+            mask = getattr(rm, "mask", getattr(rm, "crop", None))
+            if mask is not None and mask.size:
+                x, y = int(rm.x), int(rm.y)
+                x0, y0 = max(x, 0), max(y, 0)
+                x1, y1 = min(w, x + mask.shape[1]), min(h, y + mask.shape[0])
+                if x0 < x1 and y0 < y1:
+                    return mask[y0 - y:y1 - y, x0 - x:x1 - x].astype(bool, copy=False), x0, y0
+        else:
+            # Find the extent without allocating two index arrays per foreground pixel.
+            dense = self.data[i]
+            ys = np.flatnonzero(dense.any(axis=1))
+            if len(ys):
+                y0, y1 = int(ys[0]), int(ys[-1]) + 1
+                xs = np.flatnonzero(dense[y0:y1].any(axis=0))
+                x0, x1 = int(xs[0]), int(xs[-1]) + 1
+                return dense[y0:y1, x0:x1], x0, y0
+        return np.empty((0, 0), dtype=bool), 0, 0
+
+    def _crop_views(self) -> list[tuple[np.ndarray, int, int]]:
+        """Internal read-only windows for rendering and serialization."""
+        return [self._crop(i) for i in range(len(self))]
+
+    def iter_crops(self) -> list[tuple[np.ndarray, int, int]]:
+        """Return `(bool_crop, ox, oy)` per instance without expanding compact masks."""
+        crops = self._crop_views()
+        if self._roi_masks is not None:
+            # Keep the original API's independent arrays for consumers that draw on crops.
+            return [(crop.copy(), x, y) for crop, x, y in crops]
         return crops
+
+    @property
+    def area(self) -> np.ndarray:
+        """Foreground pixel count per instance in original image coordinates."""
+        if self._roi_masks is None:
+            return np.fromiter((np.count_nonzero(mask) for mask in self.data), dtype=np.int64, count=len(self))
+        return np.fromiter((np.count_nonzero(self._crop(i)[0]) for i in range(len(self))), dtype=np.int64)
+
+    def to_rle(self) -> list[dict[str, Any]]:
+        """Lossless, JSON-ready COCO masks in detection order, including holes and disjoint regions."""
+        return encode_crops(self._crop_views(), self.orig_shape)
 
     @property
     def xy(self) -> list[np.ndarray]:
@@ -337,15 +371,10 @@ class Masks:
         h, w = self.orig_shape
         n = len(self._roi_masks or [])
         out = np.zeros((n, h, w), dtype=bool)
-        if self._roi_masks:
-            for i, rm in enumerate(self._roi_masks):
-                m_slice = getattr(rm, "mask", getattr(rm, "crop", None))
-                if m_slice is not None and m_slice.size > 0:
-                    rh, rw = m_slice.shape
-                    y1 = min(h, rm.y + rh)
-                    x1 = min(w, rm.x + rw)
-                    if y1 > rm.y and x1 > rm.x:
-                        out[i, rm.y : y1, rm.x : x1] = m_slice[: y1 - rm.y, : x1 - rm.x]
+        for i in range(n):
+            mask, x, y = self._crop(i)
+            rh, rw = mask.shape
+            out[i, y:y + rh, x:x + rw] = mask
         self._dense = out
         return out
 
@@ -523,7 +552,7 @@ class PredictionResult:
     @property
     def orig_img(self) -> Image.Image | None:
         if self._orig_img is None and self._orig_bgr is not None:
-            self._orig_img = Image.fromarray(self._orig_bgr[:, :, ::-1])
+            self._orig_img = _bgr_image(self._orig_bgr)
         return self._orig_img
 
     @orig_img.setter
@@ -574,16 +603,21 @@ class PredictionResult:
             rows.append(item)
         return rows
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, *, include_masks: bool = False) -> dict[str, Any]:
+        """Optionally include a lossless COCO RLE segmentation on each detection."""
+        detections = self.summary()
+        if include_masks and self.masks is not None:
+            for item, rle in zip(detections, self.masks.to_rle(), strict=True):
+                item["segmentation"] = rle
         return {
             "path": self.path,
             "shape": {"height": self.orig_shape[0], "width": self.orig_shape[1]},
             "speed": self.speed or {},
-            "detections": self.summary(),
+            "detections": detections,
         }
 
-    def to_json(self, indent: int = 2) -> str:
-        return json.dumps(self.to_dict(), indent=indent)
+    def to_json(self, indent: int | None = 2, *, include_masks: bool = False) -> str:
+        return json.dumps(self.to_dict(include_masks=include_masks), indent=indent)
 
     def to_csv(self) -> str:
         """Serialize detections as a RFC-4180 CSV string (`class,name,confidence,x1,y1,x2,y2[,track_id]`)."""
@@ -765,17 +799,59 @@ class PredictionResult:
         file_stem: str | None = None,
     ) -> list[dict[str, Any]]:
         """Extract tight per-instance image crops (optionally RGBA mask-isolated cutouts for VLM/OCR/CLIP)."""
-        h, w = self.orig_shape
-        if self._orig_bgr is not None:
-            base_bgr = self._orig_bgr
-        elif self._orig_img is not None:
-            base_bgr = np.ascontiguousarray(np.asarray(self._orig_img.convert("RGB"), dtype=np.uint8)[:, :, ::-1])
-        else:
-            raise ValueError("Cannot extract crops because `orig_img` / `orig_bgr` is not attached to this result.")
+        items = []
+        has_ids = self.boxes.id is not None and len(self.boxes.id) == len(self)
+        for i, crop, box, cid, name, saved in self._crop_images(pad, mask_cutout, save_dir, file_stem):
+            # The RGBA result preserves original RGB values under transparency.
+            # Only the OpenCV representation uses a black background.
+            if crop.mode == "RGBA":
+                matte = Image.new("RGB", crop.size)
+                matte.paste(crop, mask=crop.getchannel("A"))
+                bgr = _bgr_canvas(matte)
+            elif self._orig_bgr is not None:
+                x0, y0, x1, y1 = box
+                bgr = self._orig_bgr[y0:y1, x0:x1].copy()
+            else:
+                bgr = _bgr_canvas(crop)
+            items.append({
+                "image": crop,
+                "bgr": bgr,
+                "box": box,
+                "class": cid,
+                "name": name,
+                "confidence": float(self.boxes.conf[i]),
+                "track_id": int(self.boxes.id[i]) if has_ids else None,
+                "saved_path": saved,
+            })
+        return items
 
+    def save_crops(
+        self,
+        save_dir: str | Path,
+        *,
+        mask_cutout: bool = False,
+        pad: int | float = 0,
+        file_stem: str | None = None,
+    ) -> list[Path]:
+        """Return saved JPEG or cutout PNG paths in detection order.
+
+        For cutouts, pixels outside the predicted mask are transparent black.
+        Use `crops(mask_cutout=True)` to retain the original RGB under the alpha channel.
+        """
+        if mask_cutout and len(self) and (self.masks is None or len(self.masks) != len(self)):
+            raise ValueError("Transparent cutouts require a segmentation mask for every detection.")
+        crops = self._crop_images(pad, mask_cutout, save_dir, file_stem, clear_background=True)
+        return [path for *_, path in crops if path is not None]
+
+    def _crop_images(
+        self, pad: int | float, mask_cutout: bool, save_dir: str | Path | None, file_stem: str | None,
+        *, clear_background: bool = False,
+    ) -> Iterator[tuple[int, Image.Image, list[int], int, str, Path | None]]:
+        if self._orig_bgr is None and self._orig_img is None:
+            raise ValueError("Cannot extract crops because `orig_img` / `orig_bgr` is not attached to this result.")
+        h, w = self.orig_shape
         n = len(self.boxes)
-        roi_crops = self.masks.iter_crops() if (mask_cutout and self.masks is not None and len(self.masks) == n) else None
-        has_ids = self.boxes.id is not None and len(self.boxes.id) == n
+        masks = self.masks if mask_cutout and self.masks is not None and len(self.masks) == n else None
         out_root = Path(save_dir) if save_dir is not None else None
         stem = Path(file_stem).name if file_stem else (
             Path(self.path).stem if self.path and "://" not in self.path else "frame"
@@ -783,7 +859,6 @@ class PredictionResult:
         frame = (self.speed or {}).get("frame")
         if frame is not None:
             stem = f"{stem}_frame_{int(frame):06d}"
-        items: list[dict[str, Any]] = []
 
         for i in range(n):
             x1, y1, x2, y2 = [float(v) for v in self.boxes.xyxy[i]]
@@ -795,14 +870,18 @@ class PredictionResult:
             cx1 = max(cx0 + 1, min(w, int(math.ceil(x2)) + px))
             cy1 = max(cy0 + 1, min(h, int(math.ceil(y2)) + py))
 
-            sub_bgr = base_bgr[cy0:cy1, cx0:cx1].copy()
-            sub_rgb = np.ascontiguousarray(sub_bgr[:, :, ::-1])
+            # Crop before converting channels, especially important for small objects on large photos.
+            if self._orig_bgr is not None:
+                pil_crop = _bgr_image(self._orig_bgr[cy0:cy1, cx0:cx1])
+            else:
+                pil_crop = self._orig_img.crop((cx0, cy0, cx1, cy1))
+                if pil_crop.mode != "RGB":
+                    pil_crop = pil_crop.convert("RGB")
+                pil_crop.info.clear()
             cid = int(self.boxes.cls[i])
             cname = self.names.get(cid, f"class_{cid}")
-            tid = int(self.boxes.id[i]) if (has_ids and self.boxes.id is not None) else None
-
-            if roi_crops is not None:
-                m_sub, ox, oy = roi_crops[i]
+            if masks is not None:
+                m_sub, ox, oy = masks._crop(i)
                 alpha = np.zeros((cy1 - cy0, cx1 - cx0), dtype=np.uint8)
                 if m_sub.size > 0:
                     ix0 = max(cx0, int(ox))
@@ -812,34 +891,24 @@ class PredictionResult:
                     if ix1 > ix0 and iy1 > iy0:
                         m_win = m_sub[iy0 - int(oy) : iy1 - int(oy), ix0 - int(ox) : ix1 - int(ox)]
                         alpha[iy0 - cy0 : iy1 - cy0, ix0 - cx0 : ix1 - cx0] = m_win.astype(np.uint8) * 255
-                rgba = np.dstack((sub_rgb, alpha))
-                pil_crop = Image.fromarray(rgba, mode="RGBA")
-                sub_bgr[alpha == 0] = 0
-            else:
-                pil_crop = Image.fromarray(sub_rgb, mode="RGB")
+                opacity = Image.fromarray(alpha)
+                if clear_background:
+                    isolated = Image.new("RGBA", pil_crop.size)
+                    isolated.paste(pil_crop, mask=opacity)
+                    pil_crop = isolated
+                else:
+                    pil_crop.putalpha(opacity)
 
             saved_path: Path | None = None
             if out_root is not None:
                 safe_cls = "".join(ch if (ch.isalnum() or ch in ("-", "_")) else "_" for ch in cname) or f"class_{cid}"
                 cls_dir = out_root / safe_cls
                 cls_dir.mkdir(parents=True, exist_ok=True)
-                ext = ".png" if roi_crops is not None else ".jpg"
+                ext = ".png" if masks is not None else ".jpg"
                 saved_path = cls_dir / f"{stem}_crop_{i + 1:04d}{ext}"
                 pil_crop.save(saved_path)
 
-            items.append(
-                {
-                    "image": pil_crop,
-                    "bgr": sub_bgr,
-                    "box": [cx0, cy0, cx1, cy1],
-                    "class": cid,
-                    "name": cname,
-                    "confidence": float(self.boxes.conf[i]),
-                    "track_id": tid,
-                    "saved_path": saved_path,
-                }
-            )
-        return items
+            yield i, pil_crop, [cx0, cy0, cx1, cy1], cid, cname, saved_path
 
     def anonymize_bgr(
         self,
@@ -854,7 +923,7 @@ class PredictionResult:
         if self._orig_bgr is not None:
             canvas = self._orig_bgr.copy()
         elif self._orig_img is not None:
-            canvas = np.ascontiguousarray(np.asarray(self._orig_img.convert("RGB"), dtype=np.uint8)[:, :, ::-1])
+            canvas = _bgr_canvas(self._orig_img)
         else:
             return np.zeros((h, w, 3), dtype=np.uint8)
 
@@ -879,7 +948,7 @@ class PredictionResult:
         cv2 = _try_cv2()
         mode_low = mode.strip().lower()
         k_blur = max(5, int(strength) | 1)
-        roi_crops = self.masks.iter_crops() if (use_masks and self.masks is not None and len(self.masks) == n) else None
+        masks = self.masks if use_masks and self.masks is not None and len(self.masks) == n else None
 
         def _redact_patch(patch: np.ndarray) -> np.ndarray:
             ph, pw = patch.shape[:2]
@@ -909,17 +978,17 @@ class PredictionResult:
             cid = int(self.boxes.cls[i])
             if allowed_cids is not None and cid not in allowed_cids:
                 continue
-            if roi_crops is not None and roi_crops[i][0].size > 0:
-                m_sub, ox, oy = roi_crops[i]
-                x0 = max(0, int(ox))
-                y0 = max(0, int(oy))
-                x1 = min(w, int(ox) + m_sub.shape[1])
-                y1 = min(h, int(oy) + m_sub.shape[0])
-                if x1 > x0 and y1 > y0:
-                    sub = canvas[y0:y1, x0:x1]
+            if masks is not None:
+                # Read only selected classes. Keep compositing in detection order
+                # since overlapping objects can sample already-redacted pixels.
+                mask, x, y = masks._crop(i)
+                if mask.size:
+                    sub = canvas[y:y + mask.shape[0], x:x + mask.shape[1]]
                     red = _redact_patch(sub)
-                    m_win = m_sub[y0 - int(oy) : y1 - int(oy), x0 - int(ox) : x1 - int(ox)]
-                    sub[m_win] = red[m_win]
+                    if cv2 is not None:
+                        cv2.copyTo(red, mask.view(np.uint8), sub)
+                    else:
+                        np.copyto(sub, red, where=mask[..., None])
                     continue
             rx1, ry1, rx2, ry2 = [float(v) for v in self.boxes.xyxy[i]]
             bx0 = max(0, min(w - 1, int(round(rx1))))
@@ -940,7 +1009,7 @@ class PredictionResult:
     ) -> Image.Image:
         """Return an RGB `PIL.Image` with matched instances blurred, pixelated, or blacked out."""
         bgr = self.anonymize_bgr(classes=classes, mode=mode, strength=strength, use_masks=use_masks)
-        return Image.fromarray(np.ascontiguousarray(bgr[:, :, ::-1]))
+        return _bgr_image(bgr)
 
     def to_supervision(self) -> Any:
         """Convert predictions directly into a Roboflow `supervision.Detections` object."""
@@ -992,23 +1061,30 @@ class PredictionResult:
         image_id: int = 1,
         start_ann_id: int = 1,
         category_ids: list[int] | None = None,
+        mask_format: str = "polygon",
     ) -> list[dict[str, Any]]:
-        """Export predictions as standard COCO `annotations` dictionaries."""
+        """Export COCO annotations with polygon outlines or exact `mask_format="rle"` masks."""
+        if mask_format not in ("polygon", "rle"):
+            raise ValueError("mask_format must be 'polygon' or 'rle'")
         anns: list[dict[str, Any]] = []
         n = len(self.boxes)
         if n == 0:
             return anns
-        crops = self.masks.iter_crops() if (self.masks is not None and len(self.masks) == n) else None
+        masks = self.masks if self.masks is not None and len(self.masks) == n else None
+        rles = masks.to_rle() if mask_format == "rle" and masks is not None else None
         for i in range(n):
             cls_idx = int(self.boxes.cls[i])
             cat_id = int(category_ids[cls_idx]) if (category_ids and cls_idx < len(category_ids)) else cls_idx
             x1, y1, x2, y2 = [float(v) for v in self.boxes.xyxy[i]]
             bw, bh = max(0.0, x2 - x1), max(0.0, y2 - y1)
-            seg: list[list[float]] = []
+            seg: list[list[float]] | dict = []
             area = bw * bh
-            if crops is not None:
-                crop_i, ox, oy = crops[i]
-                if crop_i.size > 0:
+            if masks is not None:
+                crop_i, ox, oy = masks._crop(i)
+                if rles is not None:
+                    area = float(np.count_nonzero(crop_i))
+                    seg = rles[i]
+                elif crop_i.size > 0:
                     area = float(np.count_nonzero(crop_i))
                     poly = mask_crop_to_polygon(crop_i, ox, oy)
                     if len(poly) >= 6:
@@ -1044,7 +1120,7 @@ class PredictionResult:
         if self._orig_bgr is not None:
             canvas = self._orig_bgr.copy()
         elif self._orig_img is not None:
-            canvas = np.ascontiguousarray(np.asarray(self._orig_img.convert("RGB"), dtype=np.uint8)[:, :, ::-1])
+            canvas = _bgr_canvas(self._orig_img)
         else:
             canvas = np.full((h, w, 3), (38, 24, 18), dtype=np.uint8)
 
@@ -1058,7 +1134,7 @@ class PredictionResult:
         if masks and self.masks is not None and len(self.masks) > 0:
             fill_q = int(round(float(np.clip(mask_alpha, 0.05, 0.85)) * 256.0))
             keep_q = 256 - fill_q
-            crops_list = self.masks.iter_crops()
+            crops_list = self.masks._crop_views()
             line_type = cv2.LINE_AA if (cv2 is not None and len(crops_list) <= 64) else (cv2.LINE_8 if cv2 is not None else 0)
             max_rh = max((c[0].shape[0] for c in crops_list if c[0].size > 0), default=0)
             max_rw = max((c[0].shape[1] for c in crops_list if c[0].size > 0), default=0)
@@ -1315,7 +1391,7 @@ class PredictionResult:
             line_width=line_width,
             mask_alpha=mask_alpha,
         )
-        return Image.fromarray(np.ascontiguousarray(rendered_bgr[:, :, ::-1]))
+        return _bgr_image(rendered_bgr)
 
     def show(self) -> None:
         """Display the rendered prediction image in the system viewer."""

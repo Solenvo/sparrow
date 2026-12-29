@@ -784,10 +784,30 @@ class OnnxInferenceBackend:
 
     def forward_tensor(self, x: Any, allow_graph: bool = True) -> Any:
         if hasattr(x, "detach"):
-            arr = x.detach().cpu().numpy().astype(np.float32)
+            arr = x.detach().cpu().numpy()
         else:
-            arr = np.asarray(x, dtype=np.float32)
+            arr = x
         return self.run_numpy(arr)
+
+    @property
+    def supports_image_batch(self) -> bool:
+        return self._static_batch is None
+
+    def infer_batch_letterboxed(
+        self, x_bchw, transforms, orig_whs, *, conf=0.25, iou=0.50, max_det=100, want_masks=True,
+    ):
+        """Run one dynamic-batch session, then decode each photo in its own coordinate system."""
+        outputs = self.forward_tensor(x_bchw)
+        img_sz = (int(x_bchw.shape[-2]), int(x_bchw.shape[-1]))
+        if len(outputs[0]) != len(orig_whs):
+            raise ValueError("ONNX output batch size does not match the number of input photos.")
+        return [
+            self._decode(
+                tuple(a[i:i + 1] if a is not None else None for a in outputs),
+                tfm, wh, img_sz, conf, iou, max_det, want_masks, False,
+            )
+            for i, (tfm, wh) in enumerate(zip(transforms, orig_whs, strict=True))
+        ]
 
     def infer_single_letterboxed(
         self,
@@ -802,12 +822,15 @@ class OnnxInferenceBackend:
         sil_alpha: float = 0.0,
         return_mask_scores: bool = False,
     ) -> Any:
-        if hasattr(x_1chw, "detach"):
-            arr = x_1chw.detach().cpu().numpy().astype(np.float32)
-        else:
-            arr = np.asarray(x_1chw, dtype=np.float32)
-        img_sz = (int(arr.shape[-2]), int(arr.shape[-1]))
-        dets, coefs, protos = self.run_numpy(arr)
+        if not hasattr(x_1chw, "shape"):
+            x_1chw = np.asarray(x_1chw, dtype=np.float32)
+        img_sz = (int(x_1chw.shape[-2]), int(x_1chw.shape[-1]))
+        return self._decode(
+            self.forward_tensor(x_1chw), transform, orig_wh, img_sz, conf, iou, max_det, want_masks, return_mask_scores
+        )
+
+    def _decode(self, outputs, transform, orig_wh, img_sz, conf, iou, max_det, want_masks, return_mask_scores):
+        dets, coefs, protos = outputs
         return nms_and_decode_onnx_numpy(
             dets,
             coefs,

@@ -42,11 +42,17 @@ def _axis_kernel(image, table, output, count, src, dst, stride, taps, BLOCK: tl.
     tl.store(output + idx, value >> 22, valid)
 
 
+@lru_cache(maxsize=32)
+def _device_weights(src: int, dst: int, device: torch.device) -> torch.Tensor:
+    return _weights(src, dst).to(device)
+
+
 def _resize_axis(image: torch.Tensor, axis: int, dst: int) -> torch.Tensor:
     src = image.shape[axis]
     if src == dst:
         return image
-    table = _weights(src, dst).to(image.device)
+    table = _device_weights(src, dst, image.device)
+    table.record_stream(torch.cuda.current_stream(image.device))
     shape = list(image.shape)
     shape[axis] = dst
     out = torch.empty(shape, device=image.device, dtype=torch.uint8)
@@ -60,6 +66,22 @@ def _resize_axis(image: torch.Tensor, axis: int, dst: int) -> torch.Tensor:
 _UNIT_RGB = torch.arange(256, dtype=torch.float32, device="cpu") / 255
 
 
+@lru_cache(maxsize=8)
+def _unit_rgb(device: torch.device) -> torch.Tensor:
+    return _UNIT_RGB.to(device)
+
+
+@triton.jit(do_not_specialize=["count", "stride", "left", "top", "width", "height"])
+def _letterbox_kernel(image, table, output, count, stride, left, top, width, height, BLOCK: tl.constexpr):
+    """Pad and normalize HWC pixels in one pass. Horizontal offsets count bytes, including RGB channels."""
+    i = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
+    x = i % stride - left
+    y = i // stride - top
+    inside = (x >= 0) & (x < width) & (y >= 0) & (y < height)
+    pixel = tl.load(image + y * width + x, inside, other=114)
+    tl.store(output + i, tl.load(table + pixel.to(tl.int32)), i < count)
+
+
 def prepare_rgb(image, size, device):
     """Return a channels-last batch and the same transform as data.letterbox."""
     (w, h), (nw, nh), (left, top), transform = letterbox_geometry(image.size, size)
@@ -70,11 +92,15 @@ def prepare_rgb(image, size, device):
     with torch.cuda.device(device):
         rgb = torch.tensor(np.asarray(image), device=device)
         resized = _resize_axis(_resize_axis(rgb, 1, nw), 0, nh)
-        canvas = torch.full((h, w, 3), 114, dtype=torch.uint8, device=device)
-        canvas[top : top + nh, left : left + nw] = resized
-        # A lookup also preserves the CPU's exact float32 division by 255.
-        unit = _UNIT_RGB.to(device).index_select(0, canvas.reshape(-1).int())
-        return unit.view(1, h, w, 3).permute(0, 3, 1, 2), transform
+        # Reuse the CPU's exact float32 division by 255, keyed by the actual CUDA device.
+        table = _unit_rgb(rgb.device)
+        table.record_stream(torch.cuda.current_stream(rgb.device))
+        canvas = torch.empty((1, h, w, 3), dtype=torch.float32, device=device)
+        block = 256
+        _letterbox_kernel[(triton.cdiv(canvas.numel(), block),)](
+            resized, table, canvas, canvas.numel(), w * 3, left * 3, top, nw * 3, nh, block
+        )
+        return canvas.permute(0, 3, 1, 2), transform
 
 
 @triton.jit

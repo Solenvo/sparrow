@@ -17,13 +17,19 @@ sparrow doctor
 
 Run this beside a file called `photo.jpg`. Sparrow downloads and verifies the default model on first use.
 
+```bash
+sparrow predict --source photo.jpg --save-cutout --output review
+```
+
+Sparrow puts each object in `review/cutouts/`, grouped by class. To get the paths in Python, use `save_crops`.
+
 ```python
 from sparrow import Sparrow
 
 model = Sparrow("sparrow")
 result = model("photo.jpg")[0]
-for item in result.crops(mask_cutout=True, save_dir="cutouts"):
-    print(item["name"], item["saved_path"])
+for path in result.save_crops("cutouts", mask_cutout=True):
+    print(path)
 ```
 
 The default model has 2.72 million parameters and recognizes 80 COCO classes. Use `Sparrow("sparrow-l")` for the larger model or `Sparrow("sparrow-scratch")` for the compact model trained without distillation. See the [model card](https://github.com/Solenvo/sparrow/blob/main/MODEL_CARD.md) for accuracy, deployment settings and limitations.

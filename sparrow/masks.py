@@ -106,21 +106,44 @@ def direct_original_masks(
     qual_chunks = []
     proto_flat = proto_native.flatten(1)
     coef_f = coefficients.float()
+    cpu_inference = (
+        dev.type == "cpu" and torch.is_inference_mode_enabled()
+        and not torch.jit.is_tracing() and not torch.compiler.is_compiling()
+    )
     for off in range(0, n, 128):
         c_sub = coef_f[off : off + 128]
         b_sub = nat_boxes[off : off + 128]
-        probs = (c_sub @ proto_flat).reshape(len(c_sub), height, width).sigmoid()
-        inside = (
-            (x_idx[None, None, :] >= b_sub[:, 0, None, None])
-            & (x_idx[None, None, :] < b_sub[:, 2, None, None])
-            & (y_idx[None, :, None] >= b_sub[:, 1, None, None])
-            & (y_idx[None, :, None] < b_sub[:, 3, None, None])
-        )
-        probs = probs * inside
+        probs = (c_sub @ proto_flat).reshape(len(c_sub), height, width)
+        reuse = cpu_inference and probs.dtype == torch.float32
+        if reuse:
+            # Keep the matmul and reduction shapes. On CPU the two broadcast
+            # crops avoid another full [detections, height, width] allocation.
+            valid_x = (x_idx >= b_sub[:, 0:1]) & (x_idx < b_sub[:, 2:3])
+            valid_y = (y_idx >= b_sub[:, 1:2]) & (y_idx < b_sub[:, 3:4])
+            probs.sigmoid_().mul_(valid_x[:, None, :]).mul_(valid_y[:, :, None])
+        else:
+            probs = probs.sigmoid()
+            inside = (
+                (x_idx[None, None, :] >= b_sub[:, 0, None, None])
+                & (x_idx[None, None, :] < b_sub[:, 2, None, None])
+                & (y_idx[None, :, None] >= b_sub[:, 1, None, None])
+                & (y_idx[None, :, None] < b_sub[:, 3, None, None])
+            )
+            probs = probs * inside
         m_sub = probs > threshold
         mask_chunks.append(m_sub)
         if return_maskness:
-            if jaccard_fn_beta == 0.0 and maskness_power == 1.0:
+            if reuse:
+                # Count the boolean mask directly instead of first expanding
+                # each pixel to int64. The probabilities are now disposable.
+                total = probs.sum((1, 2)) if jaccard_fn_beta != 0.0 else None
+                inter = F.threshold(probs, threshold, 0.0, inplace=True).sum((1, 2))
+                area = torch.from_numpy(np.count_nonzero(m_sub.numpy(), axis=(1, 2))).float()
+                if total is not None:
+                    area.add_(jaccard_fn_beta * (total - inter).clamp(min=0.0))
+                q = inter / area.clamp(min=1.0)
+                qual_chunks.append(q if maskness_power == 1.0 else q.pow(maskness_power))
+            elif jaccard_fn_beta == 0.0 and maskness_power == 1.0:
                 qual_chunks.append((probs * m_sub).sum((1, 2)) / m_sub.sum((1, 2)).clamp(min=1))
             else:
                 inter = (probs * m_sub).sum((1, 2))

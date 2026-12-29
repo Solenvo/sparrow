@@ -20,15 +20,8 @@ import json
 import sys
 from pathlib import Path
 
-from .api import Sparrow, _save_image_outputs
-from .backends import doctor_report
-from .datasets import audit_dataset, split_dataset
-from .evaluator import score_coco_predictions
-from .hub import verify_release_readiness
-from .results import prediction_filename
-from .trainer import run_training
+from . import __version__
 from .ui import Style, supports_ansi, supports_unicode
-from .workflows import is_video_or_stream_source
 
 
 def _input_size(value: str) -> int | tuple[int, int]:
@@ -86,6 +79,8 @@ def _normalize_argv(argv: list[str]) -> list[str]:
         "json",
         "agnostic-nms",
         "save-crop",
+        "save-cutout",
+        "json-masks",
         "npu",
         "no-masks",
         "numbers-only",
@@ -144,6 +139,9 @@ def _print_doctor(rep: dict) -> None:
     print(st.dim(rule))
     print(st.bold("Sparrow System & Hardware Doctor"))
     print(st.dim(rule))
+    print(f"  Sparrow             : {env['sparrow']}")
+    if env.get("distribution_version") and env["distribution_version"] != env["sparrow"]:
+        print(st.yellow(f"  Package metadata reports sparrow-vision {env['distribution_version']}. Check your Python environment."))
     print(f"  OS / Platform       : {env['os']} ({env['machine']}) {dot} Python {env['python']}")
     print(f"  PyTorch             : {env['torch']} {dot} Selected Device: {st.cyan(env['device'])}")
     if "gpu" in env:
@@ -180,6 +178,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="sparrow",
         description="Sparrow: Fast, Compact Object Detection & Instance Segmentation (Apache-2.0)",
     )
+    parser.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
     subs = parser.add_subparsers(dest="command", required=True)
 
     # 1. doctor
@@ -201,7 +200,10 @@ def main(argv: list[str] | None = None) -> int:
     def _add_infer_args(p: argparse.ArgumentParser, *, is_track: bool = False) -> None:
         p.add_argument("--model", default="sparrow")
         p.add_argument("--source", required=True, help="Image, directory, glob, video, URL, YouTube link (youtube extra), or webcam index")
-        p.add_argument("--imgsz", type=int, default=640)
+        p.add_argument("--imgsz", type=_input_size, default=640, help="Side or WIDTHxHEIGHT, e.g. 640 or 640x384")
+        p.add_argument("--max-det", type=int, default=100, help="Maximum detections per image or frame")
+        p.add_argument("--masks", action=argparse.BooleanOptionalAction, default=None,
+                       help="Use --no-masks to skip mask decoding and return boxes only")
         p.add_argument("--conf", type=float, default=None, help="Confidence threshold (0.38 for pretrained COCO-80, 0.25 custom)")
         p.add_argument("--iou", type=float, default=0.50)
         p.add_argument("--classes", default=None, help="Optional comma-separated class names or IDs (e.g. `person,car` or `0,2`)")
@@ -211,7 +213,8 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--overlap", type=float, default=0.20, help="Tile overlap fraction when `--mode sliced` is selected")
         p.add_argument("--vid-stride", type=int, default=1)
         p.add_argument("--max-frames", type=int, default=None)
-        p.add_argument("--batch", type=int, default=1)
+        p.add_argument("--batch", type=int, default=1,
+                       help="Frames per video batch. For photos, prefetch files and batch dynamic ONNX inputs (up to 32)")
         p.add_argument("--rect", choices=["auto", "true", "false"], default="auto")
         if is_track:
             p.set_defaults(track=True)
@@ -222,9 +225,13 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--device", default="auto")
         p.add_argument("--backend", default="auto")
         p.add_argument("--output", default="runs/predict")
-        p.add_argument("--save", action=argparse.BooleanOptionalAction, default=True, help="Write annotated images or video")
+        p.add_argument("--save", action=argparse.BooleanOptionalAction, default=None,
+                       help="Write annotated images or video (default unless using --jsonl or --save-cutout)")
         p.add_argument("--save-json", action="store_true", help="Save JSON per image or one JSONL record per video frame")
-        p.add_argument("--save-crop", action="store_true", help="Save rectangular JPEG crops. For transparent PNGs use result.crops(mask_cutout=True, save_dir=...) in Python.")
+        p.add_argument("--jsonl", action="store_true", help="Write one JSON record per image or frame to stdout")
+        p.add_argument("--json-masks", action="store_true", help="Include lossless COCO RLE masks in --jsonl or --save-json")
+        p.add_argument("--save-crop", action="store_true", help="Save rectangular JPEGs under crops/ by class")
+        p.add_argument("--save-cutout", action="store_true", help="Save transparent PNGs under cutouts/ by class")
         p.add_argument("--no-pretrained", action="store_true")
         p.add_argument("--quiet", action="store_true")
 
@@ -486,6 +493,16 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(norm_args)
 
+    # Help and version queries should also work before the inference stack can import.
+    from .api import Sparrow, _save_image_outputs
+    from .backends import doctor_report
+    from .datasets import audit_dataset, split_dataset
+    from .evaluator import score_coco_predictions
+    from .hub import verify_release_readiness
+    from .results import prediction_filename
+    from .trainer import run_training
+    from .workflows import is_video_or_stream_source
+
     if args.command == "doctor":
         rep = doctor_report(device=args.device)
         if args.release_check or args.check_remote:
@@ -515,72 +532,52 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command in ("predict", "track"):
-        sp = Sparrow(args.model, pretrained=not args.no_pretrained, device=args.device, backend=args.backend, quiet=args.quiet)
+        if args.batch < 1 or args.max_det < 1:
+            parser.error("--batch and --max-det must be positive")
+        if args.json_masks and not (args.jsonl or args.save_json):
+            parser.error("--json-masks requires --jsonl or --save-json")
+        if args.masks is False and (args.json_masks or args.save_cutout):
+            parser.error("--no-masks cannot be combined with --json-masks or --save-cutout")
+        quiet = args.quiet or args.jsonl
+        sp = Sparrow(args.model, pretrained=not args.no_pretrained, device=args.device, backend=args.backend, quiet=quiet)
+        if (args.json_masks or args.save_cutout) and sp.task != "segment":
+            parser.error("Cutouts and JSON masks require a segmentation model")
+        save = args.save if args.save is not None else not (args.jsonl or args.save_cutout)
+        writing = save or args.save_json or args.save_crop or args.save_cutout
         out_p = Path(args.output)
-        rect_val: bool | str = args.rect if args.rect == "auto" else (args.rect == "true")
-        use_track = bool(getattr(args, "track", False)) or (args.command == "track")
-        cls_filter: list[int | str] | None = None
-        if getattr(args, "classes", None):
-            cls_filter = [
-                int(tok) if tok.isdigit() else tok
-                for tok in (c.strip() for c in str(args.classes).split(","))
-                if tok
-            ]
-        if is_video_or_stream_source(args.source):
-            n_frames, tot_d = 0, 0
-            for r in sp.predict(
-                args.source,
-                conf=args.conf,
-                iou=args.iou,
-                imgsz=args.imgsz,
-                classes=cls_filter,
-                agnostic_nms=bool(getattr(args, "agnostic_nms", False)),
-                mode=args.mode,
-                slice_size=int(getattr(args, "slice_size", 640)),
-                overlap=float(getattr(args, "overlap", 0.20)),
-                save=args.save,
-                save_json=args.save_json,
-                save_crop=bool(getattr(args, "save_crop", False)),
-                save_dir=out_p,
-                stream=True,
-                vid_stride=args.vid_stride,
-                max_frames=args.max_frames,
-                batch=args.batch,
-                rect=rect_val,
-                track=use_track,
-                persist=bool(getattr(args, "persist", False)),
-                tracker_buffer=int(getattr(args, "tracker_buffer", 30)),
-                quiet=args.quiet,
-            ):
-                n_frames += 1
-                tot_d += len(r)
-            if not args.quiet:
-                dest = f" -> {out_p}" if args.save or args.save_json or args.save_crop else ""
-                print(f"Processed {n_frames} video frame(s), {tot_d} total detections{dest}")
-            return 0
-
-        file_output = out_p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
+        video = is_video_or_stream_source(args.source)
+        file_output = writing and not video and out_p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
         save_dir = out_p.parent if file_output else out_p
+        cls_filter = None
+        if args.classes:
+            cls_filter = [int(c) if c.isdigit() else c for c in map(str.strip, args.classes.split(",")) if c]
         results = sp.predict(
             args.source,
             conf=args.conf,
             iou=args.iou,
             imgsz=args.imgsz,
+            max_det=args.max_det,
+            masks=args.masks,
             classes=cls_filter,
-            agnostic_nms=bool(getattr(args, "agnostic_nms", False)),
+            agnostic_nms=args.agnostic_nms,
             mode=args.mode,
-            slice_size=int(getattr(args, "slice_size", 640)),
-            overlap=float(getattr(args, "overlap", 0.20)),
-            rect=rect_val,
-            track=use_track,
-            persist=bool(getattr(args, "persist", False)),
-            tracker_buffer=int(getattr(args, "tracker_buffer", 30)),
+            slice_size=args.slice_size,
+            overlap=args.overlap,
+            rect=args.rect if args.rect == "auto" else args.rect == "true",
+            track=args.track,
+            persist=args.persist,
+            tracker_buffer=args.tracker_buffer,
+            vid_stride=args.vid_stride,
+            max_frames=args.max_frames,
+            batch=args.batch,
             stream=not file_output,
-            save=args.save and not file_output,
+            save=save and not file_output,
             save_crop=args.save_crop and not file_output,
+            save_cutout=args.save_cutout and not file_output,
             save_json=args.save_json and not file_output,
+            json_masks=args.json_masks and args.save_json and not file_output,
             save_dir=save_dir,
-            quiet=args.quiet,
+            quiet=quiet,
         )
         used_stems: set[str] = set()
         count = tot_d = 0
@@ -589,10 +586,16 @@ def main(argv: list[str] | None = None) -> int:
             if file_output:
                 assert isinstance(results, list)
                 path = out_p if len(results) == 1 else save_dir / prediction_filename(result.path, count, used_stems)
-                _save_image_outputs(result, path, args.save, args.save_json, args.save_crop)
-        if not args.quiet:
-            dest = f" -> {save_dir}" if args.save or args.save_json or args.save_crop else ""
-            print(f"Processed {count} image(s), {tot_d} total detections{dest}")
+                _save_image_outputs(
+                    result, path, save, args.save_json, args.save_crop,
+                    save_cutout=args.save_cutout, json_masks=args.json_masks,
+                )
+            if args.jsonl:
+                print(result.to_json(indent=None, include_masks=args.json_masks), flush=True)
+        if not quiet:
+            dest = f" -> {save_dir}" if writing else ""
+            kind = "video frame" if video else "image"
+            print(f"Processed {count} {kind}(s), {tot_d} total detections{dest}")
         return 0
 
     if args.command == "learn":
